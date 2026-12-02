@@ -2564,8 +2564,13 @@ def test_report_restores_custom_zoom_and_pan_after_reload(tmp_path: Path) -> Non
             range.dispatchEvent(new Event('input'));
             ReportViewer.viewport.setPan(-173, -125);
         })()`);
+        await command('Page.enable');
+        const beforeReload = await evaluate('performance.timeOrigin');
         await command('Page.reload');
-        await waitFor(ready, 'report images did not load after reloading');
+        await waitFor(
+            `performance.timeOrigin !== ${beforeReload} && (${ready})`,
+            'new report document did not load its images after reloading',
+        );
         const restored = await evaluate(`(() => {
             const {dom, state} = ReportViewer;
             const stage = dom.stage.getBoundingClientRect();
