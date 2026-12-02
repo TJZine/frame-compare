@@ -15,11 +15,18 @@ public static class FrameCompareNativeDirectory {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool CreateDirectory(string path, IntPtr securityAttributes);
+}
+"@
+}
 
+# Older helpers may already have loaded FrameCompareNativeDirectory.
+if (-not ("FrameCompareNativePath" -as [type])) {
+  Add-Type @"
+using System.Runtime.InteropServices;
+public static class FrameCompareNativePath {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     public static extern uint GetLongPathNameW(string path, System.Text.StringBuilder buffer, uint capacity);
 }
-
 "@
 }
 
@@ -41,10 +48,10 @@ function ConvertTo-WindowsComparisonPath([string]$Path) {
     else { $nativePath = '\\?\' + $fullPath }
   }
   $buffer = [Text.StringBuilder]::new(260)
-  $count = [FrameCompareNativeDirectory]::GetLongPathNameW($nativePath, $buffer, $buffer.Capacity)
+  $count = [FrameCompareNativePath]::GetLongPathNameW($nativePath, $buffer, $buffer.Capacity)
   if ($count -ge $buffer.Capacity) {
     $buffer = [Text.StringBuilder]::new([int]$count)
-    $count = [FrameCompareNativeDirectory]::GetLongPathNameW($nativePath, $buffer, $buffer.Capacity)
+    $count = [FrameCompareNativePath]::GetLongPathNameW($nativePath, $buffer, $buffer.Capacity)
   }
   if ($count -gt 0 -and $count -lt $buffer.Capacity) {
     return Remove-WindowsExtendedPathPrefix $buffer.ToString()

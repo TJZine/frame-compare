@@ -555,6 +555,46 @@ if (Test-WindowsImageWithinDirectory 'C:\bundle-neighbor\ping.exe' 'C:\bundle') 
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
+def test_windows_image_containment_after_loading_legacy_native_type(
+    tmp_path: Path, repo_root: Path, interpreter: str
+) -> None:
+    if os.name != "nt":
+        pytest.skip("Windows native path lookup required")
+    executable = shutil.which(interpreter)
+    if executable is None:
+        pytest.skip(f"{interpreter} not available")
+    image = tmp_path / "existing directory" / "ping.exe"
+    image.parent.mkdir()
+    image.touch()
+    result = _run(
+        executable,
+        r"""
+$ErrorActionPreference = 'Stop'
+# Native type as loaded by path_safety.ps1 before path comparison was added.
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class FrameCompareNativeDirectory {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CreateDirectory(string path, IntPtr securityAttributes);
+}
+'@
+. $env:PATH_SAFETY
+. $env:PATH_SAFETY
+if (!(Test-WindowsImageWithinDirectory $env:IMAGE $env:BUNDLE)) {
+  throw 'image containment failed with legacy native type loaded'
+}
+""",
+        tmp_path,
+        PATH_SAFETY=str(repo_root / "tools/windows_portable/path_safety.ps1"),
+        IMAGE="\\\\?\\" + str(image),
+        BUNDLE=str(image.parent),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_windows_image_containment_expands_existing_short_path(
     pwsh: str, tmp_path: Path, repo_root: Path
 ) -> None:
