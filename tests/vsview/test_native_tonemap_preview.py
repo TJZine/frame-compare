@@ -1,11 +1,11 @@
-"""Real native mapper proof at the generated-session preparation boundary.
+"""Native mapper and VSView packing proof for generated preview sessions.
 
-Source loading and output registration are injected; no visible VSView GUI is
-claimed. Each case owns a child process so native state cannot leak between cases.
+Source loading and overlays are injected. Each case owns an offscreen child process.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -17,6 +17,7 @@ _NATIVE_PREVIEW = r"""
 import json
 import subprocess
 import sys
+import time
 import types
 from fractions import Fraction
 from pathlib import Path
@@ -33,35 +34,67 @@ if isinstance(vs, MagicMock) or hasattr(vs, "_mock_methods"):
 from frame_compare.vs.env import ensure_vs_environment, detect_plugins
 from frame_compare.vs.tonemap_runtime import probe_libplacebo_runtime
 ensure_vs_environment()
-if not detect_plugins(vs.core).get("libplacebo") or not probe_libplacebo_runtime():
+mode = sys.argv[1]
+if mode in {"quality", "fast", "probe"} and (
+    not detect_plugins(vs.core).get("libplacebo") or not probe_libplacebo_runtime()
+):
     print("libplacebo/Vulkan unavailable")
     sys.exit(77)
 
+from PIL import Image
+from PySide6.QtGui import QColorSpace
+from PySide6.QtWidgets import QApplication
+from vsengine.loops import set_loop
+from vsview.api.output import get_outputs
+from vsview.app.outputs.video import VideoOutput
+from vsview.app.packing import Packer
+from vsview.app.plugins.manager import PluginManager
+from vsview.app.settings import SettingsManager
+from vsview.vsenv import QtEventLoop
+
 from frame_compare.config.schema import ConfigSchema
+from frame_compare.config.schema_enums import VsScreenshotWriter
+from frame_compare.render.encoders import render_frame_detailed
 from frame_compare.render.prepare import resolve_tonemap_settings
+from frame_compare.render.types import EncoderSettings, RenderRequest
 from frame_compare.vs import hdr_probe, source_admission
 from frame_compare.vs.props import detect_hdr
 from frame_compare.vs.tonemap import apply_tonemap
-from frame_compare.vs.types import LibplaceboTonemap
+from frame_compare.vs.types import FallbackTonemap, LibplaceboTonemap
 from frame_compare.vsview import session_runtime as runtime
 from frame_compare.vsview.session_script import write_vsview_session_script
 from frame_compare.vsview.alignment_review_contract import (
     AlignmentReviewOutputCandidate, parse_alignment_review_workspace_metadata,
 )
 
-mode = sys.argv[1]
+app = QApplication([])
+set_loop(QtEventLoop(app))
+SettingsManager(noop=True)
+PluginManager.load()
+deadline = time.monotonic() + 10
+while not PluginManager.loaded:
+    assert time.monotonic() < deadline, "VSView plugin loading timed out"
+    app.processEvents()
+    time.sleep(0.01)
 root = Path(sys.argv[2])
-config = ConfigSchema.model_validate({"color": {"tonemap_speed": "fast" if mode == "fast" else "quality"}})
+speed = "fast" if mode in {"fast", "fallback"} else "quality"
+config = ConfigSchema.model_validate({"color": {"tonemap_speed": speed}})
 settings = resolve_tonemap_settings(config)
 if mode in {"disabled", "legacy"}:
     settings = None
 core = vs.core
-# Unique luma by source position makes frame-address preservation observable.
-source = core.std.Splice([
-    core.std.BlankClip(width=64, height=32, length=1, format=vs.YUV420P16,
-                       color=[12000 + n * 5000, 32768, 32768], fpsnum=24000, fpsden=1001)
-    for n in range(3)
-])
+def gray(width, luma):
+    return core.std.BlankClip(width=width, height=32, length=1, format=vs.YUV420P16,
+                              color=[luma, 32768, 32768], fpsnum=24000, fpsden=1001)
+
+# Keep unique luma by frame. Packing checks also sample an eight-step grayscale ramp.
+if mode in {"fast", "fallback"}:
+    source = core.std.Splice([
+        core.std.StackHorizontal([gray(8, 4096 + step * 7000 + n * 500) for step in range(8)])
+        for n in range(3)
+    ])
+else:
+    source = core.std.Splice([gray(64, 12000 + n * 5000) for n in range(3)])
 source = core.std.SetFrameProps(source, _Transfer=16, _Primaries=9, _Matrix=9,
                                 _Range=1, ContentLightLevelMax=1000)
 if mode == "sdr":
@@ -105,23 +138,20 @@ def overlay(core, clip, model, *, warn):
 runtime.apply_alignment_overlay = overlay
 # Observe the real product mapper result; never replace native processing.
 import frame_compare.vs.tonemap as tonemap_module
+if mode == "fallback":
+    tonemap_module._libplacebo_runtime_usable = lambda: False
 applied = []
 def observe_mapper(*args, **kwargs):
     result = apply_tonemap(*args, **kwargs)
     applied.append(result.applied)
     return result
 tonemap_module.apply_tonemap = observe_mapper
-outputs = []
-def register(clip, index, name, *, hdr, **metadata):
-    assert hdr is False
-    outputs.append((clip, index, name, metadata))
-viewer = types.ModuleType("vsview")
-viewer.set_output = register
-sys.modules["vsview"] = viewer
 # Parent snapshots deliberately disagree with original HDR evidence. They may
 # supply defaults only for clips that were not mapped.
 snapshots = {path.stem: {"_Transfer": 2, "_Primaries": 2, "_Matrix": 2, "_Range": 1}
              for path in [ref, *comparisons]}
+if mode == "disabled":
+    snapshots = {label: dict(source.get_frame(0).props) for label in snapshots}
 audio = {
     key: json.dumps({
         "current_authority": {"origin": "shared_computed_offsets" if offset is not None else "none",
@@ -139,6 +169,9 @@ script = write_vsview_session_script(
     scan_frame_geometry=mode == "probe",
 )
 text = script.read_text(encoding="utf-8")
+script_module = types.ModuleType("__vsview__")
+script_module.__file__ = str(script)
+sys.modules[script_module.__name__] = script_module
 if mode == "legacy":
     # Older generated payloads have no optional settings key.
     import ast
@@ -151,6 +184,13 @@ if mode == "legacy":
     runtime.run_session(data, script, metadata_version=runtime.REVIEW_METADATA_VERSION)
 else:
     exec(compile(text, str(script), "exec"), {"__file__": str(script)})
+registrations = get_outputs()
+native_outputs = vs.get_outputs()
+outputs = [
+    (native_outputs[index].clip, index, meta.name, meta.kwargs)
+    for index, meta in registrations.items()
+]
+assert all(meta.hdr is False for meta in registrations.values())
 assert [output[1:3] for output in outputs] == [(0, "Reference"), (1, "Comparison 1"), (2, "Comparison 2")]
 workspace = parse_alignment_review_workspace_metadata(tuple(
     AlignmentReviewOutputCandidate(index, clip.num_frames, metadata)
@@ -165,6 +205,9 @@ if mode in {"quality", "fast", "probe"}:
         assert facts.requested == settings
         assert facts.requested.tonemap_speed is settings.tonemap_speed
         assert facts.requested.dynamic_peak_detection is (mode != "fast")
+elif mode == "fallback":
+    assert len(applied) == 3
+    assert all(isinstance(facts.transform, FallbackTonemap) for facts in applied)
 else:
     assert applied == []
 assert json.loads(outputs[1][3]["frame_compare_audio_review"])["current_authority"]["frame_offset"] == 1
@@ -180,20 +223,24 @@ for clip, index, name, metadata in outputs:
     if mode in {"quality", "fast", "probe"}:
         assert props["_Transfer"] == 13, props
         assert props["_Primaries"] == 1, props
+        assert props["_Range"] == 1, props
         assert clip.format.id == vs.RGBS
-    else:
-        assert props["_Transfer"] == 1
-        assert props["_Primaries"] == 1
-        assert props["_Matrix"] == 1
+    elif mode != "fallback":
+        assert "transfer" not in metadata and "primaries" not in metadata
+        if mode == "disabled":
+            assert (props["_Transfer"], props["_Primaries"], props["_Matrix"]) == (16, 9, 9)
+        else:
+            assert (props["_Transfer"], props["_Primaries"], props["_Matrix"]) == (1, 1, 1)
         assert clip.format.id == vs.YUV420P16
 assert probes == [ref, *comparisons]
 assert scans == ([ref, *comparisons] if mode == "probe" else [])
-if mode in {"quality", "fast"}:
+if mode in {"quality", "fast", "fallback"}:
     with source.get_frame(0) as frame:
         _, metadata = detect_hdr(dict(frame.props))
     expected = apply_tonemap(source, settings, metadata, still_image=False)
-    assert isinstance(expected.applied.transform, LibplaceboTonemap)
-    assert expected.applied.transform.frame_policy == "sequence"
+    if mode != "fallback":
+        assert isinstance(expected.applied.transform, LibplaceboTonemap)
+        assert expected.applied.transform.frame_policy == "sequence"
     assert expected.applied.requested.dynamic_peak_detection is (mode == "quality")
     def pixels(clip, n):
         with clip.get_frame(n) as frame:
@@ -201,22 +248,55 @@ if mode in {"quality", "fast"}:
     actual = [pixels(outputs[0][0], n) for n in range(3)]
     assert actual == [pixels(expected.clip, n) for n in range(3)]
     assert len(set(actual)) == 3
-    if mode == "fast":
+    if mode in {"fast", "fallback"}:
         stills = apply_tonemap(source, settings, metadata, still_image=True)
-        assert isinstance(stills.applied.transform, LibplaceboTonemap)
-        assert stills.applied.transform.frame_policy == "shared_stateless"
+        if mode == "fast":
+            assert isinstance(stills.applied.transform, LibplaceboTonemap)
+            assert stills.applied.transform.frame_policy == "shared_stateless"
+        else:
+            assert isinstance(stills.applied.transform, FallbackTonemap)
         assert actual == [pixels(stills.clip, n) for n in range(3)]
+if mode in {"fast", "fallback"}:
+    # Use the same output preparation and packer as the VSView workspace.
+    packer = Packer(8)
+    packed_outputs = {}
+    for index, registration in registrations.items():
+        output = VideoOutput(native_outputs[index], index, packer, registration)
+        output.prepare_video(None)
+        packed_outputs[index] = output
+    screenshot = root / "sample.png"
+    for n in range(source.num_frames):
+        render_frame_detailed(RenderRequest(
+            clip=stills.clip, diagnostic_source=source, frame_number=n,
+            output_path=screenshot, overlay=None,
+            encoder_settings=EncoderSettings(vs_writer=VsScreenshotWriter.PILLOW),
+        ))
+        with Image.open(screenshot) as rgb8:
+            for index, output in packed_outputs.items():
+                frame = output.prepared_clip.get_frame(n)
+                image = packer.frame_to_qimage(frame)
+                for x in range(4, source.width, 8):
+                    preview_rgb = image.pixelColor(x, 0).getRgb()[:3]
+                    screenshot_rgb = rgb8.getpixel((x, 0))
+                    assert max(abs(a - b) for a, b in zip(preview_rgb, screenshot_rgb)) <= 1, (
+                        mode, index, n, x, preview_rgb, screenshot_rgb
+                    )
+                assert image.colorSpace() == QColorSpace(QColorSpace.NamedColorSpace.SRgb)
 print("OK")
 """
 
 
 @pytest.mark.vs_required
-@pytest.mark.parametrize("mode", ["quality", "fast", "sdr", "disabled", "legacy", "probe"])
+@pytest.mark.parametrize(
+    "mode", ["quality", "fast", "fallback", "sdr", "disabled", "legacy", "probe"]
+)
 def test_generated_session_native_preview(mode: str, tmp_path: Path) -> None:
+    if importlib.util.find_spec("vsview") is None:
+        pytest.skip("VSView unavailable for native preview packing")
     result = subprocess.run(
         [sys.executable, "-c", _NATIVE_PREVIEW, mode, str(tmp_path)],
         cwd=Path(__file__).resolve().parents[2],
-        env=os.environ.copy(),
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
         capture_output=True,
         text=True,
         errors="replace",

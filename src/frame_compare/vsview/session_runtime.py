@@ -30,7 +30,7 @@ from frame_compare.utils.terminal_theme import (
 )
 from frame_compare.vs.source_admission import SourceAdmission, admit_source, bounded_decoder_options
 from frame_compare.vs.source_index_cache import ManagedSourceIndexCache, private_index_directory
-from frame_compare.vs.types import TonemapSettings
+from frame_compare.vs.types import FallbackTonemap, TonemapSettings
 from frame_compare.vsview.alignment_overlay import apply_alignment_overlay, build_launch_overlays
 from frame_compare.vsview.alignment_review_contract import (
     ALIGNMENT_REVIEW_METADATA_ALIGNMENT_KEY,
@@ -428,9 +428,11 @@ def prepare_preview_clip(
     settings: TonemapSettings | None,
     *,
     admission: SourceAdmission,
-) -> tuple[vs.VideoNode, dict[str, str] | None]:
+) -> tuple[vs.VideoNode, dict[str, str] | None, dict[str, int]]:
     """Map original HDR evidence before any preview assumptions or overlays."""
     if settings is not None and settings.enabled:
+        import vapoursynth as vs
+
         from frame_compare.vs.hdr_probe import probe_hdr_metadata
         from frame_compare.vs.props import detect_hdr, hdr_signal_is_unspecified
         from frame_compare.vs.tonemap import apply_tonemap
@@ -441,10 +443,26 @@ def prepare_preview_clip(
             metadata = probe_hdr_metadata(path, streams=(admission.video_stream,))
         is_hdr, metadata = detect_hdr(props, metadata)
         if is_hdr:
-            return apply_tonemap(clip, settings, metadata, still_image=False).clip, None
+            mapped = apply_tonemap(clip, settings, metadata, still_image=False)
+            if mapped.applied is not None:
+                transfer = 13  # IEC 61966-2-1 (sRGB)
+                primaries = vs.PRIMARIES_BT709
+                preview = mapped.clip
+                if isinstance(mapped.applied.transform, FallbackTonemap):
+                    # The screenshot encoder writes the fallback's full-range RGB sample
+                    # values as ordinary RGB8. Give those values the same sRGB interpretation.
+                    preview = core.std.SetFrameProps(
+                        preview,
+                        _Matrix=vs.MATRIX_RGB,
+                        _Transfer=transfer,
+                        _Primaries=primaries,
+                        _Range=vs.RANGE_FULL,
+                    )
+                return preview, None, {"transfer": transfer, "primaries": primaries}
     return (
         apply_preview_defaults(core, clip, label, frame_props_by_label),
         collect_preview_assumption(label, display_name, frame_props_by_label),
+        {},
     )
 
 
@@ -545,7 +563,7 @@ def run_session(
     ref_fps_num = ref_fps.numerator
     ref_fps_den = ref_fps.denominator
     preview_assumptions: list[dict[str, str]] = []
-    ref_clip, ref_assumption = prepare_preview_clip(
+    ref_clip, ref_assumption, ref_packing = prepare_preview_clip(
         core,
         ref_clip,
         ref_path,
@@ -559,6 +577,7 @@ def run_session(
         preview_assumptions.append(ref_assumption)
 
     prepared_comparisons: list[tuple[int, str, ComparisonSource, vs.VideoNode]] = []
+    comparison_packing: dict[int, dict[str, int]] = {}
 
     for comparison_number, (label, target) in enumerate(targets.items(), start=1):
         comp_path = Path(target["path"])
@@ -584,7 +603,7 @@ def run_session(
             )
             sys.exit(1)
 
-        comp_clip, comp_assumption = prepare_preview_clip(
+        comp_clip, comp_assumption, packing = prepare_preview_clip(
             core,
             comp_clip,
             comp_path,
@@ -600,6 +619,7 @@ def run_session(
         comp_clip = core.std.AssumeFPS(comp_clip, fpsnum=ref_fps_num, fpsden=ref_fps_den)
 
         prepared_comparisons.append((comparison_number, label, target, comp_clip))
+        comparison_packing[comparison_number] = packing
 
     session_id = script_path.stem.rpartition("_")[2]
     # Parse the same review workspace the panel will consume, with actual
@@ -650,7 +670,12 @@ def run_session(
         ]
     try:
         set_output(
-            ref_clip, 0, "Reference", hdr=False, **_reference_metadata(session_id, reference)
+            ref_clip,
+            0,
+            "Reference",
+            hdr=False,
+            **ref_packing,
+            **_reference_metadata(session_id, reference),
         )
         for comparison_number, _label, target, comparison_clip in prepared_comparisons:
             set_output(
@@ -658,6 +683,7 @@ def run_session(
                 comparison_number,
                 f"Comparison {comparison_number}",
                 hdr=False,
+                **comparison_packing[comparison_number],
                 **_comparison_metadata(session_id, target, comparison_number),
             )
     except Exception as e:
