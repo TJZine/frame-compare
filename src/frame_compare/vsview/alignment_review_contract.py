@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import stat
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -257,6 +258,8 @@ def read_alignment_review_result(
 ) -> AlignmentReviewResult:
     """Read and strictly validate the exact trusted result sidecar."""
     try:
+        if not stat.S_ISREG(session.result_path.stat().st_mode):
+            raise AlignmentReviewContractError("alignment review result is unreadable")
         raw = cast(object, json.loads(session.result_path.read_text(encoding="utf-8")))
     except FileNotFoundError as exc:
         raise AlignmentReviewContractError("alignment review result is missing") from exc

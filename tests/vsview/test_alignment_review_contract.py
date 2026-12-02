@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -287,6 +290,40 @@ def test_result_rejects_missing_or_directory_sibling(tmp_path: Path) -> None:
     session.result_path.mkdir()
     with pytest.raises(AlignmentReviewContractError, match="unreadable"):
         read_alignment_review_result(session, _expected())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX FIFO requires os.mkfifo")
+def test_result_rejects_fifo_without_waiting_for_writer(tmp_path: Path) -> None:
+    session = _session(tmp_path)
+    os.mkfifo(session.result_path)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from pathlib import Path
+from frame_compare.vsview.alignment_review_contract import (
+    AlignmentReviewContractError, alignment_review_session_from_script, read_alignment_review_result,
+)
+
+session = alignment_review_session_from_script(Path(sys.argv[1]))
+try:
+    read_alignment_review_result(session, ())
+except AlignmentReviewContractError as exc:
+    print(exc)
+else:
+    sys.exit(1)
+""",
+            str(session.script_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    assert result.stdout.strip() == "alignment review result is unreadable"
 
 
 def test_session_rejects_script_filename_without_uuid(tmp_path: Path) -> None:
