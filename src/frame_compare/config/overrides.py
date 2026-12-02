@@ -54,6 +54,8 @@ CLI_OVERRIDE_MAP: dict[str, str] = {
 def apply_cli_overrides(
     config: ConfigSchema,
     cli_args: CLIConfigOverrides,
+    *,
+    source_path: Path | None = None,
 ) -> ConfigSchema:
     """Apply CLI arguments as config overrides."""
     overrides: dict[str, object] = {}
@@ -76,7 +78,9 @@ def apply_cli_overrides(
     base_dict = dump_config_with_explicit_color(config)
     merged = deep_merge(base_dict, overrides)
 
-    return validate_raw_config_payload(merged, redact_inputs=False)
+    return validate_raw_config_payload(
+        merged, redact_inputs=False, source_path=source_path, effective=source_path is not None
+    )
 
 
 def _cli_option_values(cli_args: CLIConfigOverrides) -> dict[str, object]:

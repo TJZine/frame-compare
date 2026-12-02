@@ -89,6 +89,40 @@ def test_run_json_rejects_external_config_before_load_write_or_runner(
     }
 
 
+@pytest.mark.parametrize("options", [[], ["--json"]], ids=["human", "json"])
+def test_run_invalid_override_names_selected_config(
+    options: list[str], monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    with isolated_cli_filesystem(tmp_path, monkeypatch):
+        config_path = Path("custom.toml")
+        config_path.write_text(MINIMAL_CONFIG, encoding="utf-8")
+        selected = config_path.resolve()
+        result = runner.invoke(
+            app,
+            ["run", "--config", str(config_path), "--tm-target", "99", "--no-color", *options],
+            env={"COLUMNS": "240"},
+        )
+
+    assert result.exit_code == int(ExitCode.CONFIG_ERROR)
+    if options:
+        assert result.stderr == ""
+        payload = json.loads(result.stdout)
+        assert payload["success"] is False
+        error = payload["error"]
+        assert error["code"] == "FC-1003"
+        validation_error = error["details"]["validation_errors"][0]
+        assert validation_error["loc"] == ["color", "target_nits"]
+        assert validation_error["input"] == 99
+        message = error["message"]
+    else:
+        message = " ".join(result.stderr.split())
+
+    assert "color.target_nits" in message
+    assert "given 99" in message
+    assert str(selected) in message
+    assert "Invalid effective configuration" in message
+
+
 def test_run_json_outputs_pinned_success_schema_and_stdout_is_pure_json(
     monkeypatch: MonkeyPatch,
     tmp_path: Path,

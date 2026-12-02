@@ -48,7 +48,7 @@ def acquire_run_config(
     load_config_fn: LoadConfigFn = load_config,
 ) -> AcquiredRunConfig:
     resolved_root, selected = select_run_config_path(config_path, root)
-    config = apply_cli_overrides(load_config_fn(selected), overrides)
+    config = apply_cli_overrides(load_config_fn(selected), overrides, source_path=selected)
     inputs = AcquiredRunConfig(resolved_root, selected, config)
     resolve_run_workspace(inputs)
     return inputs

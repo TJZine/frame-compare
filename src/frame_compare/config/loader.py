@@ -208,6 +208,7 @@ def validate_raw_config_payload(
     *,
     redact_inputs: bool,
     source_path: Path | None = None,
+    effective: bool = False,
 ) -> ConfigSchema:
     """Validate parsed or already resolved values without reacquiring sources.
 
@@ -227,7 +228,7 @@ def validate_raw_config_payload(
                 if "input" in error:
                     error["input"] = "<redacted>"
         raise ConfigValidationError(
-            normalized, source_path=source_path, schema=defaults_only_schema
+            normalized, source_path=source_path, schema=defaults_only_schema, effective=effective
         ) from None
 
 
