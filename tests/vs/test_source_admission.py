@@ -92,21 +92,37 @@ def test_source_identity_distinguishes_an_immediate_same_size_overwrite(tmp_path
     assert source_identity(source) != identity
 
 
-def test_source_identity_refuses_a_change_time_ahead_of_the_clock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("ctime_seconds", "age_ms", "refusal"),
+    [
+        (101, 70, "has not settled"),
+        (101, 170, "has not settled"),
+        (101, 1_020, "has not settled"),
+        (101, 1_040, None),
+        (102, 1_040, "has not settled"),
+        (102, 2_040, None),
+        (102, -1, "ahead of the system clock"),
+    ],
+)
+def test_source_identity_checks_coarse_stat_timestamps_against_clock(
+    monkeypatch: pytest.MonkeyPatch, ctime_seconds: int, age_ms: int, refusal: str | None
 ) -> None:
-    source = tmp_path / "source.mkv"
-    source.write_bytes(b"video")
+    ctime = ctime_seconds * 1_000_000_000
+    path = MagicMock(spec=Path)
+    path.stat.return_value = SimpleNamespace(
+        st_dev=1, st_ino=2, st_size=3, st_mtime_ns=100_000_000_000, st_ctime_ns=ctime
+    )
+    monkeypatch.setattr(admission_module, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(admission_module, "time_ns", lambda: ctime + age_ms * 1_000_000)
+    pause = MagicMock()
+    monkeypatch.setattr(admission_module, "sleep", pause)
 
-    def unexpected_sleep(_seconds: float) -> None:
-        raise AssertionError("a future change time must not block")
-
-    # A share whose server clock leads this machine reports such change times.
-    monkeypatch.setattr(admission_module, "time_ns", lambda: 0)
-    monkeypatch.setattr(admission_module, "sleep", unexpected_sleep)
-
-    with pytest.raises(OSError, match="ahead of the system clock"):
-        source_identity(source)
+    if refusal is None:
+        assert source_identity(path).change_time == ctime
+    else:
+        with pytest.raises(OSError, match=refusal):
+            source_identity(path)
+    pause.assert_not_called()
 
 
 def test_frame_scan_accepts_chunked_constant_dimensions() -> None:

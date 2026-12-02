@@ -53,6 +53,7 @@ _NATIVE_FORMAT_NAMES = _SINGLE_FILE_FORMAT_NAMES | {"mpegvideo"}
 # within one of those intervals can share a change time. Twice the longest
 # interval guarantees that clock has moved past a change time.
 _CHANGE_TIME_SETTLE_NS = 32_000_000
+_SECOND_NS = 1_000_000_000
 # FILETIME counts 100 ns intervals from 1601-01-01; this value is 1970-01-01.
 _FILETIME_UNIX_EPOCH = 116_444_736_000_000_000
 
@@ -67,11 +68,11 @@ class SourceIdentity:
 
 
 def source_identity(path: Path) -> SourceIdentity:
-    """Return a live file identity that no later change to the file can share.
+    """Return a live file identity once its timestamps are settled for cache reuse.
 
-    The identity is returned only once the clock that stamps change times has
-    moved past its change time. Any later data or metadata change then records a
-    newer change time, even when it restores the file's size and modification time.
+    Reject future change times and recently observed coarse timestamps, for which
+    another write could reuse the same identity. Wait briefly for fine timestamps
+    to settle before admitting cache reuse.
     """
     if os.name == "nt":
         with path.open("rb") as handle:
@@ -80,17 +81,26 @@ def source_identity(path: Path) -> SourceIdentity:
     else:
         info = path.stat()
         change_time = info.st_ctime_ns
-    _wait_for_distinct_change_time(change_time)
+    _wait_for_distinct_change_time(change_time, info.st_mtime_ns)
     return SourceIdentity(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, change_time)
 
 
-def _wait_for_distinct_change_time(change_time: int) -> None:
-    pending_ns = change_time + _CHANGE_TIME_SETTLE_NS - time_ns()
-    if pending_ns > _CHANGE_TIME_SETTLE_NS:
+def _wait_for_distinct_change_time(change_time: int, mtime_ns: int) -> None:
+    age_ns = time_ns() - change_time
+    if age_ns < 0:
         # Until the clock passes this change time, a later change could reuse it.
         raise OSError("Source change time is ahead of the system clock")
+    if change_time % _SECOND_NS == 0 and mtime_ns % _SECOND_NS == 0:
+        # Whole-second timestamps can hide another write in the same tick.
+        # If both also align on even seconds, allow for FAT-style two-second ticks.
+        granularity_ns = 2 * _SECOND_NS
+        if change_time % granularity_ns != 0 or mtime_ns % granularity_ns != 0:
+            granularity_ns = _SECOND_NS
+        if age_ns < granularity_ns + _CHANGE_TIME_SETTLE_NS:
+            raise OSError("Coarse source change time has not settled")
+    pending_ns = _CHANGE_TIME_SETTLE_NS - age_ns
     if pending_ns > 0:
-        sleep(pending_ns / 1_000_000_000)
+        sleep(pending_ns / _SECOND_NS)
 
 
 def _windows_change_time(fd: int) -> int:
@@ -147,7 +157,7 @@ def _source_stamp(path: Path) -> SourceIdentity:
         try:
             return source_identity(path)
         except OSError:
-            # Non-NTFS sources can be opened privately, but cannot reuse an index.
+            # Sources without a settled NTFS identity can still be opened privately.
             pass
     return SourceIdentity(
         info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
