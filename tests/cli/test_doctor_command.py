@@ -729,6 +729,16 @@ def test_doctor_selected_config_matches_run_and_keeps_config_failures_in_check(
             if config.tmdb.enabled
             else "TMDB metadata lookup disabled"
         )
+        if kind == "enabled":
+            hint = f"Set FRAME_COMPARE_TMDB__API_KEY or tmdb.api_key in {selected.resolve()}"
+            assert entry["install_hint"] == hint
+            human = runner.invoke(
+                app,
+                ["doctor", "--root", str(root), "--config", selected.name],
+                env={"COLUMNS": "240"},
+            )
+            assert human.exit_code == 0
+            assert hint in " ".join(human.stdout.split())
     else:
         error_type = (
             ConfigNotFoundError

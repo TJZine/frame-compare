@@ -577,6 +577,9 @@ def _check_vsview() -> CheckResult:
 
 def _check_tmdb_api_key(selection: DoctorConfigSelection | None = None) -> CheckResult:
     """Check TMDB API key is configured through the normal runtime config chain."""
+    if selection is None:
+        root, config_path = select_run_config_path(None, None)
+        selection = DoctorConfigSelection(root, config_path, False)
     tmdb_enabled, resolved_api_key, config_error = _resolve_tmdb_config(selection)
 
     if config_error is not None:
@@ -609,7 +612,7 @@ def _check_tmdb_api_key(selection: DoctorConfigSelection | None = None) -> Check
     return CheckResult(
         passed=False,
         message="TMDB API key not configured",
-        hint="Set FRAME_COMPARE_TMDB__API_KEY or tmdb.api_key in config/config.toml",
+        hint=f"Set FRAME_COMPARE_TMDB__API_KEY or tmdb.api_key in {selection.config_path}",
     )
 
 
@@ -620,21 +623,17 @@ def _tmdb_config_error_hint(config_error: dict[str, JSONValue]) -> str:
 
 
 def _resolve_tmdb_config(
-    selection: DoctorConfigSelection | None = None,
+    selection: DoctorConfigSelection,
 ) -> tuple[bool | None, str | None, dict[str, JSONValue] | None]:
     """Resolve TMDB enablement and credentials through the runtime config path."""
-    if selection is None:
-        root, config_path = select_run_config_path(None, None)
-        selection = DoctorConfigSelection(root, config_path, False)
     config_path = selection.config_path
-    effective_config_path = config_path if selection.explicit or config_path.exists() else None
-
     try:
-        config = (
-            load_config(effective_config_path)
-            if effective_config_path is not None
-            else load_environment_config()
-        )
+        try:
+            config = load_config(config_path)
+        except ConfigNotFoundError:
+            if selection.explicit:
+                raise
+            config = load_environment_config()
     except (ConfigNotFoundError, ConfigParseError) as exc:
         details: dict[str, JSONValue] = {
             "config_file": str(config_path),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from os import stat_result
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from frame_compare.orchestration.doctor import (
     collect_checks,
 )
+from frame_compare.orchestration.doctor_types import DoctorConfigSelection
 
 
 def _clear_tmdb_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -50,8 +52,8 @@ def test_check_tmdb_api_key_fails_with_malformed_env(
             None,
             False,
             "TMDB API key not configured",
-            "tmdb.api_key in config/config.toml",
-            True,
+            "Set FRAME_COMPARE_TMDB__API_KEY or tmdb.api_key in {config_file}",
+            False,
             None,
             {},
             False,
@@ -162,3 +164,33 @@ def test_check_tmdb_workspace_config(
     else:
         for key, value in details.items():
             assert result.details[key] == value
+
+
+@pytest.mark.parametrize("stat_error", [PermissionError, FileNotFoundError])
+def test_check_tmdb_implicit_config_stat_errors(
+    stat_error: type[OSError], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path.resolve()
+    config_path = root / "config" / "config.toml"
+    original_stat = Path.stat
+
+    def config_stat(path: Path, *, follow_symlinks: bool = True) -> stat_result:
+        if path == config_path:
+            raise stat_error
+        return original_stat(path, follow_symlinks=follow_symlinks)
+
+    _clear_tmdb_env(monkeypatch)
+    monkeypatch.setenv("FRAME_COMPARE_TMDB__ENABLED", "false")
+    monkeypatch.setattr(Path, "stat", config_stat)
+    selection = DoctorConfigSelection(root, config_path, explicit=False)
+    tmdb_check = next(check for check in collect_checks(selection) if check.name == "tmdb_api_key")
+
+    result = tmdb_check.check_fn()
+
+    if stat_error is FileNotFoundError:
+        assert result.passed
+        assert result.message == "TMDB metadata lookup disabled"
+    else:
+        assert not result.passed
+        assert result.details["exception_type"] == "ConfigParseError"
+        assert result.details["config_file"] == str(config_path)
