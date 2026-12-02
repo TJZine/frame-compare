@@ -327,9 +327,22 @@ def _parse_output_metadata(
         expected_keys = ALIGNMENT_REVIEW_COMPARISON_METADATA_KEYS
     else:
         raise AlignmentReviewContractError("alignment review output role is invalid")
-    # VSView exposes its documented per-output packing options alongside review metadata.
-    if metadata.keys() - {"transfer", "primaries"} != set(expected_keys):
+    # VSView exposes per-output packing options alongside review metadata.
+    packing_keys = {"transfer", "primaries"}
+    if metadata.keys() - packing_keys != set(expected_keys):
         raise AlignmentReviewContractError("alignment review output metadata fields are invalid")
+    if metadata.keys() & packing_keys:
+        transfer = metadata.get("transfer")
+        primaries = metadata.get("primaries")
+        if (
+            type(transfer) is not int
+            or transfer != 13
+            or type(primaries) is not int
+            or primaries != 1
+        ):
+            raise AlignmentReviewContractError(
+                "alignment review output packing overrides are invalid"
+            )
     session_id = metadata[ALIGNMENT_REVIEW_METADATA_SESSION_ID_KEY]
     name = metadata[ALIGNMENT_REVIEW_METADATA_NAME_KEY]
     if not isinstance(session_id, str):

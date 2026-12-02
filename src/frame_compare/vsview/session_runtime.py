@@ -458,7 +458,7 @@ def prepare_preview_clip(
                         _Primaries=primaries,
                         _Range=vs.RANGE_FULL,
                     )
-                return preview, None, {"transfer": transfer, "primaries": primaries}
+                return preview, None, {"transfer": transfer, "primaries": int(primaries)}
     return (
         apply_preview_defaults(core, clip, label, frame_props_by_label),
         collect_preview_assumption(label, display_name, frame_props_by_label),

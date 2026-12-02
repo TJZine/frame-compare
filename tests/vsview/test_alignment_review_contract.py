@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -79,13 +80,17 @@ def _comparison_output(
     )
 
 
-def test_workspace_metadata_accepts_one_reference_and_ordered_comparisons() -> None:
+@pytest.mark.parametrize("overrides", [{}, {"transfer": 13, "primaries": 1}])
+def test_workspace_metadata_accepts_one_reference_and_ordered_comparisons(
+    overrides: dict[str, int],
+) -> None:
+    outputs = (
+        _comparison_output(2, 2, key="ref:b", authority_offset=None),
+        _reference_output(0),
+        _comparison_output(1, 1),
+    )
     workspace = parse_alignment_review_workspace_metadata(
-        (
-            _comparison_output(2, 2, key="ref:b", authority_offset=None),
-            _reference_output(0),
-            _comparison_output(1, 1),
-        )
+        tuple(replace(output, metadata={**output.metadata, **overrides}) for output in outputs)
     )
 
     assert workspace.session_id == _SESSION_ID
@@ -97,6 +102,32 @@ def test_workspace_metadata_accepts_one_reference_and_ordered_comparisons() -> N
     ]
     assert workspace.comparisons[0].comparison_key == "ref:a"
     assert workspace.comparisons[0].source_frame_count == 100
+
+
+@pytest.mark.parametrize("role", ["reference", "comparison"])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"transfer": 13}, id="transfer-only"),
+        pytest.param({"primaries": 1}, id="primaries-only"),
+        pytest.param({"transfer": "13", "primaries": 1}, id="string-transfer"),
+        pytest.param({"transfer": 13, "primaries": True}, id="bool-primaries"),
+        pytest.param({"transfer": 1, "primaries": 9}, id="unsupported-pair"),
+    ],
+)
+def test_workspace_metadata_rejects_invalid_packing_overrides(
+    role: str, overrides: dict[str, object]
+) -> None:
+    outputs = (_reference_output(0), _comparison_output(1, 1))
+    candidates = tuple(
+        replace(output, metadata={**output.metadata, **overrides})
+        if output.metadata[ALIGNMENT_REVIEW_METADATA_ROLE_KEY] == role
+        else output
+        for output in outputs
+    )
+
+    with pytest.raises(AlignmentReviewContractError, match="packing overrides are invalid"):
+        parse_alignment_review_workspace_metadata(candidates)
 
 
 @pytest.mark.parametrize("old_version", [1])
