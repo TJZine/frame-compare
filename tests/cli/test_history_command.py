@@ -287,6 +287,34 @@ def test_history_list_marks_recordless_redirect_unavailable(tmp_path: Path) -> N
     assert redirected.name in result.stderr
 
 
+def test_history_list_human_preserves_rows_with_pre_epoch_timestamp(tmp_path: Path) -> None:
+    report = _setup(tmp_path)
+    completed = read_run_result(report.parent / "run_result.toml")
+    historical = report.parent.with_name("Historical Run")
+    historical.mkdir()
+    start = datetime(1900, 1, 1, tzinfo=UTC)
+    end = start + timedelta(seconds=5)
+    write_run_result(
+        historical, replace(completed, started_at=start, completed_at=end, report_path=None)
+    )
+
+    human = _invoke(tmp_path, ["list"])
+    machine = _invoke(tmp_path, ["list", "--json"])
+
+    assert human.exit_code == machine.exit_code == 0
+    normal_row, historical_row = human.stdout.splitlines()[1:]
+    assert normal_row.startswith("Exact Run")
+    assert historical_row.startswith("Historical Run")
+    try:
+        expected_time = end.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except (OSError, OverflowError, ValueError):
+        expected_time = "1900-01-01 00:00:05 UTC"
+    assert expected_time in historical_row
+    historical_json = json.loads(machine.stdout)["runs"][1]
+    assert historical_json["started_at"] == "1900-01-01T00:00:00Z"
+    assert historical_json["completed_at"] == "1900-01-01T00:00:05Z"
+
+
 def test_history_list_human_exposes_local_time_counts_and_status(tmp_path: Path) -> None:
     report = _setup(tmp_path)
     generated_root = report.parent.parent

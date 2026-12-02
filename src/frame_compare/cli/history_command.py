@@ -65,7 +65,13 @@ def _print_history_table(entries: list[HistoryEntry], generated_root: Path) -> N
     rows = [headers]
     for entry in entries:
         timestamp = entry.completed_at or entry.started_at
-        when = timestamp.astimezone().strftime("%Y-%m-%d %H:%M:%S") if timestamp else "unknown"
+        when = "unknown"
+        if timestamp is not None:
+            try:
+                when = timestamp.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+            except (OSError, OverflowError, ValueError):
+                # History records already store UTC, including dates outside the local clock range.
+                when = timestamp.strftime("%Y-%m-%d %H:%M:%S UTC")
         row = [entry.name, when]
         record = entry.record
         if include_counts:
