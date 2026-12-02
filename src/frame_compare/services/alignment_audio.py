@@ -397,7 +397,7 @@ def measure_selected_audio_duration(
         return False
 
     def read_packets(interval: str, consumer: Callable[[bytes], None], limit: int) -> None:
-        run_subprocess(
+        proc = run_subprocess(
             [
                 "ffprobe",
                 "-v",
@@ -418,6 +418,8 @@ def measure_selected_audio_duration(
             max_stdout_bytes=limit,
             max_stderr_bytes=PROBE_STDERR_BYTES,
         )
+        if proc.stderr:
+            raise ValueError("ffprobe reported an error while reading audio packets")
 
     try:
         if timeline.verify_start:
