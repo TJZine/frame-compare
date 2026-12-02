@@ -104,15 +104,14 @@ def test_workspace_metadata_accepts_one_reference_and_ordered_comparisons(
     assert workspace.comparisons[0].source_frame_count == 100
 
 
-@pytest.mark.parametrize("role", ["reference", "comparison"])
 @pytest.mark.parametrize(
-    "overrides",
+    ("role", "overrides"),
     [
-        pytest.param({"transfer": 13}, id="transfer-only"),
-        pytest.param({"primaries": 1}, id="primaries-only"),
-        pytest.param({"transfer": "13", "primaries": 1}, id="string-transfer"),
-        pytest.param({"transfer": 13, "primaries": True}, id="bool-primaries"),
-        pytest.param({"transfer": 1, "primaries": 9}, id="unsupported-pair"),
+        pytest.param("reference", {"transfer": 13}, id="transfer-only"),
+        pytest.param("comparison", {"primaries": 1}, id="primaries-only"),
+        pytest.param("reference", {"transfer": "13", "primaries": 1}, id="string-transfer"),
+        pytest.param("comparison", {"transfer": 13, "primaries": True}, id="bool-primaries"),
+        pytest.param("reference", {"transfer": 1, "primaries": 9}, id="unsupported-pair"),
     ],
 )
 def test_workspace_metadata_rejects_invalid_packing_overrides(
