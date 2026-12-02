@@ -28,6 +28,7 @@ def _request() -> ScreenshotBatchRequest:
 @patch("frame_compare.render.batch.expansion.prepare_clip_for_render")
 def test_overlay_config_contains_structured_facts_and_original_diagnostic_source(
     mock_prepare: MagicMock,
+    tmp_path: Path,
 ) -> None:
     original = MagicMock(name="decoded_source")
     prepared_graph = MagicMock(name="prepared_graph")
@@ -41,7 +42,7 @@ def test_overlay_config_contains_structured_facts_and_original_diagnostic_source
     )
     jobs = expand_batch_render_requests(
         [_request()],
-        output_dir=Path("out"),
+        output_dir=tmp_path,
         config=get_default_config(),
         overlay_mode=OverlayMode.DIAGNOSTIC,
     )
@@ -60,7 +61,9 @@ def test_overlay_config_contains_structured_facts_and_original_diagnostic_source
 
 
 @patch("frame_compare.render.batch.expansion.prepare_clip_for_render")
-def test_none_overlay_mode_does_not_create_overlay_config(mock_prepare: MagicMock) -> None:
+def test_none_overlay_mode_does_not_create_overlay_config(
+    mock_prepare: MagicMock, tmp_path: Path
+) -> None:
     source = MagicMock()
     mock_prepare.return_value = PreparedRenderSource(
         diagnostic_source=source,
@@ -72,7 +75,7 @@ def test_none_overlay_mode_does_not_create_overlay_config(mock_prepare: MagicMoc
     )
     jobs = expand_batch_render_requests(
         [_request()],
-        output_dir=Path("out"),
+        output_dir=tmp_path,
         config=get_default_config(),
         overlay_mode=OverlayMode.NONE,
     )
@@ -130,7 +133,7 @@ def test_actual_preparation_preserves_mixed_applied_facts_and_fallback_graph(
         core.placebo.Tonemap.side_effect = [graphs[0], RuntimeError("device failed")]
         jobs = expand_batch_render_requests(
             [_request(), replace(_request(), label="Fallback", clip_path=Path("fallback.mkv"))],
-            output_dir=Path("out"),
+            output_dir=tmp_path,
             config=config,
             overlay_mode=OverlayMode.DIAGNOSTIC,
         )
