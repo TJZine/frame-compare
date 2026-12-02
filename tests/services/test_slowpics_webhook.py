@@ -7,6 +7,7 @@ import logging
 import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
 
+import httpcore
 import httpx
 import pytest
 
@@ -119,6 +120,57 @@ async def test_webhook_target_is_absent_from_http_logs(
     assert any(
         record.name == "httpx" and unrelated_url in record.getMessage() for record in caplog.records
     )
+
+
+async def test_redirect_credentials_are_absent_from_httpcore_logs(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = "/notify/synthetic-path-credential"
+    query = "token=synthetic-query-credential"
+    url = f"https://hooks.example.test{path}?{query}"
+    unrelated_transport = httpx.AsyncHTTPTransport()
+    monkeypatch.setattr(
+        unrelated_transport._pool,
+        "_network_backend",
+        httpcore.AsyncMockBackend([b"HTTP/1.1 204 No Content\r\nX-Test: unrelated\r\n\r\n"]),
+    )
+
+    class RedirectTransport(httpx.AsyncHTTPTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            async with httpx.AsyncClient(transport=unrelated_transport) as client:
+                unrelated = await client.get("https://other.example.test/check")
+                assert unrelated.status_code == 204
+            return await super().handle_async_request(request)
+
+    transport = RedirectTransport()
+    # Stub only the network stream so HTTP Core parses and traces the raw headers.
+    monkeypatch.setattr(
+        transport._pool,
+        "_network_backend",
+        httpcore.AsyncMockBackend(
+            [
+                f"HTTP/1.1 302 Found\r\nLocation: {path}?{query}\r\nContent-Length: 0\r\n\r\n".encode()
+            ]
+        ),
+    )
+    caplog.set_level(logging.DEBUG)
+
+    result = await deliver_slowpics_webhook(
+        webhook_url=url, slowpics_url=_SLOWPICS_URL, transport=transport
+    )
+
+    assert result.failure_kind == WebhookFailureKind.HTTP_STATUS
+    assert result.status_code == 302
+    assert any(
+        record.name == "httpcore.http11"
+        and record.levelno == logging.DEBUG
+        and "unrelated" in record.getMessage()
+        for record in caplog.records
+    )
+    for record in caplog.records:
+        for secret in ("synthetic-path-credential", "synthetic-query-credential"):
+            assert secret not in record.getMessage()
+            assert secret not in repr(vars(record))
 
 
 @pytest.mark.parametrize(

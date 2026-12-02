@@ -84,19 +84,36 @@ def _validate_webhook_url(webhook_url: str) -> httpx.URL | None:
 @contextmanager
 def _hide_webhook_request_log(url: httpx.URL) -> Generator[None]:
     # HTTPX logs the URL as an argument before running response hooks.
-    logger = logging.getLogger("httpx")
+    httpx_logger = logging.getLogger("httpx")
+    # HTTP Core traces raw headers on these child loggers before HTTPX sees them.
+    # Logger filters only run on the logger that creates the record.
+    httpcore_loggers = [
+        logging.getLogger(f"httpcore.{name}")
+        for name in ("connection", "http11", "http2", "proxy", "socks")
+    ]
+    raw_path, _, query = url.raw_path.decode("ascii").partition("?")
+    secrets = tuple(part for part in (str(url), raw_path, url.path, query) if part not in ("", "/"))
 
-    def keep_record(record: logging.LogRecord) -> bool:
+    def keep_httpx_record(record: logging.LogRecord) -> bool:
         args = record.args
         return not isinstance(args, tuple) or not any(
             isinstance(arg, httpx.URL) and arg == url for arg in args
         )
 
-    logger.addFilter(keep_record)
+    def keep_httpcore_record(record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        args = repr(record.args)
+        return not any(secret in message or secret in args for secret in secrets)
+
     try:
+        httpx_logger.addFilter(keep_httpx_record)
+        for logger in httpcore_loggers:
+            logger.addFilter(keep_httpcore_record)
         yield
     finally:
-        logger.removeFilter(keep_record)
+        httpx_logger.removeFilter(keep_httpx_record)
+        for logger in httpcore_loggers:
+            logger.removeFilter(keep_httpcore_record)
 
 
 async def _discard_redirect_location(response: httpx.Response) -> None:
