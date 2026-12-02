@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -74,21 +75,50 @@ finally:
 
 
 def test_interrupted_stderr_keeps_healthy_minimal_stream(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class CaptureStderr:
         flushed = False
 
+        def write(self, text: str) -> int:
+            return captured.write(text)
+
         def flush(self) -> None:
+            captured.flush()
             self.flushed = True
 
+    captured = io.StringIO()
     stderr = CaptureStderr()
-    monkeypatch.setattr(sys, "stderr", stderr)
 
-    entry._prepare_interrupted_stderr()
+    def interrupt(*args: object, **kwargs: object) -> None:
+        monkeypatch.setattr(sys, "stderr", stderr)
+        raise KeyboardInterrupt
 
+    config = _write_minimal_config(tmp_path)
+    monkeypatch.setattr(entry.runner, "run", interrupt)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["frame-compare", "run", "--no-color", "--root", str(tmp_path), "--config", str(config)],
+    )
+
+    original_sigint = signal.getsignal(signal.SIGINT)
+    try:
+        with pytest.raises(SystemExit) as error:
+            entry.console_main()
+    finally:
+        if original_sigint is not None and signal.getsignal(signal.SIGINT) != original_sigint:
+            signal.signal(signal.SIGINT, original_sigint)
+
+    assert error.value.code == 130
+    summary = captured.getvalue()
+    assert summary.strip() == "! Interrupted"
     assert sys.stderr is stderr
     assert stderr.flushed
+    sys.stderr.write("stderr after interruption\n")
+    sys.stderr.flush()
+    assert captured.getvalue() == summary + "stderr after interruption\n"
 
 
 @pytest.mark.parametrize("has_stdout", [True, False], ids=["reusable-app", "no-stdout"])
