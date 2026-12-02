@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -359,12 +358,18 @@ def handle_run(args: RunCliRawArgs, deps: RunCommandDeps) -> None:
         if not (args.quiet or args.json_output) and (
             interrupted is not None or isinstance(error, KeyboardInterrupt)
         ):
-            with suppress(KeyboardInterrupt):
+            try:
                 print_interruption(
                     deps.console_factory(stderr=True, no_color=effective_no_color),
                     interrupted,
                     root=args.resolved_root,
                 )
+            except (KeyboardInterrupt, OSError):
+                pass
+            except SystemExit as exc:
+                # Rich exits with code 1 while handling a broken output pipe.
+                if exc.code != 1 or not isinstance(exc.__context__, BrokenPipeError):
+                    raise
         raise typer.Exit(code=int(ExitCode.INTERRUPTED)) from None
     except Exception as error:
         if failure_diagnostics is None:
