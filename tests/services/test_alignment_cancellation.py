@@ -255,20 +255,39 @@ async def test_worker_error_racing_outer_cancellation_does_not_replace_cancellat
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("probe_fails", "progress_fails", "cancel"),
+    ("probe_error_type", "progress_error_type", "cancel"),
     [
-        pytest.param(True, False, False, id="probe-failure"),
-        pytest.param(True, False, True, id="during-cancellation"),
-        pytest.param(True, True, False, id="probe-and-progress-failure"),
-        pytest.param(True, True, True, id="probe-and-progress-failure-during-cancellation"),
-        pytest.param(False, True, False, id="progress-failure-after-success"),
+        pytest.param(SubprocessCleanupError, None, False, id="probe-failure"),
+        pytest.param(SubprocessCleanupError, None, True, id="during-cancellation"),
+        pytest.param(SubprocessCleanupError, OSError, False, id="probe-and-progress-failure"),
+        pytest.param(
+            SubprocessCleanupError,
+            OSError,
+            True,
+            id="probe-and-progress-failure-during-cancellation",
+        ),
+        pytest.param(None, OSError, False, id="progress-failure-after-success"),
+        pytest.param(OSError, KeyboardInterrupt, False, id="probe-error-and-keyboard-interrupt"),
+        pytest.param(OSError, asyncio.CancelledError, False, id="probe-error-and-cancelled-error"),
+        pytest.param(
+            SubprocessCleanupError,
+            KeyboardInterrupt,
+            False,
+            id="cleanup-error-and-keyboard-interrupt",
+        ),
+        pytest.param(
+            SubprocessCleanupError,
+            asyncio.CancelledError,
+            True,
+            id="cleanup-error-and-cancelled-error",
+        ),
     ],
 )
-async def test_alignment_probe_cleanup_failure_stops_optional_alignment(
+async def test_optional_alignment_probe_and_progress_error_precedence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    probe_fails: bool,
-    progress_fails: bool,
+    probe_error_type: type[Exception] | None,
+    progress_error_type: type[BaseException] | None,
     cancel: bool,
 ) -> None:
     comparison = tmp_path / "comparison_videos" / "encode.mkv"
@@ -278,8 +297,10 @@ async def test_alignment_probe_cleanup_failure_stops_optional_alignment(
     ctx.config.audio_alignment.reference_stream = None
     ctx.config.audio_alignment.comparison_streams = {}
     nested_progress = MagicMock(spec=NullProgressReporter)
-    progress_error = OSError("could not complete nested progress")
-    if progress_fails:
+    progress_error = (
+        progress_error_type("could not complete nested progress") if progress_error_type else None
+    )
+    if progress_error is not None:
         nested_progress.complete_phase.side_effect = progress_error
     ctx.reporter = nested_progress
     state = ExecutionState()
@@ -293,15 +314,15 @@ async def test_alignment_probe_cleanup_failure_stops_optional_alignment(
     deps = RunDependencies()
     started = threading.Event()
     cleanup_release = threading.Event()
-    subprocess_error = SubprocessCleanupError("child wait failed")
+    probe_error = probe_error_type("ffprobe failed") if probe_error_type else None
 
     def probe(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         assert "-read_intervals" not in argv
         started.set()
         if cancel:
             assert cleanup_release.wait(timeout=5)
-        if probe_fails:
-            raise subprocess_error
+        if probe_error is not None:
+            raise probe_error
         # A valid stream with no duration ends the computation without decoding.
         return subprocess.CompletedProcess(
             argv, 0, b'{"streams":[{"index":0,"codec_type":"audio"}]}', b""
@@ -328,8 +349,8 @@ async def test_alignment_probe_cleanup_failure_stops_optional_alignment(
             ctx, steps, request=request, prep=prep, state=state, deps=deps
         )
 
-    task = asyncio.create_task(run())
     if cancel:
+        task = asyncio.create_task(run())
         try:
             await _wait_until(started)
             task.cancel()
@@ -339,17 +360,28 @@ async def test_alignment_probe_cleanup_failure_stops_optional_alignment(
             assert not task.done()
         finally:
             cleanup_release.set()
+        run_steps = task
+    else:
+        # Await directly so a KeyboardInterrupt can be caught inside the event loop.
+        run_steps = run()
 
-    if probe_fails:
+    if isinstance(probe_error, SubprocessCleanupError):
         with pytest.raises(AudioAlignmentCleanupError) as caught:
-            await task
+            await run_steps
 
         assert caught.value.category == "cleanup_failed"
         assert caught.value.stage == "audio_probe"
-        assert caught.value.__cause__ is subprocess_error
+        assert caught.value.__cause__ is probe_error
+        render.assert_not_called()
+    elif isinstance(progress_error, (KeyboardInterrupt, asyncio.CancelledError)):
+        with pytest.raises(type(progress_error)) as caught:
+            await run_steps
+
+        assert caught.value is progress_error
+        assert state.warnings == []
         render.assert_not_called()
     else:
-        await task
+        await run_steps
         assert state.warnings == [RunWarning("alignment", "warning", f"align: {progress_error}")]
         render.assert_called_once()
 

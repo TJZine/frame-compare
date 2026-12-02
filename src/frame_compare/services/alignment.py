@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import math
+import sys
 import threading
 from collections.abc import Callable
 from contextlib import suppress
@@ -878,11 +879,15 @@ async def _await_audio_computation(
         raise
     finally:
         if stage_active and progress is not None:
+            cleanup_failed = isinstance(sys.exception(), AudioAlignmentCleanupError)
             try:
                 progress.complete_phase(retain=False)
-            except BaseException:
-                # Preserve the failure already propagating from the computation.
-                if computation_succeeded:
+            except BaseException as progress_error:
+                # Cleanup failures outrank interrupts; other failures only outrank
+                # ordinary progress errors.
+                if computation_succeeded or (
+                    not cleanup_failed and not isinstance(progress_error, Exception)
+                ):
                     raise
 
 
