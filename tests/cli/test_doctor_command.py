@@ -1,5 +1,5 @@
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import cast
 from unittest.mock import patch
 
@@ -209,6 +209,38 @@ def test_doctor_exit_code_is_3_on_core_failure(monkeypatch: MonkeyPatch) -> None
     assert "✗ VapourSynth missing" in normalized
     assert normalized.endswith("✗ Runtime is not ready for comparisons. 1 required check failed")
     assert "Core runtime is not ready" not in result.stdout
+
+
+@pytest.mark.parametrize("json_output", [False, True], ids=["human", "json"])
+def test_doctor_preserves_windows_path_in_config_hint(
+    monkeypatch: MonkeyPatch, tmp_path: Path, json_output: bool
+) -> None:
+    path = str(PureWindowsPath(r"C:\x\[BD]\config.toml"))
+    hint = f"Set FRAME_COMPARE_TMDB__API_KEY or tmdb.api_key in {path}"
+    checks = [
+        DoctorCheck(
+            name="tmdb_api_key",
+            category="network",
+            check_fn=lambda: CheckResult(
+                passed=False, message="TMDB API key not configured", hint=hint
+            ),
+        )
+    ]
+    report = run_doctor(checks=checks)
+    monkeypatch.setattr("frame_compare.cli.entry.run_doctor", lambda **_kwargs: report)
+
+    options = ["--json"] if json_output else []
+    result = runner.invoke(
+        app, ["doctor", "--root", str(tmp_path), *options], env={"COLUMNS": "240"}
+    )
+
+    assert result.exit_code == 0
+    assert result.stderr == ""
+    if json_output:
+        entry = _doctor_check_entry(json.loads(result.stdout), "tmdb_api_key")
+        assert entry["install_hint"] == hint
+    else:
+        assert f"hint {hint}" in result.stdout
 
 
 def test_doctor_human_output_is_verdict_last_and_grouped(monkeypatch: MonkeyPatch) -> None:

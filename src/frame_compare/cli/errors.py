@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from enum import IntEnum
 from pathlib import Path
 
-from rich.markup import escape
+from rich.text import Text
 
 from frame_compare.config.errors import ConfigValidationError
 from frame_compare.errors import FrameCompareError, JSONValue
@@ -47,25 +47,28 @@ def format_error_console(
     *,
     verbose: bool = False,
     verbose_hint: str | None = "--verbose",
-) -> str:
+) -> Text:
     """Format error for Rich console output with styled code and hint."""
-    output = (
-        f"[bold {FAIL}]\u2717[/] Error [{FAIL}]{escape(f'[{error.code}]')}[/]: "
-        f"{escape(error.context.message)}\n"
+    output = Text.assemble(
+        ("\u2717", f"bold {FAIL}"),
+        " Error ",
+        (f"[{error.code}]", FAIL),
+        f": {error.context.message}\n",
     )
     if error.hint:
-        output += f"  [{WARN}]Hint:[/] {escape(error.hint)}\n"
+        output.append("  ").append("Hint:", style=WARN).append(f" {error.hint}\n")
 
     details = error.context.details
     if details and any(str(value) not in error.context.message for value in details.values()):
         if verbose or verbose_hint is None:
-            output += f"\n  [{MUTED}]Details:[/]\n"
+            output.append("\n  ").append("Details:", style=MUTED).append("\n")
             for k, v in details.items():
-                output += f"    [{MUTED}]{escape(str(k))}:[/] {escape(str(v))}\n"
+                output.append("    ").append(f"{k}:", style=MUTED).append(f" {v}\n")
         else:
-            output += f"\n  [{MUTED}]For more details, run with {escape(verbose_hint)}[/]"
+            output.append("\n  ").append(f"For more details, run with {verbose_hint}", style=MUTED)
 
-    return output.rstrip()
+    output.rstrip()
+    return output
 
 
 def error_display_paths(error: FrameCompareError) -> Iterator[str]:

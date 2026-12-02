@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 import typer
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from frame_compare.cli.errors import ExitCode, format_error_json, get_exit_code
 from frame_compare.errors import FrameCompareError, JSONValue
@@ -175,7 +176,7 @@ def print_doctor_report(report: DoctorReport, *, no_color: bool = False) -> None
                 escape(result.message),
             )
             if result.hint:
-                table.add_row("", "", f"[{MUTED}]hint[/] {escape(result.hint)}")
+                table.add_row("", "", Text.assemble(("hint", MUTED), f" {result.hint}"))
         console.print(table)
 
     failed_count = len(critical_failures)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sys
 from fractions import Fraction
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -147,11 +147,12 @@ def test_run_human_output_routes_summaries_and_runtime_diagnostics(
 def test_run_renders_multiline_warning_detail_literally(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
+    path = str(PureWindowsPath(r"C:\x\[BD]\shortcut.url"))
     warning = RunWarning(
         "slow.pics",
         "warning",
         "Could not write URL shortcut",
-        "Path escaped the workspace [red]outside[/red]\nHint: choose a contained path.",
+        f"Path escaped the workspace [red]outside[/red]\nHint: move {path} inside the workspace.",
     )
     monkeypatch.setattr(
         "frame_compare.cli.entry.runner.run",
@@ -166,7 +167,7 @@ def test_run_renders_multiline_warning_detail_literally(
     assert "Comparison complete" in result.stdout
     assert "Could not write URL shortcut" in result.stdout
     assert "Path escaped the workspace [red]outside[/red]" in result.stdout
-    assert "Hint: choose a contained path." in result.stdout
+    assert f"Hint: move {path} inside the workspace." in result.stdout
 
 
 def test_run_non_tty_routes_fps_diagnostics_through_logging(

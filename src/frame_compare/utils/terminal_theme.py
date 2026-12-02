@@ -100,9 +100,9 @@ def human_console(
     return console
 
 
-def print_with_paths(console: Console, markup: str, paths: Iterable[str]) -> None:
+def print_with_paths(console: Console, content: str | Text, paths: Iterable[str]) -> None:
     """Wrap human output at the console width, keeping each path on one line."""
-    text = Text.from_markup(markup)
+    text = Text.from_markup(content) if isinstance(content, str) else content
     present_paths = sorted(
         {path for path in paths if path and path in text.plain and "\n" not in path},
         key=len,

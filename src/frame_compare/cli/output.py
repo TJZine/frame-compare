@@ -513,7 +513,7 @@ def print_result_summary(
         section = Section(
             title=f"[{STYLE_WARN}]{glyphs.warning} Warnings[/]", rail_style=BORDER_PENDING
         )
-        warning_text = Text.from_markup(_format_warning_panel_text(warnings, glyphs=glyphs))
+        warning_text = _format_warning_panel_text(warnings, glyphs=glyphs)
         for line in warning_text.split(allow_blank=True):
             section.add_line(line)
         section.print(console)
@@ -596,21 +596,20 @@ def _warning_presentations(
     return [warning for group in grouped.values() for warning in group]
 
 
-def _format_warning_panel_text(warnings: list[RunWarning], *, glyphs: GlyphSet) -> str:
-    lines: list[str] = []
+def _format_warning_panel_text(warnings: list[RunWarning], *, glyphs: GlyphSet) -> Text:
+    lines: list[Text] = []
     group_by_source = len({warning.source for warning in warnings}) > 1
     current_source: str | None = None
     for warning in warnings:
         if group_by_source and warning.source != current_source:
             if lines:
-                lines.append("")
-            lines.append(f"[bold {ACCENT}]{escape(warning.source)}[/]")
+                lines.append(Text())
+            lines.append(Text(warning.source, style=f"bold {ACCENT}"))
             current_source = warning.source
-        message = escape(warning.message)
         if warning.severity == "skipped":
-            lines.append(f"[dim]{glyphs.skipped} {message}[/]")
+            lines.append(Text(f"{glyphs.skipped} {warning.message}", style="dim"))
         else:
-            lines.append(f"[{WARN}]{glyphs.warning}[/] {message}")
+            lines.append(Text.assemble((glyphs.warning, WARN), f" {warning.message}"))
         if warning.detail is not None:
-            lines.append(f"  [dim]{escape(warning.detail)}[/]")
-    return "\n".join(lines)
+            lines.append(Text.assemble("  ", (warning.detail, "dim")))
+    return Text("\n").join(lines)

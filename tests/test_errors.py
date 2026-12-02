@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from rich.console import Console
+from rich.text import Text
 
 from frame_compare.analysis.errors import (
     MetricsCalculationError,
@@ -54,9 +55,9 @@ from frame_compare.vsview.errors import (
 )
 
 
-def _render_rich_markup(markup: str) -> str:
+def _render_rich_text(text: Text) -> str:
     console = Console(record=True, no_color=True, width=200)
-    console.print(markup)
+    console.print(text)
     return console.export_text(styles=False)
 
 
@@ -230,7 +231,7 @@ def test_format_error_console_details_and_literal_markup(
     present: list[str],
     absent: list[str],
 ) -> None:
-    rendered = _render_rich_markup(format_error_console(error, verbose=verbose, verbose_hint=hint))
+    rendered = _render_rich_text(format_error_console(error, verbose=verbose, verbose_hint=hint))
     assert f"Error [{error.code}]: {error.context.message}" in rendered
     for fragment in present:
         assert fragment in rendered
