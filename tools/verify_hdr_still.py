@@ -31,8 +31,12 @@ def compare(reference: Path, candidate: Path):
             assert result["status"] == "passed", str(path)
             inputs.append(result)
             rows = result["rows"]
-            captured = [(row.get("request"), row.get("n")) for row in rows]
-            if captured != list(enumerate(result["requests"])):
+            captured = [(row.get("request"), row.get("n"), row.get("arrays")) for row in rows]
+            # hdr_still_probe.py writes a separate capture for each request position.
+            expected = [
+                (i, n, f"request-{i:02d}-frame-{n}.npz") for i, n in enumerate(result["requests"])
+            ]
+            if captured != expected:
                 mismatches.append(f"request rows:{path}")
                 continue
             for row in rows:
@@ -118,20 +122,26 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     if args.self_test:
         # Verify comparator enforcement, rather than claiming another GPU test.
-        for case in ["ref", "good", "bad", "wrong-settings", "missing-row", "wrong-position"]:
+        invalid_cases = ["missing-row", "wrong-position", "aliased-capture"]
+        for case in ["ref", "good", "bad", "wrong-settings", *invalid_cases]:
             d = args.output / case / "h"
             d.mkdir(parents=True)
             a = np.arange(12, dtype=np.uint16).reshape(3, 2, 2)
             b = np.arange(12, dtype=np.uint8).reshape(3, 2, 2)
             if case == "bad":
                 a[0, 0, 0] += 1
-            np.savez_compressed(d / "frame.npz", native16=a, srgb8=b)
             requests = [0, 0]
-            rows = [{"request": i, "n": n, "arrays": "frame.npz"} for i, n in enumerate(requests)]
+            rows = []
+            for i, n in enumerate(requests):
+                filename = f"request-{i:02d}-frame-{n}.npz"
+                np.savez_compressed(d / filename, native16=a, srgb8=b)
+                rows.append({"request": i, "n": n, "arrays": filename})
             if case == "missing-row":
                 rows.pop()
             elif case == "wrong-position":
                 rows[1]["request"] = 0
+            elif case == "aliased-capture":
+                rows[1]["arrays"] = rows[0]["arrays"]
             metadata = {
                 "status": "passed",
                 "rows": rows,
@@ -153,8 +163,7 @@ def main():
         wrong_settings = compare(args.output / "ref", args.output / "wrong-settings")
         assert good["status"] == "passed" and bad["status"] == "failed"
         invalid_rows = {
-            case: compare(args.output / "ref", args.output / case)
-            for case in ["missing-row", "wrong-position"]
+            case: compare(args.output / "ref", args.output / case) for case in invalid_cases
         }
         for comparison in invalid_rows.values():
             assert comparison["status"] == "failed"
