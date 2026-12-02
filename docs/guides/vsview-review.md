@@ -72,12 +72,17 @@ the clip depends on the session.
   mapping. VSView receives full-range RGB with sRGB transfer and BT.709 primaries.
   If the fallback mapper is used, VSView interprets its RGB samples as sRGB, matching
   how the screenshot encoder presents them.
-- **Tone mapping disabled.** Frame Compare keeps valid source color properties on
-  the preview clip and fills missing or unspecified matrix, transfer, and primaries
-  with BT.709 defaults. VSView then applies its ordinary SDR packing. SDR sources
-  follow this path even when tone mapping is enabled.
-- **Legacy sessions without tone-map settings.** These use the same preview defaults
-  and SDR packing as sessions with tone mapping disabled.
+- **Tone mapping disabled.** Without a parent frame-property snapshot for the
+  source, Frame Compare leaves the clip's properties as-is, including unspecified
+  values. When a snapshot is present, Frame Compare sets matrix, transfer, and
+  primaries to their BT.709 defaults wherever the corresponding snapshot field
+  is missing, unreadable, or unspecified. This can overwrite valid clip tags,
+  including PQ transfer and BT.2020 primaries. Other fields retain their clip
+  values. VSView then applies its ordinary SDR packing. SDR sources follow this
+  path even when tone mapping is enabled.
+- **Legacy sessions without tone-map settings.** These follow the disabled path.
+  The presence and contents of the parent snapshot govern preview defaults, and
+  VSView applies its ordinary SDR packing.
 
 If neither live nor static labels fit, a warning accompanies the preview and explicit
 numeric entry remains available.
