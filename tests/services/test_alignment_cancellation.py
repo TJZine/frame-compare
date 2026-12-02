@@ -19,6 +19,9 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from frame_compare.orchestration import execution
+from frame_compare.orchestration.execution_types import ExecutionState, FramePlanPhaseOutput
+from frame_compare.orchestration.types import RunDependencies
 from frame_compare.services import alignment, alignment_audio
 from frame_compare.services.alignment_audio import (
     AudioStreamInfo,
@@ -39,7 +42,10 @@ from frame_compare.services.errors import (
     raise_if_alignment_cancelled,
 )
 from frame_compare.services.types import AlignmentConfig
+from frame_compare.utils.progress import NullProgressReporter
 from frame_compare.utils.subproc import SubprocessCleanupError
+from tests.orchestration.phase_task_helpers import _clip, _context, prep_for_context
+from tests.run_request_support import make_run_request
 from tests.services.alignment_request_test_support import alignment_request
 
 
@@ -243,66 +249,78 @@ async def test_worker_error_racing_outer_cancellation_does_not_replace_cancellat
 
 
 @pytest.mark.anyio
-async def test_cleanup_failure_after_cancellation_replaces_cancellation(
+@pytest.mark.parametrize("cancel", [False, True], ids=["probe-failure", "during-cancellation"])
+async def test_alignment_probe_cleanup_failure_stops_optional_alignment(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    cancel: bool,
 ) -> None:
-    reference = tmp_path / "reference.mkv"
-    comparison = tmp_path / "comparison.mkv"
-    reference.touch()
+    comparison = tmp_path / "comparison_videos" / "encode.mkv"
+    ctx = _context(tmp_path, comparisons=[_clip(comparison, label="Encode")])
     comparison.touch()
-    config = AlignmentConfig(cache_results=False)
-    request = alignment_request(
-        reference=reference,
-        comparisons=[comparison],
-        generated_dir=tmp_path,
+    ctx.config.audio_alignment.use_vsview = False
+    state = ExecutionState()
+    steps = execution.RunSteps(
+        reporter=NullProgressReporter(), state=state, monotonic_timer=time.monotonic
     )
+    request = make_run_request(root=tmp_path, config=ctx.config, skip_analysis=True)
+    prep = prep_for_context(ctx, state)
+    deps = RunDependencies()
     started = threading.Event()
     cleanup_release = threading.Event()
     subprocess_error = SubprocessCleanupError("child wait failed")
 
-    def fail_cleanup_after_cancel(
-        *_args: Any, cancellation: threading.Event, **_kwargs: Any
-    ) -> Any:
+    def fail_probe_cleanup(argv: list[str], **_kwargs: object) -> None:
+        assert "-read_intervals" not in argv
         started.set()
-        while not cancellation.is_set():
-            time.sleep(0.001)
-        cleanup_release.wait(timeout=2)
-        try:
-            raise subprocess_error
-        except SubprocessCleanupError as cause:
-            raise AudioAlignmentCleanupError(
-                "packet probe child was not reaped",
-                category="cleanup_failed",
-                stage="audio_probe",
-            ) from cause
+        if cancel:
+            assert cleanup_release.wait(timeout=5)
+        raise subprocess_error
 
-    monkeypatch.setattr(alignment, "_estimate_audio_pair", fail_cleanup_after_cancel)
+    monkeypatch.setattr(alignment_audio, "run_subprocess", fail_probe_cleanup)
+    monkeypatch.setattr(
+        execution, "select_initial_frame_plan", lambda *_a, **_kw: FramePlanPhaseOutput([0])
+    )
+    render = MagicMock()
+    monkeypatch.setattr(execution, "run_render_phase", render)
     diagnostics = MagicMock()
     review = MagicMock()
     cache_write = MagicMock()
     monkeypatch.setattr(alignment, "_write_run_diagnostics", diagnostics)
     monkeypatch.setattr(alignment, "maybe_launch_alignment_vsview", review)
     monkeypatch.setattr(alignment, "save_reusable_offsets", cache_write)
-    task = asyncio.create_task(alignment.align_clips_from_request(request, config))
-    await _wait_until(started)
-    task.cancel()
-    await asyncio.sleep(0.01)
-    task.cancel()
-    await asyncio.sleep(0.01)
-    assert not task.done()
-    cleanup_release.set()
+
+    async def run() -> None:
+        await execution.run_selection_steps(
+            ctx, steps, request=request, prep=prep, state=state, deps=deps
+        )
+        await execution.run_output_steps(
+            ctx, steps, request=request, prep=prep, state=state, deps=deps
+        )
+
+    task = asyncio.create_task(run())
+    if cancel:
+        try:
+            await _wait_until(started)
+            task.cancel()
+            await asyncio.sleep(0.01)
+            task.cancel()
+            await asyncio.sleep(0.01)
+            assert not task.done()
+        finally:
+            cleanup_release.set()
 
     with pytest.raises(AudioAlignmentCleanupError) as caught:
         await task
 
     assert caught.value.category == "cleanup_failed"
+    assert caught.value.stage == "audio_probe"
     assert caught.value.__cause__ is subprocess_error
     assert any(
-        frame.name == "fail_cleanup_after_cancel"
-        for frame in extract_tb(caught.value.__traceback__)
+        frame.name == "_load_ffprobe_json" for frame in extract_tb(caught.value.__traceback__)
     )
-    assert extract_tb(subprocess_error.__traceback__)[-1].name == "fail_cleanup_after_cancel"
+    assert extract_tb(subprocess_error.__traceback__)[-1].name == "fail_probe_cleanup"
+    render.assert_not_called()
     diagnostics.assert_not_called()
     review.assert_not_called()
     cache_write.assert_not_called()

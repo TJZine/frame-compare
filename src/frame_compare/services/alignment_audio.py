@@ -210,6 +210,12 @@ def _load_ffprobe_json(argv: list[str], *, operation: str) -> dict[str, object]:
             max_stdout_bytes=PROBE_STDOUT_BYTES,
             max_stderr_bytes=PROBE_STDERR_BYTES,
         )
+    except SubprocessCleanupError as exc:
+        raise AudioAlignmentCleanupError(
+            f"could not reap ffprobe while {operation}",
+            category="cleanup_failed",
+            stage="audio_probe",
+        ) from exc
     except FileNotFoundError:
         raise FFmpegNotFoundError() from None
     except TimeoutExpired as e:
