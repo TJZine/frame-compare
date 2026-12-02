@@ -4,6 +4,7 @@ const ReviewState = (() => {
     const FORMAT = 'frame-compare-review';
     const SCHEMA_VERSION = 1;
     const MAX_NOTE_SCALARS = 1000;
+    const MIN_IMPORT_LIMIT_BYTES = 8 * 1024 * 1024;
     const TAGS = new Set([null, 'artifact', 'detail', 'motion', 'color', 'other']);
     const PERSISTENCE_WARNING = 'Changes are kept only for this session. Export review JSON to keep them.';
     const REPORT_MISMATCH = 'This review belongs to a different report. No changes were made.';
@@ -239,6 +240,12 @@ const ReviewState = (() => {
             storage: viewer.localStorage(),
         });
         let importGeneration = 0;
+        // At most one record per frame. Each scalar needs at most six JSON bytes
+        // (a control-character escape), with room for record and document metadata.
+        const maxImportBytes = Math.max(
+            MIN_IMPORT_LIMIT_BYTES,
+            512 + viewer.state.data.frames.length * (256 + 6 * MAX_NOTE_SCALARS),
+        );
         let renderedFrameOrdinal = null;
         let initialWarningPending = Boolean(model.status().warning);
 
@@ -308,6 +315,9 @@ const ReviewState = (() => {
                 if (!file) return;
                 if (!file.name.toLowerCase().endsWith('.json')) {
                     throw new ReviewStateError('Choose one .json review file.');
+                }
+                if (file.size > maxImportBytes) {
+                    throw new ReviewStateError(`Import exceeds ${maxImportBytes.toLocaleString()} bytes.`);
                 }
                 const text = await file.text();
                 if (generation !== importGeneration) return;

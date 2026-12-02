@@ -120,7 +120,7 @@ async function reviewControllerContracts() {
     }
 
     function file(name, text) {
-        return { name, async text() { return text; } };
+        return { name, size: Buffer.byteLength(text), async text() { return text; } };
     }
 
     const dom = {
@@ -181,7 +181,7 @@ async function reviewControllerContracts() {
             resolve = resolveRead;
             reject = rejectRead;
         });
-        return { file: { name, text: () => pending }, resolve, reject };
+        return { file: { name, size: 100, text: () => pending }, resolve, reject };
     }
 
     assert.equal(dom.reviewPreferred.replaceCount, 1);
@@ -292,6 +292,17 @@ async function reviewControllerContracts() {
         async text() { throw new Error('File could not be read.'); },
     });
     assert.equal(status(), 'File could not be read. No changes were made.');
+    let oversizedRead = false;
+    await chooseFile({
+        name: 'oversized.json',
+        size: 8 * 1024 * 1024 + 1,
+        async text() {
+            oversizedRead = true;
+            return exported([]);
+        },
+    });
+    assert.equal(oversizedRead, false);
+    assert.match(status(), /^Import exceeds .* bytes\. No changes were made\.$/);
     assert.equal(confirmations.length, 2);
     assert.equal(storage.value, replacedBytes);
     assert.deepEqual(JSON.parse(JSON.stringify(model.all())), incoming);
@@ -356,6 +367,22 @@ async function reviewControllerContracts() {
         assert.deepEqual(announcements.slice(before), [expected]);
         assert.equal(status(), expected);
     }
+
+    // A large report must still accept its own escape-heavy export.
+    const frameCount = 1400;
+    viewer.state.data.frames = Array.from({ length: frameCount }, () => ({}));
+    storage = new Storage();
+    const largeTarget = ReviewState.createController(viewer);
+    largeTarget.bind();
+    const largeSource = ReviewState.create({ reportId, payloadVersion: '1.4', frameCount, clipCount: 2 });
+    const escapedNote = '\u0000'.repeat(1000);
+    largeSource.replaceAll(Array.from({ length: frameCount }, (_, ordinal) => record(ordinal, escapedNote)));
+    const largeFile = file('large.json', largeSource.exportText());
+    assert.ok(largeFile.size > 8 * 1024 * 1024);
+    await chooseFile(largeFile);
+    assert.equal(status(), 'Review import applied.');
+    assert.equal(largeTarget.model.status().count, frameCount);
+    assert.equal(largeTarget.model.get(frameCount - 1).note, escapedNote);
 }
 
 module.exports = { reviewControllerContracts };
