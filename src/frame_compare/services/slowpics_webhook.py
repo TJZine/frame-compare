@@ -82,8 +82,11 @@ def _validate_webhook_url(webhook_url: str) -> httpx.URL | None:
         # HTTPX percent-encodes raw spaces in the request target during parsing.
         if " " in path or " " in query:
             return None
-        return url.copy_with(host=normalized_host) if normalized_host != host else url
-    except httpx.InvalidURL:
+        if normalized_host != host:
+            url = url.copy_with(host=normalized_host)
+        # HTTPX decodes IDNA when it reads .host during request construction.
+        return url if url.host else None
+    except (httpx.InvalidURL, UnicodeError):
         return None
 
 

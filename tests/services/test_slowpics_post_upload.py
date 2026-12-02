@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from frame_compare.config.loader import get_default_config
 from frame_compare.services.slowpics_post_upload import (
     SlowpicsPostUploadRequest,
@@ -241,10 +243,10 @@ async def test_run_slowpics_post_upload_actions_webhook_validation_failure_retur
     )
 
 
+@pytest.mark.parametrize("malformed_host", ["192.168.1.999.", "xn--.test", "xn--.test."])
 async def test_invalid_normalized_webhook_host_preserves_shortcut_result(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, malformed_host: str
 ) -> None:
-    malformed_host = "192.168.1.999."
     run_dir = tmp_path / "workspace" / "generated" / "Collateral"
     request = _request(tmp_path, run_dir=run_dir, webhook_url=f"https://{malformed_host}/notify")
     diagnostics: list[tuple[str, dict[str, object]]] = []
