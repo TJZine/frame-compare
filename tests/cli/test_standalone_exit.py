@@ -40,6 +40,36 @@ entry.console_main()
     assert result.returncode == 130, result.stdout
 
 
+def test_interrupted_run_preserves_exit_with_descriptorless_stderr(tmp_path: Path) -> None:
+    config = _write_minimal_config(tmp_path)
+    script = """
+import io
+import os
+import sys
+from frame_compare.cli import entry
+
+def interrupt(*args, **kwargs):
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    sys.stderr = io.TextIOWrapper(
+        io.BufferedRWPair(io.FileIO(os.devnull, "rb"), io.FileIO(write_fd, "wb"))
+    )
+    sys.stderr.write("pending diagnostic")
+    raise KeyboardInterrupt
+
+entry.runner.run = interrupt
+sys.argv[1:1] = ['run', '--no-color']
+entry.console_main()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, "--root", str(tmp_path), "--config", str(config)],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 130, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("has_stdout", [True, False], ids=["reusable-app", "no-stdout"])
 def test_broken_interruption_summary_preserves_stdout_and_exit(
     tmp_path: Path, has_stdout: bool

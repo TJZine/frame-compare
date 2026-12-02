@@ -586,8 +586,16 @@ def console_main() -> None:
                 except OSError:
                     # CPython turns a shutdown flush failure into exit 120.
                     # Give any buffered diagnostics a writable destination.
-                    with open(os.devnull, "wb") as sink:
-                        os.dup2(sink.fileno(), stderr.fileno())
+                    try:
+                        stderr_fd = stderr.fileno()
+                    except (OSError, ValueError):
+                        # The replacement must stay open through interpreter shutdown.
+                        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+                        if sys.__stderr__ is stderr:
+                            sys.__stderr__ = sys.stderr
+                    else:
+                        with open(os.devnull, "wb") as sink:
+                            os.dup2(sink.fileno(), stderr_fd)
         raise
     except Exception:
         typer.echo(UNEXPECTED_ERROR_MESSAGE, err=True)
