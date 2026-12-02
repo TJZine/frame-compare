@@ -393,7 +393,7 @@ uv run --no-sync pytest -o addopts="" -q -ra `
   tests/utils/test_subproc.py::test_successful_leader_cannot_leave_a_capture_pipe_open `
   tests/services/test_alignment_paired_streaming.py::test_paired_collection_finishes_when_descendant_inherits_pipe `
   tests/vs/test_source_index_cache.py::test_cold_write_warm_hit_and_same_length_source_overwrite `
-  tests/vs/test_source_index_cache.py::test_source_overwrite_after_index_replace_prevents_metadata_commit
+  tests/vs/test_source_index_cache.py::test_failed_transaction_cleans_staging_and_never_commits[publish-error]
 ```
 
 The application starts its children with normal `Popen` and immediately assigns
