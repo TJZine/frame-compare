@@ -719,9 +719,7 @@ enable = false
         asyncio.run(execute_run(request, deps=deps))
 
 
-@pytest.mark.parametrize(
-    "defect", ["sample", "backend", "algorithm-id", "identity-json", "wrong-mode"]
-)
+@pytest.mark.parametrize("defect", ["sample", "wrong-mode"])
 def test_execute_run_refuses_invalid_performance_cache_and_repairs_in_normal_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, defect: str
 ) -> None:
@@ -748,12 +746,6 @@ def test_execute_run_refuses_invalid_performance_cache_and_repairs_in_normal_mod
     assert payload["sampled_source_frames"] == [49]
     if defect == "sample":
         payload["sampled_source_frames"] = [50]
-    elif defect == "backend":
-        payload["metadata"]["metric_backend"] = "other_backend"
-    elif defect == "algorithm-id":
-        payload["metadata"]["algorithm_id"] = "other_algorithm"
-    elif defect == "identity-json":
-        payload["metadata"]["algorithm_identity_json"] = "{}"
     else:
         quality = config.analysis.model_copy(
             update={"performance_mode": AnalysisPerformanceMode.QUALITY}

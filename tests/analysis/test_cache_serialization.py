@@ -89,6 +89,40 @@ def test_request_aware_cache_load_rejects_mismatched_provenance(tmp_path: Path) 
     assert result.reason == "mismatched_inputs"
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("metric_backend", "other_backend"),
+        ("algorithm_id", "other_algorithm"),
+        ("algorithm_identity_json", "{}"),
+    ],
+)
+def test_request_aware_cache_load_rejects_mismatched_algorithm_metadata(
+    tmp_path: Path, field: str, value: str
+) -> None:
+    config = AnalysisConfig()
+    request = MetricCacheRequest(analysis_source_path=None)
+    path = cache_file(tmp_path, "fp")
+    metadata = valid_cache_metadata_payload(config, frame_count=1)
+    payload = {
+        "version": CACHE_VERSION,
+        "fingerprint": "fp",
+        "luminance": [0.5],
+        "motion": [0.0],
+        "metadata": metadata,
+        "sampled_source_frames": None,
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert load_cached_metrics_for_request(tmp_path, "fp", request, config=config).success
+
+    metadata[field] = value
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    result = load_cached_metrics_for_request(tmp_path, "fp", request, config=config)
+
+    assert result.success is False
+    assert result.reason == "mismatched_inputs"
+
+
 def _performance_source_frames(metric_range: MetricFrameRange) -> tuple[int, ...]:
     return tuple(
         frame

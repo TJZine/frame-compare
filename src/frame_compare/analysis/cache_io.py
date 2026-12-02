@@ -7,6 +7,7 @@ import json
 import re
 from dataclasses import replace
 from fractions import Fraction
+from itertools import zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -317,12 +318,10 @@ def load_cached_metrics(
                 window_start=data.metadata.metric_source_start,
                 window_end_exclusive=data.metadata.metric_source_end_exclusive,
             )
-            if len(samples) != sum(burst.frame_count for burst in bursts):
-                return CacheLoadResult(success=False, reason="corrupted")
             expected = (
                 frame for burst in bursts for frame in range(burst.start, burst.end_exclusive)
             )
-            if any(stored != planned for stored, planned in zip(samples, expected, strict=True)):
+            if any(stored != planned for stored, planned in zip_longest(samples, expected)):
                 return CacheLoadResult(success=False, reason="corrupted")
         metrics = FrameMetrics(
             luminance=data.luminance,
