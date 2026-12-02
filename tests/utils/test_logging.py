@@ -170,6 +170,8 @@ def test_exception_diagnostics_preserve_rendering(
 def test_human_exception_traceback_omits_frame_locals(
     monkeypatch: pytest.MonkeyPatch, rich_output: bool, logger_name: str, no_color: bool
 ) -> None:
+    # Structlog's traceback formatter creates its own Rich console.
+    monkeypatch.setenv("COLUMNS", "120")
     stream = io.StringIO()
     monkeypatch.setattr(sys, "stderr", stream)
     console = Console(
