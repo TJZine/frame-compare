@@ -366,8 +366,21 @@ def test_native_still_tonemap_is_independent_of_request_history() -> None:
             MasteringDisplayMinLuminance=.0001,MasteringDisplayMaxLuminance=1000.0,
             ContentLightLevelMax=1000.0,ContentLightLevelAverage=100.0)
         settings=TonemapSettings();unchanged=asdict(settings)
-        histories=[[2],[0,2],list(range(9)),list(reversed(range(9))),[8,2,1,2,0,2]]
-        results={}
+        def digest(frame):
+            pixels=np.stack([np.asarray(frame[i]) for i in range(3)])
+            return hashlib.sha256(pixels.tobytes()).hexdigest()
+
+        expected=[]
+        for n in range(source.num_frames):
+            reference=apply_libplacebo(source[n:n+1],settings,core)
+            assert isinstance(reference,TonemapResult)
+            with reference.clip.get_frame(0) as frame:
+                expected.append(digest(frame))
+            del reference
+        assert len(set(expected)) == source.num_frames, 'fixture frames must map distinctly'
+
+        repeated=[8,2,1,2,0,2]
+        histories=[[2],[0,2],list(range(9)),list(reversed(range(9))),repeated]
         for history in histories:
             result=apply_libplacebo(source,settings,core,still_image=True)
             assert isinstance(result,TonemapResult)
@@ -375,20 +388,20 @@ def test_native_still_tonemap_is_independent_of_request_history() -> None:
             assert result.clip.num_frames == source.num_frames
             assert result.clip.fps == source.fps
             for n in history:
-                f=result.clip.get_frame(n)
-                h=hashlib.sha256(np.stack([np.asarray(f[i]) for i in range(3)]).tobytes()).hexdigest()
-                assert n not in results or results[n] == h
-                results[n]=h
+                with result.clip.get_frame(n) as frame:
+                    assert digest(frame) == expected[n], f'sequential frame {n} in {history}'
             del result;gc.collect()
         result=apply_libplacebo(source,settings,core,still_image=True)
-        futures=[result.clip.get_frame_async(n) for n in [8,2,1,2,0,2]]
-        for n,future in zip([8,2,1,2,0,2],futures):
-            f=future.result()
-            assert hashlib.sha256(np.stack([np.asarray(f[i]) for i in range(3)]).tobytes()).hexdigest() == results[n]
+        assert isinstance(result,TonemapResult)
+        futures=[result.clip.get_frame_async(n) for n in repeated]
+        for n,future in zip(repeated,futures):
+            with future.result() as frame:
+                assert digest(frame) == expected[n], f'async frame {n}'
         assert asdict(settings) == unchanged
         print('OK')
         """,
-        timeout=90,
+        # Includes nine fresh reference mappers as well as the request histories.
+        timeout=180,
     )
     _assert_vs_process_ok(result)
 
