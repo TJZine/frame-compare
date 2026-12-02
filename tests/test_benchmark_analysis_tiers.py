@@ -5,13 +5,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from fractions import Fraction
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -29,6 +30,12 @@ from frame_compare.config.loader import get_default_config
 from frame_compare.config.schema import AnalysisConfig
 from frame_compare.config.schema_enums import ScreenshotActiveRectDetection
 from frame_compare.config.schema_models import SourceOverrideConfig
+from frame_compare.orchestration.context import ClipProbeSnapshot
+from frame_compare.orchestration.probing.probe_cache import (
+    compute_probe_cache_key,
+    live_probe_fingerprint,
+    save_clip_probe_cache,
+)
 
 
 def test_help_exposes_only_production_benchmark_options() -> None:
@@ -365,6 +372,71 @@ def test_run_tier_uses_prepared_reference_fps_for_selection(
     assert request.metric_frame_range == frame_range
     assert captured["selection_fps"] == Fraction(25)
     assert cast(FrameSelection, result["selection"]).frames == [7]
+
+
+def test_main_reaches_trials_with_production_probe_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None or shutil.which("ffprobe") is None:
+        pytest.skip("ffmpeg and ffprobe are required for a live probe fingerprint")
+
+    script = _load_script()
+    video = tmp_path / "reference.mkv"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=32x32:rate=24",
+            "-frames:v",
+            "4",
+            "-c:v",
+            "ffv1",
+            str(video),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    fingerprint = live_probe_fingerprint(video).fingerprint
+    assert fingerprint.source_token is not None
+    snapshot = ClipProbeSnapshot(
+        fingerprint=fingerprint, width=32, height=32, num_frames=4, fps=Fraction(24), is_hdr=False
+    )
+    save_clip_probe_cache(
+        tmp_path / "generated" / "clip_probe.toml",
+        {compute_probe_cache_key(fingerprint): snapshot},
+    )
+    (tmp_path / "config.toml").write_text(
+        '[screenshots]\nactive_rect_detection = "aspect_ratio"\n', encoding="utf-8"
+    )
+
+    class TrialsReached(Exception):
+        pass
+
+    trials = Mock(side_effect=TrialsReached)
+    monkeypatch.setattr(script, "_run_benchmark", trials)
+    with pytest.raises(TrialsReached):
+        script.main(
+            [
+                "--root",
+                str(tmp_path),
+                "--config",
+                "config.toml",
+                "--output",
+                "report.json",
+                "--window-end-exclusive",
+                "4",
+                str(video),
+            ]
+        )
+    trials.assert_called_once()
+    assert trials.call_args.kwargs["metric_frame_range"] == MetricFrameRange(4, 0, 4)
+    assert trials.call_args.kwargs["effective_fps"] == Fraction(24)
 
 
 def test_sampling_json_records_exact_budget_and_bursts() -> None:
