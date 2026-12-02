@@ -1860,7 +1860,7 @@ def test_source_install_refuses_junction_aliases_into_previous_bundle(
 
 
 @pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
-@pytest.mark.parametrize("ownership", ["refuse", "borrow", "own", "own-pending"])
+@pytest.mark.parametrize("ownership", ["refuse", "borrow", "borrow-pending", "own", "own-pending"])
 def test_bundle_activation_coordinates_with_source_install_lock(
     tmp_path: Path, repo_root: Path, interpreter: str, ownership: str
 ) -> None:
@@ -1914,7 +1914,7 @@ if ($env:OWNERSHIP -notlike 'own*') {
 }
 try {
   try {
-    if ($env:OWNERSHIP -eq 'borrow') {
+    if ($env:OWNERSHIP -like 'borrow*') {
       $ErrorActionPreference = 'Stop'
       Set-StrictMode -Version Latest
       . $env:HELPER
