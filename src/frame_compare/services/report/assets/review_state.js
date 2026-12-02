@@ -146,22 +146,26 @@ const ReviewState = (() => {
             return [...records.values()].sort((left, right) => left.frame_ordinal - right.frame_ordinal);
         }
 
-        let stored = null;
-        if (storage) {
+        function readStoredRecords() {
+            if (!storage) return [];
+            let stored;
             try {
                 stored = storage.getItem(storageKey);
             } catch {
                 memoryOnly = true;
                 warning = PERSISTENCE_WARNING;
+                return [];
             }
-        }
-        if (stored !== null) {
+            if (stored === null) return [];
             try {
-                records = mapFrom(validateDocument(JSON.parse(stored), context));
+                return validateDocument(JSON.parse(stored), context);
             } catch {
                 warning = 'Stored review data is corrupt or unsupported; it was ignored and left untouched.';
+                return [];
             }
         }
+
+        records = mapFrom(readStoredRecords());
 
         function save() {
             if (memoryOnly) return false;
@@ -221,6 +225,7 @@ const ReviewState = (() => {
             exportText,
             parseImport,
             replaceAll,
+            replacementCount: () => Math.max(records.size, readStoredRecords().length),
             status: () => ({ memoryOnly, warning, count: records.size }),
         };
     }
@@ -307,7 +312,7 @@ const ReviewState = (() => {
                 const text = await file.text();
                 if (generation !== importGeneration) return;
                 const imported = model.parseImport(text);
-                const { count } = model.status();
+                const count = model.replacementCount();
                 if (count > 0) {
                     const savedLabel = count === 1 ? 'record' : 'records';
                     const importedLabel = imported.length === 1 ? 'record' : 'records';

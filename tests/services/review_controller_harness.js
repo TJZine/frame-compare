@@ -190,6 +190,20 @@ async function reviewControllerContracts() {
     dom.reviewImportTrigger.click();
     assert.equal(dom.reviewImport.opened, true);
     const initial = record(1, 'initial 😀');
+
+    // Another tab can save notes after this tab loads an empty review.
+    const otherTab = ReviewState.create({
+        reportId, payloadVersion: '1.4', frameCount: 3, clipCount: 2, storage,
+    });
+    assert.equal(otherTab.mutate(2, { note: 'saved in another tab' }), true);
+    const otherTabBytes = storage.value;
+    await chooseFile(file('initial.json', exported([initial])));
+    assert.equal(confirmations.pop(), 'Replace 1 saved review record with 1 imported record?');
+    assert.equal(status(), 'Import cancelled. No changes were made.');
+    assert.equal(storage.value, otherTabBytes);
+    assert.equal(model.all().length, 0);
+    assert.equal(otherTab.mutate(2, { note: '' }), true);
+
     await chooseFile(file('initial.json', exported([initial])));
     assert.deepEqual(confirmations, []);
     assert.equal(status(), 'Review import applied.');
