@@ -139,7 +139,7 @@ jobs:
         run: uv sync --group dev --frozen
 
       - name: Run import-linter
-        run: uv run --no-sync lint-imports --config importlinter.ini
+        run: uv run --no-sync lint-imports importlinter.ini
 
   package:
     name: Build and Install Distribution

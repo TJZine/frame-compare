@@ -196,7 +196,7 @@ uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 bash tools/check_python_security.sh
 uv run --no-sync pytest -q -n4 --dist loadgroup
-uv run --no-sync lint-imports --config importlinter.ini
+uv run --no-sync lint-imports importlinter.ini
 ```
 
 ### Report Viewer Verification
