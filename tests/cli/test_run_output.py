@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import sys
 from fractions import Fraction
+from io import StringIO
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from pytest import MonkeyPatch
+from rich.console import Console
 
 from frame_compare.cli.entry import app
 from frame_compare.cli.errors import ExitCode
@@ -22,6 +24,7 @@ from frame_compare.orchestration.progress import uses_rich_progress
 from frame_compare.utils.post_upload_actions import PostUploadActionResult
 from frame_compare.utils.progress import PlainProgressReporter
 from frame_compare.utils.run_warnings import RunWarning
+from frame_compare.utils.terminal_theme import human_console
 
 from .cli_helpers import (
     _invoke_run_with_minimal_workspace,
@@ -168,6 +171,35 @@ def test_run_renders_multiline_warning_detail_literally(
     assert "Could not write URL shortcut" in result.stdout
     assert "Path escaped the workspace [red]outside[/red]" in result.stdout
     assert f"Hint: move {path} inside the workspace." in result.stdout
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["summary-written", "broken-pipe"])
+def test_run_restores_interruption_console_hook(
+    broken: bool, monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    stream = StringIO()
+    write = Mock(wraps=stream.write, side_effect=BrokenPipeError if broken else None)
+    monkeypatch.setattr(stream, "write", write)
+    summary_console = Console(file=stream, no_color=True)
+    original_handler = Mock()
+    summary_console.on_broken_pipe = original_handler
+
+    def console_factory(*, stderr: bool = False, no_color: bool = False) -> Console:
+        return summary_console if stderr else human_console(no_color=no_color)
+
+    def interrupt(_request: RunRequest, dependencies: RunDependencies | None = None) -> RunResult:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("frame_compare.cli.entry.human_console", console_factory)
+    monkeypatch.setattr("frame_compare.cli.entry.runner.run", interrupt)
+
+    result = _invoke_run_with_minimal_workspace([], tmp_path=tmp_path, monkeypatch=monkeypatch)
+
+    assert result.exit_code == int(ExitCode.INTERRUPTED)
+    write.assert_called()
+    assert stream.getvalue().strip() == ("" if broken else "! Interrupted")
+    original_handler.assert_not_called()
+    assert summary_console.on_broken_pipe is original_handler
 
 
 def test_run_non_tty_routes_fps_diagnostics_through_logging(
