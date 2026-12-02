@@ -1,5 +1,6 @@
 import io
 import json
+import logging
 import sys
 
 import pytest
@@ -158,3 +159,44 @@ def test_exception_diagnostics_preserve_rendering(
         assert payload["exception"]
         assert "locals" not in payload["exception"][0]["frames"][0]
         assert api_key not in json.dumps(payload)
+
+
+@pytest.mark.parametrize(
+    ("rich_output", "logger_name"),
+    [(True, "stdlib"), (True, "structlog"), (False, "structlog")],
+    ids=["stdlib", "structlog-rich", "structlog-plain"],
+)
+@pytest.mark.parametrize("no_color", [False, True])
+def test_human_exception_traceback_omits_frame_locals(
+    monkeypatch: pytest.MonkeyPatch, rich_output: bool, logger_name: str, no_color: bool
+) -> None:
+    stream = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stream)
+    console = Console(
+        stderr=True, force_terminal=True, color_system="standard", no_color=no_color, width=120
+    )
+    monkeypatch.setattr(logging_module, "human_console", lambda **kwargs: console)
+    configure_logging(rich_output=rich_output, no_color=no_color)
+
+    def log_failure() -> None:
+        frame_local = "-".join(("sentinel", "private", "credential"))
+        assert frame_local
+        try:
+            raise RuntimeError("lookup failed")
+        except RuntimeError:
+            if logger_name == "stdlib":
+                logging.getLogger("frame_compare.test_traceback").exception("metadata degraded")
+            else:
+                structlog.get_logger().exception("metadata_degraded")
+
+    try:
+        log_failure()
+    finally:
+        configure_logging()
+
+    rendered = Text.from_ansi(stream.getvalue()).plain
+    assert ("metadata degraded" if rich_output else "metadata_degraded") in rendered
+    assert "Traceback" in rendered
+    assert "in log_failure" in rendered
+    assert "RuntimeError: lookup failed" in rendered
+    assert "sentinel-private-credential" not in rendered

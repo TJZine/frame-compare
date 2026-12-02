@@ -67,7 +67,12 @@ class _RichLogRenderer:
         if diagnostics:
             # Keep structlog's existing stack/exception formatter, including its
             # traceback layout, below the new event line.
-            renderer = structlog.dev.ConsoleRenderer(colors=not console.no_color)
+            renderer = structlog.dev.ConsoleRenderer(
+                colors=not console.no_color,
+                exception_formatter=structlog.dev.RichTracebackFormatter(
+                    show_locals=False, color_system=None if console.no_color else "truecolor"
+                ),
+            )
             traceback = renderer(logger, name, {"event": "", **diagnostics})
             line.append_text(Text.from_ansi(traceback))
         console.print(line, width=min(console.width, 120))
@@ -193,7 +198,12 @@ def configure_logging(
         _stdlib_handler = _RichLoggingHandler(renderer, level_num)
         logging.getLogger().addHandler(_stdlib_handler)
     else:
-        processors.append(structlog.dev.ConsoleRenderer())
+        renderer = structlog.dev.ConsoleRenderer()
+        renderer.exception_formatter = structlog.dev.RichTracebackFormatter(
+            show_locals=False,
+            color_system="truecolor" if renderer.colors and not no_color else None,
+        )
+        processors.append(renderer)
 
     structlog.configure(
         processors=processors,
