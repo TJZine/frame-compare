@@ -124,10 +124,10 @@ terminate only a child whose identity and ownership this run established. Never
 kill by application name or remove shared caches/user profiles.
 
 Copy evidence out of `scratch/`, then remove only this run's scratch tree. This
-command works in either shell and refuses a missing run marker:
+command works in either shell and requires the run directory prefix and marker:
 
 ```sh
-uv run --no-sync python -c "import os,shutil; from pathlib import Path; p=Path(os.environ['FC_VERIFY_RUN']); assert p.name.startswith('frame-compare-verify-') and (p/'evidence'/'source.txt').is_file(); shutil.rmtree(p/'scratch') if (p/'scratch').exists() else None; print('Evidence retained at', p/'evidence'); print(*sorted(str(f.relative_to(p)) for f in (p/'evidence').rglob('*') if f.is_file()), sep='\n')"
+uv run --no-sync python -c "import os,shutil,sys; from pathlib import Path; p=Path(os.environ['FC_VERIFY_RUN']); sys.exit('Refusing to remove scratch: expected a frame-compare-verify-* directory with evidence/source.txt') if not (p.name.startswith('frame-compare-verify-') and (p/'evidence'/'source.txt').is_file()) else None; shutil.rmtree(p/'scratch') if (p/'scratch').exists() else None; print('Evidence retained at', p/'evidence'); print(*sorted(str(f.relative_to(p)) for f in (p/'evidence').rglob('*') if f.is_file()), sep='\n')"
 ```
 
 Confirm the selected feature's JUnit/log and useful artifacts still exist and are
