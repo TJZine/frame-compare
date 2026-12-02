@@ -576,6 +576,12 @@ function Invoke-PortableActivation(
         foreach ($folder in $folders) {
           if ((Get-PortableUserFolderState $folder.Target) -eq "populated") { throw "New user folder is occupied: $($folder.Target)" }
         }
+        foreach ($process in (Get-Process)) {
+          try { $imagePath = $process.Path } catch { continue }
+          if ($imagePath -and (Test-PathWithin $imagePath $previousBundle)) {
+            throw "Cannot move user data while a process is running from the previous bundle (PID $($process.Id), $imagePath). Close it and retry, or use -UserData Leave."
+          }
+        }
         Write-PendingMigrationMarker -Path $pendingMigrationPath -PreviousBundle $previousBundle -BundleRoot $BundleRoot -Folders $folders -PointerBytes $originalPointer
         $markerWritten = $true
         foreach ($folder in $folders) {

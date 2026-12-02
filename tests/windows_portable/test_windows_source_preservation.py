@@ -458,6 +458,40 @@ def test_source_install_moves_only_documented_data(
         assert "older AppData state config" in result.stdout + result.stderr
 
 
+def test_source_install_refuses_to_move_data_while_previous_bundle_is_running(
+    pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path]
+) -> None:
+    script, previous, pointer = source_fixture
+    ping = previous / "ping.exe"
+    shutil.copyfile(Path(os.environ["SYSTEMROOT"]) / "System32/ping.exe", ping)
+    before = _snapshot(previous)
+    pointer_before = pointer.read_bytes()
+    out = script.parents[2] / "dist/new"
+    process = subprocess.Popen(
+        [str(ping), "-t", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    try:
+        result = _run(
+            pwsh,
+            "function uv {}; & $env:INSTALL -SkipSync -OutDir $env:OUT",
+            tmp_path,
+            INSTALL=str(script),
+            OUT=str(out),
+        )
+        assert process.poll() is None
+        assert result.returncode != 0
+        assert f"process is running from the previous bundle (PID {process.pid}" in (
+            result.stdout + result.stderr
+        )
+        assert _snapshot(previous) == before
+        assert pointer.read_bytes() == pointer_before
+        assert not (pointer.parent / "source-migration.pending.json").exists()
+        assert not (tmp_path / "appdata/activation-events").exists()
+    finally:
+        process.terminate()
+        process.wait(timeout=5)
+
+
 @pytest.mark.parametrize(
     "failure",
     [
