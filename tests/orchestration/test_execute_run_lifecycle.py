@@ -11,6 +11,7 @@ from typing import Never, cast
 import httpx
 import pytest
 from rich.console import Console
+from structlog.testing import capture_logs
 
 from frame_compare.analysis.window import SelectionWindow
 from frame_compare.cli import run_command
@@ -1102,10 +1103,9 @@ async def test_first_cancellation_during_owned_client_close_records_only_failure
     class InterruptingCloseTransport(httpx.AsyncBaseTransport):
         async def aclose(self) -> None:
             records_at_close.append(list(tmp_path.glob("generated/*/run_result.toml")))
-            task = asyncio.current_task()
-            assert task is not None
-            task.cancel()
+            worker.cancel()
             await asyncio.sleep(0)
+            records_at_close.append(list(tmp_path.glob("generated/*/run_result.toml")))
 
     client = httpx.AsyncClient(transport=InterruptingCloseTransport())
     monkeypatch.setattr(coordinator.httpx, "AsyncClient", lambda: client)
@@ -1124,12 +1124,44 @@ async def test_first_cancellation_during_owned_client_close_records_only_failure
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(worker, 3)
 
-    assert records_at_close == [[]]
+    assert records_at_close == [[], []]
     records = list(tmp_path.glob("generated/*/run_result.toml"))
     assert len(records) == 1
     assert read_run_result(records[0]).was_interrupted
     # Every step had finished, so the notice names no step.
     assert [run.phase for run in interrupted] == [None]
+
+
+async def test_owned_client_close_failure_logs_warning_and_preserves_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_fake_frame_render(monkeypatch)
+    create_config(tmp_path)
+    create_video_files(tmp_path / "comparison_videos", "source.mkv")
+
+    class FailingCloseTransport(httpx.AsyncBaseTransport):
+        async def aclose(self) -> None:
+            raise RuntimeError("private HTTP transport details")
+
+    client = httpx.AsyncClient(transport=FailingCloseTransport())
+    monkeypatch.setattr(coordinator.httpx, "AsyncClient", lambda: client)
+    with capture_logs() as logs:
+        result = await execute_run(
+            make_run_request(
+                root=tmp_path,
+                skip_analysis=True,
+                skip_metadata=True,
+                overrides=CLIConfigOverrides(no_upload=True),
+            ),
+            deps=RunDependencies(vs_loader=FakeVSLoader()),
+        )
+
+    assert result.success
+    (record_path,) = tmp_path.glob("generated/*/run_result.toml")
+    assert read_run_result(record_path).status == "completed"
+    assert [log for log in logs if log["event"] == "run_http_client_close_failed"] == [
+        {"event": "run_http_client_close_failed", "log_level": "warning"}
+    ]
 
 
 async def test_cancellation_at_completed_record_guard_records_only_failure(
@@ -1280,13 +1312,14 @@ async def test_alignment_cleanup_error_survives_interrupt_during_client_close(
 ) -> None:
     create_config(tmp_path, ALIGNMENT_CONFIG)
     create_video_files(tmp_path / "comparison_videos", "a_reference.mkv", "b_comparison.mkv")
-    close_events: list[str] = []
+    close_events: list[tuple[int, str]] = []
 
     class YieldingCloseTransport(httpx.AsyncBaseTransport):
         async def aclose(self) -> None:
-            close_events.append("started")
-            await asyncio.sleep(0)
-            close_events.append("completed")
+            for connection in (1, 2):
+                close_events.append((connection, "started"))
+                await asyncio.sleep(0)
+                close_events.append((connection, "completed"))
 
     diagnostics_dir = tmp_path / "alignment diagnostics"
 
@@ -1324,7 +1357,7 @@ async def test_alignment_cleanup_error_survives_interrupt_during_client_close(
     with pytest.raises(AudioAlignmentCleanupError if cleanup_error else asyncio.CancelledError):
         await asyncio.wait_for(worker, 3)
 
-    assert close_events == ["started"]
+    assert close_events == [(1, "started"), (1, "completed"), (2, "started"), (2, "completed")]
     records = list(tmp_path.glob("generated/*/run_result.toml"))
     assert len(records) == 1
     record = read_run_result(records[0])

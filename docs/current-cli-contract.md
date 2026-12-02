@@ -1041,8 +1041,8 @@ recovery requirement.
   original error. Both attempt best-effort cleanup.
 - A separate atomically written `<run-folder>/run_result.toml` V1 record captures
   the final outcome without modifying `run_info.toml`. Successful records are
-  written after all post-run phases settle and the coordinator's HTTP client
-  closes. Their status is `completed` or `completed_with_warnings`. Failures
+  written after all post-run phases settle and the coordinator finishes owned HTTP
+  client cleanup. Their status is `completed` or `completed_with_warnings`. Failures
   after reservation get one best-effort `failed` record. New records for
   `asyncio.CancelledError` and `KeyboardInterrupt` use `RUN_INTERRUPTED` in
   `failure.name`. Human history displays those records as `interrupted`.

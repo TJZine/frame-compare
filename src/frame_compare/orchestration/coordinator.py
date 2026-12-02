@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import datetime
 
 import httpx
+import structlog
 
 from frame_compare.orchestration.alignment_report import (
     build_frame_alignment_report,
@@ -65,6 +66,19 @@ from frame_compare.utils.types import WorkspacePaths
 
 __all__ = ["RunDependencies", "RunRequest", "RunResult", "execute_run"]
 
+log = structlog.get_logger()
+
+
+async def _close_owned_http_client(client: httpx.AsyncClient) -> None:
+    close = asyncio.create_task(client.aclose())
+    try:
+        await asyncio.shield(close)
+    except asyncio.CancelledError:
+        # Drain the owned close after the first cancellation, then restore it.
+        with suppress(Exception, asyncio.CancelledError):
+            await close
+        raise
+
 
 @asynccontextmanager
 async def _run_http_client(deps: RunDependencies) -> AsyncGenerator[httpx.AsyncClient]:
@@ -81,11 +95,14 @@ async def _run_http_client(deps: RunDependencies) -> AsyncGenerator[httpx.AsyncC
         # Preserve the run error. A cancel delivered during close still leaves
         # the task cancelling for _interrupt_outcome.
         with suppress(Exception, asyncio.CancelledError):
-            await client.aclose()
+            await _close_owned_http_client(client)
         raise
     deps.http_client = None
-    with suppress(Exception):
-        await client.aclose()
+    try:
+        await _close_owned_http_client(client)
+    except Exception:
+        with suppress(Exception):
+            log.warning("run_http_client_close_failed")
 
 
 def _interrupt_outcome(error: BaseException) -> BaseException:

@@ -678,8 +678,8 @@ attempts to remove the empty reserved directory as best effort.
 Preparation reports the reserved `WorkspacePaths` through an internal dependency
 capture after the workspace transition and before writing `run_info.toml`. The
 coordinator owns whole-run outcome timing and asks the run-result service to
-write success after post-run phases settle and its owned HTTP client closes, or
-to make one best-effort failure write while re-raising the original exception.
+write success after post-run phases and owned HTTP client cleanup, or to make
+one best-effort failure write while re-raising the original exception.
 Completed-run record failures add a stable warning and leave the run successful.
 
 ### Alignment requests and authority
@@ -1598,9 +1598,10 @@ reconstructing or validating parallel path/fact maps.
 - Keep config/env loading centralized; do not add ad hoc env reads deep in domain logic.
 - The orchestration coordinator creates and closes the default shared HTTP client
   when no client is injected through `RunDependencies`. Injected clients remain
-  caller-owned. An ordinary error closing the owned client leaves the run outcome intact.
-  An interrupt can cut the close short, and the run ends as interrupted or with
-  the alignment cleanup error.
+  caller-owned. An ordinary close error after successful phases emits a sanitized
+  warning and the run stays successful. The coordinator drains the close through
+  the first cancellation. The run then ends as interrupted or with the alignment
+  cleanup error.
   `runner` bridges sync callers to async orchestration. Doctor checks
   runtime availability and local TMDB configuration without HTTP requests;
   slow.pics connectivity belongs to the browser-compatible publishing flow.
