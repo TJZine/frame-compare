@@ -782,7 +782,7 @@ reads selected-stream packets starting at
 `video_start + max(0, source_frame_count / source_fps - 60)` seconds. A
 `packet_tail` duration is the latest packet end minus the stream start, accepted
 only if every packet value parses, a packet reaches the absolute seek point,
-the duration is positive, and ffprobe emits no error-level stderr. Packet
+and the duration is positive. Packet
 probes bound stdout and cap stderr capture at 64 KiB. Truncated stderr diagnostics
 retain head and tail excerpts of up to 4 KiB each. Failed child reaping is a fatal
 alignment cleanup error.

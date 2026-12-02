@@ -3,11 +3,10 @@
 # pyright: reportPrivateUsage=false
 
 import json
-from collections.abc import Callable
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
-from subprocess import CompletedProcess, TimeoutExpired
+from subprocess import TimeoutExpired
 from threading import Event
 from unittest.mock import MagicMock, patch
 
@@ -884,50 +883,6 @@ def test_selected_audio_packet_tail_parser_rejects_malformed_rows(row: bytes) ->
     with pytest.raises(ValueError):
         parser.feed(row)
         parser.finish()
-
-
-@pytest.mark.parametrize("error_interval", [None, "%+#1", "30.000000%"])
-@patch("frame_compare.services.alignment_audio.run_subprocess")
-def test_selected_audio_packet_duration_requires_clean_stderr(
-    mock_run: MagicMock, error_interval: str | None
-) -> None:
-    stream = replace(
-        _test_stream(),
-        timeline=AudioStreamTimeline(
-            start_time=Fraction(0),
-            duration=None,
-            time_base=Fraction(1, 1000),
-            duration_basis="unavailable",
-            verify_start=True,
-        ),
-    )
-    rows = {"%+#1": b"1000,100\n", "30.000000%": b"30000,100\n89900,100\n"}
-
-    def run(
-        argv: list[str], *, stdout_consumer: Callable[[bytes], None], **_kwargs: object
-    ) -> CompletedProcess[bytes]:
-        interval = argv[argv.index("-read_intervals") + 1]
-        stdout_consumer(rows[interval])
-        stderr = b"File ended prematurely\n" if interval == error_interval else b""
-        return CompletedProcess(argv, 0, b"", stderr)
-
-    mock_run.side_effect = run
-    result = measure_selected_audio_duration(
-        Path("movie.mkv"),
-        stream,
-        video_seconds=Fraction(90),
-        video_start=Fraction(0),
-        cancellation=None,
-    )
-
-    if error_interval is None:
-        assert result.timeline.duration == Fraction(89)
-        assert result.timeline.duration_basis == "packet_tail"
-    else:
-        assert result.timeline.duration is None
-        assert result.timeline.duration_basis == "unavailable"
-    if error_interval == "%+#1":
-        mock_run.assert_called_once()
 
 
 @patch("frame_compare.services.alignment_audio.run_subprocess")

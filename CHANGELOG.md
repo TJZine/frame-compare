@@ -149,8 +149,7 @@ notes used by the release workflows.
   using experimental native stills.
 - Skip managed cache reuse when source change times are recently recorded at
   coarse precision or are ahead of the system clock.
-- Stop the run if an alignment metadata probe cannot clean up. Treat packet
-  timing as unavailable when ffprobe emits error output.
+- Stop the run if an alignment metadata probe cannot clean up.
 - Recompute alignment when either source's picture region changes instead of
   reusing an offset confirmed against a different crop.
 - Retain a confirmed slow.pics upload URL in failed-run history when cancellation
