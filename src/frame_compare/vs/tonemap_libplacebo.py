@@ -162,10 +162,8 @@ def apply_libplacebo(
         )
         raise_if_cancelling()
         clip = (
-            core.placebo.Tonemap(clip, **tm_kwargs)
-            if still_image and not settings.dynamic_peak_detection
-            else _still_frame_tonemap(clip, core, tm_kwargs, verified_identity=verified_identity)
-            if still_image
+            _still_frame_tonemap(clip, core, tm_kwargs, verified_identity=verified_identity)
+            if still_image and settings.dynamic_peak_detection
             else core.placebo.Tonemap(clip, **tm_kwargs)
         )
     except TypeError as e:

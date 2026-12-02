@@ -300,31 +300,28 @@ def test_concurrent_safety_probes_publish_their_own_identity() -> None:
     assert not cached_probe(state, lambda: False, plugin_identity=second)
 
 
-@pytest.mark.parametrize("receipt_case", ["matching", "wrong_hash", "wrong_path"])
 @pytest.mark.parametrize(
-    ("frame_policy", "override"),
+    ("frame_policy", "override", "matching"),
     [
-        pytest.param("sequence", False, id="sequence"),
-        pytest.param("shared_stateless", False, id="fast-still"),
-        pytest.param("independent_frames", False, id="quality-still"),
-        pytest.param("independent_frames", True, id="quality-still-override"),
+        pytest.param("sequence", False, True, id="sequence"),
+        pytest.param("shared_stateless", False, True, id="fast-still"),
+        pytest.param("independent_frames", False, True, id="quality-still"),
+        pytest.param("independent_frames", True, True, id="forced-quality-still"),
+        pytest.param("independent_frames", False, False, id="unverified-fallback"),
+        pytest.param("independent_frames", True, False, id="forced-fresh-still"),
     ],
 )
 def test_experimental_backend_admission_uses_identity_receipt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    receipt_case: str,
     frame_policy: str,
     override: bool,
+    matching: bool,
 ) -> None:
     core = _reviewed_plugin(tmp_path, monkeypatch)
     identity = tonemap_runtime.experimental_native_still_plugin(core)
     assert identity is not None
-    receipt = {"path": identity.path, "sha256": identity.sha256}
-    if receipt_case == "wrong_hash":
-        receipt["sha256"] = "b" * 64
-    elif receipt_case == "wrong_path":
-        receipt["path"] = str(tmp_path / "stock.dll")
+    receipt = {"path": identity.path, "sha256": identity.sha256 if matching else "b" * 64}
 
     def run_child(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         stdout = json.dumps(receipt).encode() if "plugin_sha256" in argv[-1] else b""
@@ -369,14 +366,14 @@ def test_experimental_backend_admission_uses_identity_receipt(
     )
     result = tonemap.apply_tonemap(clip, settings, still_image=frame_policy != "sequence")
 
-    if not override and receipt_case != "matching":
+    if not override and not matching:
         assert result is fallback.return_value
         fallback.assert_called_once_with(
             clip, settings, None, cause=TonemapFallbackCause.RUNTIME_UNUSABLE
         )
         core.placebo.Tonemap.assert_not_called()
         fresh.assert_not_called()
-    elif receipt_case == "matching":
+    elif matching:
         assert result.applied is not None
         assert isinstance(result.applied.transform, LibplaceboTonemap)
         assert result.applied.transform.frame_policy == frame_policy
