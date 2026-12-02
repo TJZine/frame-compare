@@ -1396,6 +1396,41 @@ finally { $held.Dispose() }
         first.communicate(timeout=5)
 
 
+def test_source_install_keeps_marker_when_a_shim_rolls_back_incompletely(
+    pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path]
+) -> None:
+    script, previous, pointer = source_fixture
+    shim = pointer.parent.parent / "bin/frame-compare.cmd"
+    data_before = _snapshot(previous)
+    pointer_before = pointer.read_bytes()
+    failure = "  if ($env:FAILURE -eq 'after-pointer') { throw 'activation after pointer' }"
+    _inject(
+        _activation_helper(script),
+        failure,
+        """  if ($env:FAILURE -eq 'after-pointer') {
+    [IO.File]::WriteAllText($env:SHIM, 'concurrent shim change')
+    throw 'activation after pointer'
+  }""",
+    )
+    result = _run(
+        pwsh,
+        "function uv {}; & $env:INSTALL -SkipSync",
+        tmp_path,
+        INSTALL=str(script),
+        SHIM=str(shim),
+        FAILURE="after-pointer",
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, output
+    assert "activation after pointer" in output
+    assert "Restore and verify the original installed shim" in " ".join(
+        output.replace("|", " ").split()
+    ), output
+    assert pointer.read_bytes() == pointer_before and _snapshot(previous) == data_before
+    assert shim.read_bytes() == b"concurrent shim change"
+    assert (pointer.parent / "source-migration.pending.json").is_file()
+
+
 def test_source_install_marker_cleanup_failure_keeps_successful_activation(
     pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path]
 ) -> None:

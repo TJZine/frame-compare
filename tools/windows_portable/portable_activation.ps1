@@ -649,6 +649,13 @@ function Invoke-PortableActivation(
             if ($unreconciled.Count -gt 0) {
               throw "Could not reconcile user folders: $($unreconciled -join ', ')"
             }
+            foreach ($file in $changes.Files) {
+              if ((Split-Path -Leaf $file.Path) -notin (Get-PortableShimNames)) { continue }
+              Assert-NoReparsePointAncestor -Path $file.Path -Label "Installed shim recovery"
+              if (!(Test-PortableBytesEqual (Read-OptionalPortableFile $file.Path) $file.OriginalBytes)) {
+                throw "Recovery is required. Restore and verify the original installed shim: $($file.Path)"
+              }
+            }
             Remove-Item -LiteralPath $pendingMigrationPath -Force
           }
         } catch {
