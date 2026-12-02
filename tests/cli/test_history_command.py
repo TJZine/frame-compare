@@ -199,6 +199,47 @@ def test_history_list_json_isolates_oversized_record(tmp_path: Path) -> None:
     assert "OverflowError" not in result.stderr
 
 
+@pytest.mark.parametrize("identifier_length", [128, 129])
+def test_history_validates_slowpics_identifier_length(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identifier_length: int
+) -> None:
+    report = _setup(tmp_path)
+    uploaded = report.parent.with_name("Uploaded Run")
+    uploaded.mkdir()
+    uploaded_report = uploaded / report.name
+    uploaded_report.write_text("report", encoding="utf-8")
+    payload = tomllib.loads((report.parent / "run_result.toml").read_text(encoding="utf-8"))
+    payload["slowpics"] = {
+        "outcome": "uploaded",
+        "url": "https://slow.pics/c/" + "a" * identifier_length,
+    }
+    (uploaded / "run_result.toml").write_text(tomli_w.dumps(payload), encoding="utf-8")
+    opened: list[Path] = []
+
+    def open_report(path: Path) -> bool:
+        opened.append(path)
+        return True
+
+    monkeypatch.setattr("frame_compare.cli.entry._maybe_open_report", open_report)
+
+    listed = _invoke(tmp_path, ["list", "--json"])
+    assert listed.exit_code == 0
+    entries = json.loads(listed.stdout)["runs"]
+    valid = identifier_length == 128
+    assert [(entry["name"], entry["status"], entry["report_available"]) for entry in entries] == [
+        (report.parent.name, "completed", True),
+        (uploaded.name, "completed" if valid else "unavailable", valid),
+    ]
+    assert (uploaded.name in listed.stderr) is (not valid)
+
+    result = _invoke(tmp_path, ["open", uploaded.name])
+    assert result.exit_code == (0 if valid else 5)
+    assert opened == ([uploaded_report.resolve()] if valid else [])
+    if not valid:
+        assert "[FC-4020]" in result.stderr
+        assert "result record is unavailable" in result.stderr
+
+
 def test_history_list_omits_recordless_folder(tmp_path: Path) -> None:
     _setup(tmp_path)
     recordless = tmp_path / "generated" / "Recordless"

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tomllib
 from asyncio import CancelledError
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -106,6 +107,21 @@ def test_v1_round_trip_is_deterministic_and_redacted(tmp_path: Path) -> None:
     assert 'screenshot_dir = "screenshots"' in first
     assert first.index("align = 1.0") < first.index("render = 2.0")
     assert read_run_result(run_dir / "run_result.toml") == record
+
+
+def test_run_record_accepts_only_canonical_slowpics_identifier_lengths(tmp_path: Path) -> None:
+    run_dir = tmp_path / "generated" / "run"
+    run_dir.mkdir(parents=True)
+    url = "https://slow.pics/c/" + "a" * 128
+    record = replace(_record(tmp_path, run_dir), slowpics_url=url)
+    path = run_dir / RUN_RESULT_FILENAME
+
+    write_run_result(run_dir, record)
+    assert read_run_result(path) == record
+
+    with pytest.raises(ValueError, match="must be a canonical https://slow.pics/c/ URL"):
+        write_run_result(run_dir, replace(record, slowpics_url=url + "a"))
+    assert read_run_result(path) == record
 
 
 @pytest.mark.parametrize(

@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from stat import FILE_ATTRIBUTE_REPARSE_POINT, S_ISDIR, S_ISREG
 from typing import Annotated, Literal, NotRequired, Self, TypedDict
-from urllib.parse import urlsplit
 
 import tomli_w
 from pydantic import (
@@ -27,6 +26,7 @@ from pydantic import (
 
 from frame_compare.errors import FrameCompareError
 from frame_compare.services.errors import HistoryAccessError, HistoryOpenError
+from frame_compare.services.slowpics_url import require_comparison_url
 from frame_compare.utils.atomic_write import write_text_atomic
 from frame_compare.utils.cancellation import raise_if_cancelling
 from frame_compare.utils.run_warnings import RunWarning
@@ -37,7 +37,6 @@ _VERSION = 1
 _MAX_WARNING_SUMMARIES = 8
 _INTERRUPTED_FAILURE_NAME = "RUN_INTERRUPTED"
 _SAFE_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,79}$")
-_SLOWPICS_COMPARISON_PATH = re.compile(r"^/c/[A-Za-z0-9_-]+$")
 
 type RunStatus = Literal["completed", "completed_with_warnings", "failed"]
 type HistoryStatus = RunStatus | Literal["unavailable"]
@@ -184,20 +183,6 @@ def _relative_path(value: object, field: str) -> str:
     return path.as_posix()
 
 
-def _slowpics_url(value: object) -> str:
-    if not isinstance(value, str):
-        raise ValueError("slowpics.url must be a string")
-    if any(ord(character) < 32 or ord(character) == 127 for character in value):
-        raise ValueError("slowpics.url contains a control character")
-    parsed = urlsplit(value)
-    if (
-        value != f"https://slow.pics{parsed.path}"
-        or _SLOWPICS_COMPARISON_PATH.fullmatch(parsed.path) is None
-    ):
-        raise ValueError("slowpics.url must be a canonical https://slow.pics/c/ URL")
-    return value
-
-
 def _safe_relative_path(path: Path | None, run_dir: Path | None) -> str | None:
     """Return a safe artifact path relative to its owning run folder."""
     if path is None or run_dir is None:
@@ -264,7 +249,7 @@ def completed_record(
     safe_url: str | None = None
     if facts.slowpics_url is not None:
         try:
-            safe_url = _slowpics_url(facts.slowpics_url)
+            safe_url = require_comparison_url(facts.slowpics_url)
             slowpics_outcome = "uploaded"
         except ValueError:
             safe_url = None
@@ -309,7 +294,7 @@ def failed_record(
     safe_url: str | None = None
     if effective_facts.slowpics_url is not None:
         try:
-            safe_url = _slowpics_url(effective_facts.slowpics_url)
+            safe_url = require_comparison_url(effective_facts.slowpics_url)
         except ValueError:
             safe_url = None
     return RunResultRecord(
@@ -399,7 +384,7 @@ class _StoredSlowpics(BaseModel):
         if (self.outcome == "uploaded") != (self.url is not None):
             raise ValueError("Only uploaded outcomes must include a slowpics.url")
         if self.url is not None:
-            _slowpics_url(self.url)
+            require_comparison_url(self.url)
         return self
 
 
