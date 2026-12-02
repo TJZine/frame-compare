@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, Stric
 
 from frame_compare.analysis.errors import AnalysisCacheMissError
 from frame_compare.analysis.metric_identity import stable_metric_algorithm_identity_json
+from frame_compare.analysis.sampling import plan_performance_bursts
 from frame_compare.analysis.types import (
     ActiveRectAlgorithmId,
     ActiveRectDetectionMode,
@@ -310,13 +311,24 @@ def load_cached_metrics(
             return CacheLoadResult(success=False, reason="corrupted")
         if data.fingerprint != fingerprint:
             return CacheLoadResult(success=False, reason="mismatched_inputs")
+        samples = data.sampled_source_frames
+        if data.metadata.performance_mode == "performance" and samples is not None:
+            bursts = plan_performance_bursts(
+                window_start=data.metadata.metric_source_start,
+                window_end_exclusive=data.metadata.metric_source_end_exclusive,
+            )
+            if len(samples) != sum(burst.frame_count for burst in bursts):
+                return CacheLoadResult(success=False, reason="corrupted")
+            expected = (
+                frame for burst in bursts for frame in range(burst.start, burst.end_exclusive)
+            )
+            if any(stored != planned for stored, planned in zip(samples, expected, strict=True)):
+                return CacheLoadResult(success=False, reason="corrupted")
         metrics = FrameMetrics(
             luminance=data.luminance,
             motion=data.motion,
             metadata=data.metadata.to_metadata(data.fingerprint),
-            sampled_source_frames=(
-                None if data.sampled_source_frames is None else tuple(data.sampled_source_frames)
-            ),
+            sampled_source_frames=None if samples is None else tuple(samples),
         )
     except (OSError, ValueError, TypeError, ZeroDivisionError, OverflowError, RecursionError):
         return CacheLoadResult(success=False, reason="corrupted")

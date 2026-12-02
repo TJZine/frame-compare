@@ -719,6 +719,73 @@ enable = false
         asyncio.run(execute_run(request, deps=deps))
 
 
+def test_execute_run_rejects_misplaced_performance_cache_sample(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create_config(
+        tmp_path,
+        content=_cache_config(
+            analysis=(
+                'random_frame_count = 0\ndark_frame_count = 1\nperformance_mode = "performance"\n'
+                "ignore_lead_seconds = 2.0\nignore_trail_seconds = 2.0\nmin_window_seconds = 0"
+            ),
+            audio_alignment="enable = false",
+            screenshots='active_rect_detection = "aspect_ratio"',
+            report="enable = false",
+        ),
+    )
+    input_dir = tmp_path / "comparison_videos"
+    create_video_files(input_dir, "source.mkv")
+    config = load_config(tmp_path / "config" / "config.toml")
+    generated = tmp_path / "generated"
+    cache_dir = generated / "cache" / "analysis"
+    write_metrics_cache(cache_dir, source_path=input_dir / "source.mkv", config=config)
+    (cache_path,) = cache_dir.glob("*.compframes")
+    payload = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert payload["sampled_source_frames"] == [49]
+    payload["sampled_source_frames"] = [50]
+    cache_path.write_text(json.dumps(payload), encoding="utf-8")
+    rendered = install_fake_frame_render(monkeypatch)
+    deps = RunDependencies(vs_loader=FakeVSLoader())
+
+    with pytest.raises(CacheCorruptionError) as exc:
+        asyncio.run(
+            execute_run(
+                make_run_request(root=tmp_path, from_cache_only=True, skip_metadata=True),
+                deps=deps,
+            )
+        )
+    assert exc.value.context.code == "FC-4006"
+    assert not set(generated.iterdir()) - {generated / "cache", generated / "clip_probe.toml"}
+    assert rendered == []
+
+    monkeypatch.setattr(
+        metrics_owner,
+        "_load_analysis_source",
+        lambda *_: SimpleNamespace(clip=SimpleNamespace(num_frames=100), fps=Fraction(24)),
+    )
+    monkeypatch.setattr(
+        metrics_owner,
+        "calculate_metric_strategy",
+        lambda *args, **kwargs: MetricComputationResult(
+            luminance=[0.1],
+            motion=[0.2],
+            performance_mode="performance",
+            algorithm_id=metric_algorithm_id(config.analysis),
+            metric_backend=metric_backend(config.analysis),
+            algorithm_identity_json=stable_metric_algorithm_identity_json(config.analysis),
+            sampled_source_frames=(49,),
+        ),
+    )
+    result = asyncio.run(
+        execute_run(make_run_request(root=tmp_path, skip_metadata=True), deps=deps)
+    )
+    assert result.metrics_cache_status == "miss"
+    assert [frame.frame_number for frame in rendered] == [49]
+    repaired = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert repaired["sampled_source_frames"] == [49]
+
+
 def test_execute_run_from_cache_only_fails_when_metrics_cache_version_mismatch(
     tmp_path: Path,
 ) -> None:
