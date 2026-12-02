@@ -24,11 +24,33 @@ _NATIVE_STILL_RUNTIME_STATE = tonemap_runtime.LibplaceboRuntimeState()
 
 
 def _libplacebo_runtime_usable() -> bool:
-    """Return whether libplacebo is safe to call in this process."""
+    """Check generic libplacebo runtime safety."""
     return tonemap_runtime.libplacebo_runtime_usable(
         _LIBPLACEBO_RUNTIME_STATE,
         tonemap_runtime.probe_libplacebo_runtime,
     )
+
+
+def _libplacebo_runtime_admission(
+    core: vs.Core, *, experimental_stills: bool, quality_still: bool = False
+) -> tuple[bool, tonemap_runtime.LibplaceboPluginIdentity | None]:
+    """Return backend admission and the verified identity for independent stills."""
+    identity = (
+        tonemap_runtime.experimental_native_still_plugin(core) if experimental_stills else None
+    )
+    if identity is None:
+        return _libplacebo_runtime_usable(), None
+
+    override = tonemap_runtime.libplacebo_runtime_override()
+    if override is not None and (not override or not quality_still):
+        return override, None
+
+    verified = tonemap_runtime.cached_libplacebo_runtime_probe(
+        _NATIVE_STILL_RUNTIME_STATE,
+        partial(tonemap_runtime.probe_libplacebo_runtime, plugin_identity=identity),
+        plugin_identity=identity,
+    )
+    return override is True or verified, identity if verified else None
 
 
 def apply_tonemap(
@@ -54,31 +76,27 @@ def apply_tonemap(
     raise_if_cancelling()
     if not plugins.get("libplacebo", False):
         cause = TonemapFallbackCause.PLUGIN_UNAVAILABLE
-    elif not _libplacebo_runtime_usable():
-        cause = TonemapFallbackCause.RUNTIME_UNUSABLE
     else:
-        raise_if_cancelling()
-        verified_identity = None
-        if experimental_stills and still_image and settings.dynamic_peak_detection:
-            identity = tonemap_runtime.experimental_native_still_plugin(core)
-            if identity is not None and tonemap_runtime.cached_libplacebo_runtime_probe(
-                _NATIVE_STILL_RUNTIME_STATE,
-                partial(tonemap_runtime.probe_libplacebo_runtime, plugin_identity=identity),
-                plugin_identity=identity,
-            ):
-                verified_identity = identity
-            raise_if_cancelling()
-        result = tonemap_libplacebo.apply_libplacebo(
-            clip,
-            settings,
+        usable, verified_identity = _libplacebo_runtime_admission(
             core,
-            hdr_metadata,
-            still_image=still_image,
-            verified_identity=verified_identity,
+            experimental_stills=experimental_stills,
+            quality_still=still_image and settings.dynamic_peak_detection,
         )
-        if isinstance(result, TonemapResult):
-            return result
-        cause = result
+        raise_if_cancelling()
+        if usable:
+            result = tonemap_libplacebo.apply_libplacebo(
+                clip,
+                settings,
+                core,
+                hdr_metadata,
+                still_image=still_image,
+                verified_identity=verified_identity,
+            )
+            if isinstance(result, TonemapResult):
+                return result
+            cause = result
+        else:
+            cause = TonemapFallbackCause.RUNTIME_UNUSABLE
     raise_if_cancelling()
     return tonemap_fallback.fallback_tonemap(clip, settings, hdr_metadata, cause=cause)
 

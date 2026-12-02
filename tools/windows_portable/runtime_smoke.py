@@ -383,7 +383,8 @@ def prove_placebo_tonemap_frame(*, context: str = "standalone") -> None:
 def prove_apply_tonemap_frame() -> None:
     import vapoursynth as vs
 
-    from frame_compare.vs.tonemap import _libplacebo_runtime_usable, apply_tonemap
+    from frame_compare.vs.tonemap import _libplacebo_runtime_admission, apply_tonemap
+    from frame_compare.vs.tonemap_runtime import experimental_native_stills_enabled
     from frame_compare.vs.types import LibplaceboTonemap, TonemapSettings
 
     core = vs.core
@@ -392,7 +393,9 @@ def prove_apply_tonemap_frame() -> None:
     )
     tonemap_clip = tonemap_clip.std.SetFrameProps(_Matrix=0, _Range=1, _Transfer=16, _Primaries=9)
 
-    libplacebo_runtime_usable = _libplacebo_runtime_usable()
+    libplacebo_runtime_usable, _ = _libplacebo_runtime_admission(
+        core, experimental_stills=experimental_native_stills_enabled()
+    )
     app_out = apply_tonemap(tonemap_clip, TonemapSettings(enabled=True))
     assert_true(app_out.applied is not None, "apply_tonemap omitted applied facts")
     assert_true(

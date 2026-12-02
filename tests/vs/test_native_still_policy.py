@@ -19,7 +19,13 @@ import vapoursynth as vs
 from frame_compare.config.schema_enums import TonemapSpeed
 from frame_compare.vs import tonemap, tonemap_libplacebo, tonemap_runtime
 from frame_compare.vs.errors import TonemapError
-from frame_compare.vs.types import HDRMetadata, LibplaceboTonemap, TonemapResult, TonemapSettings
+from frame_compare.vs.types import (
+    HDRMetadata,
+    LibplaceboTonemap,
+    TonemapFallbackCause,
+    TonemapResult,
+    TonemapSettings,
+)
 
 
 def _reviewed_plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
@@ -295,8 +301,21 @@ def test_concurrent_safety_probes_publish_their_own_identity() -> None:
 
 
 @pytest.mark.parametrize("receipt_case", ["matching", "wrong_hash", "wrong_path"])
-def test_runtime_override_requires_matching_receipt_for_independent_stills(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, receipt_case: str
+@pytest.mark.parametrize(
+    ("frame_policy", "override"),
+    [
+        pytest.param("sequence", False, id="sequence"),
+        pytest.param("shared_stateless", False, id="fast-still"),
+        pytest.param("independent_frames", False, id="quality-still"),
+        pytest.param("independent_frames", True, id="quality-still-override"),
+    ],
+)
+def test_experimental_backend_admission_uses_identity_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    receipt_case: str,
+    frame_policy: str,
+    override: bool,
 ) -> None:
     core = _reviewed_plugin(tmp_path, monkeypatch)
     identity = tonemap_runtime.experimental_native_still_plugin(core)
@@ -306,10 +325,28 @@ def test_runtime_override_requires_matching_receipt_for_independent_stills(
         receipt["sha256"] = "b" * 64
     elif receipt_case == "wrong_path":
         receipt["path"] = str(tmp_path / "stock.dll")
-    child = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(receipt).encode(), b""))
+
+    def run_child(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        stdout = json.dumps(receipt).encode() if "plugin_sha256" in argv[-1] else b""
+        return subprocess.CompletedProcess(argv, 0, stdout, b"")
+
+    child = Mock(side_effect=run_child)
     monkeypatch.setattr(tonemap_runtime, "run_subprocess", child)
     monkeypatch.setenv("FRAME_COMPARE_EXPERIMENTAL_NATIVE_STILLS", "1")
-    monkeypatch.setenv("FRAME_COMPARE_REQUIRE_LIBPLACEBO", "1")
+    for name in (
+        "FRAME_COMPARE_REQUIRE_LIBPLACEBO",
+        "FRAME_COMPARE_DISABLE_LIBPLACEBO",
+        "FRAME_COMPARE_LIBPLACEBO_PROBE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    if override:
+        monkeypatch.setenv("FRAME_COMPARE_REQUIRE_LIBPLACEBO", "1")
+    monkeypatch.setattr(
+        tonemap, "_LIBPLACEBO_RUNTIME_STATE", tonemap_runtime.LibplaceboRuntimeState()
+    )
+    monkeypatch.setattr(
+        tonemap, "_NATIVE_STILL_RUNTIME_STATE", tonemap_runtime.LibplaceboRuntimeState()
+    )
     monkeypatch.setattr(vs, "core", core)
     monkeypatch.setattr(tonemap.env, "detect_plugins", lambda _core: {"libplacebo": True})
 
@@ -322,18 +359,41 @@ def test_runtime_override_requires_matching_receipt_for_independent_stills(
     core.placebo.Tonemap.return_value = clip
     fresh = Mock(return_value=clip)
     monkeypatch.setattr(tonemap_libplacebo, "_independent_frame_tonemap", fresh)
+    fallback = Mock(return_value=TonemapResult(clip, None))
+    monkeypatch.setattr(tonemap.tonemap_fallback, "fallback_tonemap", fallback)
 
-    result = tonemap.apply_tonemap(clip, TonemapSettings(), still_image=True)
+    fast = frame_policy == "shared_stateless"
+    settings = TonemapSettings(
+        tonemap_speed=TonemapSpeed.FAST if fast else TonemapSpeed.QUALITY,
+        dynamic_peak_detection=not fast,
+    )
+    result = tonemap.apply_tonemap(clip, settings, still_image=frame_policy != "sequence")
 
-    assert result.applied is not None
-    if receipt_case == "matching":
+    if not override and receipt_case != "matching":
+        assert result is fallback.return_value
+        fallback.assert_called_once_with(
+            clip, settings, None, cause=TonemapFallbackCause.RUNTIME_UNUSABLE
+        )
+        core.placebo.Tonemap.assert_not_called()
+        fresh.assert_not_called()
+    elif receipt_case == "matching":
+        assert result.applied is not None
+        assert isinstance(result.applied.transform, LibplaceboTonemap)
+        assert result.applied.transform.frame_policy == frame_policy
         core.placebo.Tonemap.assert_called_once()
-        assert core.placebo.Tonemap.call_args.kwargs["independent"] == 1
+        assert core.placebo.Tonemap.call_args.kwargs.get("independent") == (
+            1 if frame_policy == "independent_frames" else None
+        )
+        fallback.assert_not_called()
         fresh.assert_not_called()
     else:
+        assert result.applied is not None
+        assert isinstance(result.applied.transform, LibplaceboTonemap)
         core.placebo.Tonemap.assert_not_called()
         fresh.assert_called_once()
+        fallback.assert_not_called()
     child.assert_called_once()
+    assert "plugin_sha256" in child.call_args.args[0][-1]
 
 
 @pytest.mark.parametrize(
