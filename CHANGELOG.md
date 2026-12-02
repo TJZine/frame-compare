@@ -32,9 +32,11 @@ notes used by the release workflows.
   version 2 manifests retain their original runtime layout.
 - Default the BT.2390 knee to 1.0, so HDR screenshots keep more separation in
   bright areas and look slightly different from earlier versions.
-- Reject unsupported or changing video dimensions before native indexing. The
-  first open of a long source decodes the whole video once and can take longer.
-  A matching managed index lets later opens reuse that check.
+- Check video headers before native indexing. Set `sources.scan_frame_geometry`
+  to `true` to also check coded and visible dimensions throughout the video.
+  The full scan defaults to `false`. With scanning enabled, the first open of a
+  long source can take longer, and a matching managed index lets later opens
+  reuse the scan evidence.
 - Refuse playlist-style and unrecognized source containers before native decoding.
   Existing elementary MPEG-2 and supported single-file containers remain supported.
 - Bind saved clip-probe facts to the current source and probing runtime. Older
@@ -69,14 +71,20 @@ notes used by the release workflows.
 - Place the viewer's source labels at the bottom of the image so they do not
   cover the screenshot's own overlay, and keep Grid cell labels clear of the
   viewer controls.
-- Accept valid HTTPS webhook URLs, including local-network addresses, and use a
-  10-second timeout per network operation.
+- Accept HTTPS webhook URLs with trusted certificates, including local-network
+  addresses, and use a 10-second timeout per network operation.
 - Exit 130 after the first Ctrl+C even when a step fails at the same moment.
   Alignment resource cleanup failures keep their own error.
 - Reuse prepared audio-evidence summaries in the native alignment panel during
   preview updates while keeping live frame drafts and markers current.
 - Run the Windows native runtime and VSView smoke checks with the bundled Python
   interpreter.
+
+- Refresh Python dependencies, including HTTPX 0.29.0, Typer 0.29.3, NumPy 2.5.5,
+  Pydantic 2.14.4, and GuessIt 4.5.5. GuessIt fixes some title parsing (for example,
+  `Mob Psycho 100 - NCED01` now yields the title `Mob Psycho 100`), which can
+  change labels and TMDB searches.
+- Update the build and release tooling to uv 0.13.12, Syft 1.57.2, and Grype 0.122.1.
 
 ### Removed
 
@@ -96,9 +104,8 @@ notes used by the release workflows.
   and `screenshots.ffmpeg_timeout_seconds` from existing configuration before
   running.
 - Remove the review-import preview and its merge, replace and conflict choices.
-  Importing review JSON replaces the report's saved notes after a confirmation.
-  Report tabs editing the same notes no longer detect each other; the last save
-  wins.
+  Importing review JSON prompts before replacing saved notes. Edits across tabs
+  use the last save.
 
 ### Fixed
 
@@ -109,17 +116,41 @@ notes used by the release workflows.
 - Reject incomplete or inconsistent slow.pics responses before reporting a
   successful upload.
 - Correct HDR screenshot colors by targeting BT.709 destination primaries; colors
-  may change slightly compared with previous versions.
+  may change slightly compared with previous versions. VSView HDR previews
+  preserve the mapped RGB colors to match screenshots.
 - Align audio in older Matroska files that lack per-stream duration metadata.
 - Recognize near-standard frame rates so those sources no longer require
   `sources.match_fps` to compare with their standard-rate counterparts.
+- Refuse to move data during Windows ZIP or source reinstall while a process
+  from the previous bundle is running or when a user folder is redirected.
+  Refuse activation while a source migration is pending.
+- Keep Windows portable requirements fingerprints independent of the build output path.
 - Keep release labels, slow.pics image names, and report source selectors from
   ending in a stray word taken from the filename.
 - Report an unreadable source as a source error under `--from-cache-only` instead
   of as a missing cache.
-- Exit with code 130 when Ctrl+C is pressed again while the interruption summary
-  prints.
+- Preserve exit 130 after Ctrl+C, including when an output pipe closes or Ctrl+C
+  is pressed again while the interruption summary prints. Alignment resource
+  cleanup failures keep their own error.
 - Show a duration just under a minute as `1m 00s` instead of `60.0 s`.
+- Render multiline warnings without turning a completed run into exit 1.
+- Print a failure summary for unsuccessful comparisons and exit with code 5.
+- Use the selected configuration for the `doctor` TMDB check. An unreadable
+  config fails the check, and the hint names the selected file.
+- Name the selected config file in override validation errors.
+- Keep run-folder labels distinct even when sanitization produces the same name.
+- Reject cached analysis when sample positions or metric algorithm metadata
+  differ from the request.
+- Check for notes saved in another tab before confirming a review import,
+  limit import file size, and reject malformed Unicode in imported notes.
+- Report oversized aligned canvases as a render error with a hint to select a
+  smaller canvas policy.
+- Require a runtime verification receipt tied to the selected plugin DLL before
+  using experimental native stills.
+- Skip managed cache reuse when source change times are recently recorded at
+  coarse precision or are ahead of the system clock.
+- Stop the run if an alignment metadata probe cannot clean up. Treat packet
+  timing as unavailable when ffprobe emits error output.
 - Recompute alignment when either source's picture region changes instead of
   reusing an offset confirmed against a different crop.
 - Retain a confirmed slow.pics upload URL in failed-run history when cancellation
@@ -136,6 +167,12 @@ notes used by the release workflows.
 - Let report notes use the full 1000-Unicode-scalar limit, including supplementary
   characters.
 - Describe `--no-cache` as refreshing the current scoped entry in CLI help.
+
+### Security
+
+- Refuse redirected run folders, records, and reports in `history open`.
+- Keep webhook credentials out of HTTPX and HTTP Core logs.
+- Redact credentials even when diagnostic truncation splits them.
 
 ### Upgrade notes
 
