@@ -1154,8 +1154,8 @@
       "result": "5 passed with zero skips in the fresh canonical test image"
     },
     {
-      "command": "uv run --no-sync pyright --warnings && uv run --no-sync ruff check . && uv run --no-sync bandit -c pyproject.toml -r src --severity-level medium && uv run --no-sync pytest -q && uv run --no-sync lint-imports importlinter.ini",
-      "result": "passed; full pytest exit 0 with the then-current four opt-in resource skips and explicit native/plugin/manual/Windows skips; Bandit found zero medium/high issues; 2 import contracts kept (the original run passed importlinter.ini via --config); the later fifth opt-in orchestration case passed natively and in Docker"
+      "command": "uv run --no-sync pyright --warnings && uv run --no-sync ruff check . && uv run --no-sync bandit -c pyproject.toml -r src --severity-level medium && uv run --no-sync pytest -q && uv run --no-sync lint-imports --config importlinter.ini",
+      "result": "passed; full pytest exit 0 with the then-current four opt-in resource skips and explicit native/plugin/manual/Windows skips; Bandit found zero medium/high issues; 2 import contracts kept; the later fifth opt-in orchestration case passed natively and in Docker"
     },
     {
       "command": "uv run --no-sync pytest -q tests/services -k alignment; uv run --no-sync pytest -q tests/orchestration -k alignment; uv run --no-sync pytest -q tests/cli tests/test_cli_contract_docs.py; uv run --no-sync pytest -q tests/vsview; uv run --no-sync pytest -q tests/services/test_alignment_streaming.py",
