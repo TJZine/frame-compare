@@ -1729,6 +1729,47 @@ def _junction(pwsh: str, root: Path, alias: Path, target: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("role", ["source", "destination"])
+def test_source_install_refuses_user_folder_junction_before_any_move(
+    pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path], role: str
+) -> None:
+    script, previous, pointer = source_fixture
+    out = script.parents[2] / "dist/new"
+    outside = tmp_path / "outside"
+    if role == "source":
+        shutil.move(previous / "generated", outside)
+        _junction(pwsh, tmp_path, previous / "generated", outside)
+    else:
+        outside.mkdir()
+        builder = script.with_name("build_portable.ps1")
+        source = builder.read_text()
+        builder.write_text(
+            source + "\nNew-Item -ItemType Junction -Path (Join-Path $OutDir 'generated')"
+            " -Target $env:JUNCTION_TARGET | Out-Null\n"
+        )
+    before = _snapshot(previous)
+    outside_before = _snapshot(outside)
+    pointer_before = pointer.read_bytes()
+
+    result = _run(
+        pwsh,
+        "function uv {}; & $env:INSTALL -SkipSync -OutDir $env:OUT",
+        tmp_path,
+        INSTALL=str(script),
+        OUT=str(out),
+        JUNCTION_TARGET=str(outside),
+    )
+
+    assert result.returncode != 0
+    assert "User data location has a reparse-point ancestor" in (result.stdout + result.stderr)
+    assert pointer.read_bytes() == pointer_before
+    assert _snapshot(previous) == before and _snapshot(outside) == outside_before
+    assert (previous / "generated/run/result").read_bytes() == b"result"
+    assert not (out / "config/config.toml").exists()
+    assert not (pointer.parent / "source-migration.pending.json").exists()
+    assert not (tmp_path / "appdata/activation-events").exists()
+
+
 @pytest.mark.parametrize(
     "alias_role",
     ["output-cache", "output-repo", "output-manifest", "output-cwd", "cache", "manifest"],
