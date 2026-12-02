@@ -309,7 +309,11 @@ def test_unsuccessful_run_exits_with_processing_error(
         assert payload["success"] is False
         assert payload["errors"] == ["comparison failed"]
         assert result.stderr == ""
+    elif "--quiet" in options:
+        assert result.stdout == ""
+        assert result.stderr == ""
     else:
+        assert "Comparison failed" in result.stdout
         assert "Comparison complete" not in result.stdout
 
 

@@ -384,24 +384,27 @@ def handle_run(args: RunCliRawArgs, deps: RunCommandDeps) -> None:
         handle_json_output(result)
         return
 
+    post_upload_actions: PostUploadActionResults = ()
+    if result.success:
+        post_upload_actions = collect_interactive_slowpics_actions(
+            result,
+            args=args,
+            deps=deps,
+            config=inputs.config,
+        )
+    if result.success or not args.quiet:
+        print_result_summary(
+            console,
+            result=result,
+            quiet=args.quiet,
+            planned_frames=inputs.config.analysis.requested_frame_count,
+            post_upload_actions=post_upload_actions,
+            root=args.resolved_root,
+            verbose=args.verbose,
+        )
     if not result.success:
         raise typer.Exit(code=int(ExitCode.PROCESSING_ERROR))
 
-    post_upload_actions = collect_interactive_slowpics_actions(
-        result,
-        args=args,
-        deps=deps,
-        config=inputs.config,
-    )
-    print_result_summary(
-        console,
-        result=result,
-        quiet=args.quiet,
-        planned_frames=inputs.config.analysis.requested_frame_count,
-        post_upload_actions=post_upload_actions,
-        root=args.resolved_root,
-        verbose=args.verbose,
-    )
     maybe_open_run_report(
         result,
         args=args,
