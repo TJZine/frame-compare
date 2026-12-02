@@ -163,6 +163,7 @@ const ReviewState = (() => {
                 return validateDocument(JSON.parse(stored), context);
             } catch {
                 warning = 'Stored review data is corrupt or unsupported; it was ignored and left untouched.';
+                if (memoryOnly) warning += ` ${PERSISTENCE_WARNING}`;
                 return [];
             }
         }

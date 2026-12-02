@@ -368,6 +368,24 @@ async function reviewControllerContracts() {
         assert.equal(status(), expected);
     }
 
+    // Rereading corrupt storage during import must preserve the export advice after a failed save.
+    storage = Object.assign(new Storage(), { value: '{bad', failWrite: true });
+    const corruptTarget = ReviewState.createController(viewer);
+    corruptTarget.bind();
+    corruptTarget.render();
+    dom.reviewBookmark.checked = true;
+    dom.reviewBookmark.fire('change');
+    assert.equal(corruptTarget.model.status().memoryOnly, true);
+    assert.equal(status(), warning);
+    confirmed = true;
+    await chooseFile(file('recover.json', exported([initial])));
+    assert.equal(confirmations.at(-1), 'Replace 1 saved review record with 1 imported record?');
+    assert.match(status(), /^Review import applied\./);
+    assert.ok(status().includes(warning), status());
+    assert.equal(dom.reviewStatus.dataset.tone, 'warning');
+    assert.equal(corruptTarget.model.get(1).note, initial.note);
+    assert.equal(storage.value, '{bad');
+
     // A large report must still accept its own escape-heavy export.
     const frameCount = 1400;
     viewer.state.data.frames = Array.from({ length: frameCount }, () => ({}));
