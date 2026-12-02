@@ -54,7 +54,8 @@ const ReviewState = (() => {
             throw new ReviewStateError('Review note is invalid or too long.');
         }
         const note = normalizedNote(record.note);
-        if (scalarLength(note) > MAX_NOTE_SCALARS) {
+        // Unicode mode treats a valid surrogate pair as one supplementary scalar.
+        if (/[\uD800-\uDFFF]/u.test(note) || scalarLength(note) > MAX_NOTE_SCALARS) {
             throw new ReviewStateError('Review note is invalid or too long.');
         }
         if (record.preferred_clip_id !== null) {

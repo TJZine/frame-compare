@@ -50,6 +50,18 @@ function reviewStateContracts() {
     assert.deepEqual(loaded.all(), [initial]);
     assert.deepEqual(loaded.status(), { memoryOnly: false, warning: '', count: 1 });
     assert.equal(existing.writes, 0);
+    for (const note of ['\uD800', '\uDC00']) {
+        const bytes = JSON.stringify(document([record(2, note)]));
+        const malformedStorage = new Storage(bytes);
+        const malformed = create(malformedStorage);
+        assert.deepEqual(malformed.all(), []);
+        assert.match(malformed.status().warning, /Stored review data is corrupt/);
+        assert.equal(malformedStorage.value, bytes);
+        assert.equal(malformedStorage.writes, 0);
+        assert.throws(() => loaded.parseImport(bytes), /Review note is invalid/);
+        assert.deepEqual(loaded.all(), [initial]);
+        assert.equal(existing.writes, 0);
+    }
     assert.throws(() => R.create({ ...context, payloadVersion: '1.3', storage: existing }), /identity/);
 
     // Corrupt bytes are untouched until the next successful mutation.
@@ -118,6 +130,7 @@ function reviewStateContracts() {
     const text = state.exportText(new Date(timestamp));
     assert.equal(text.endsWith('\n'), true);
     assert.deepEqual(JSON.parse(text), document([first, record(2, limit)], { exported_at: timestamp }));
+    assert.deepEqual(state.parseImport(text), [first, record(2, limit)]);
 
     // Every rejected document leaves both current records and storage intact.
     const badImports = [
