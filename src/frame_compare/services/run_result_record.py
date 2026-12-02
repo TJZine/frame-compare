@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from stat import FILE_ATTRIBUTE_REPARSE_POINT, S_ISDIR, S_ISREG
-from typing import Annotated, Literal, NotRequired, TypedDict
+from typing import Annotated, Literal, NotRequired, Self, TypedDict
 from urllib.parse import urlsplit
 
 import tomli_w
@@ -22,6 +22,7 @@ from pydantic import (
     StrictFloat,
     StrictInt,
     field_validator,
+    model_validator,
 )
 
 from frame_compare.errors import FrameCompareError
@@ -190,13 +191,7 @@ def _slowpics_url(value: object) -> str:
         raise ValueError("slowpics.url contains a control character")
     parsed = urlsplit(value)
     if (
-        parsed.scheme != "https"
-        or parsed.hostname != "slow.pics"
-        or parsed.port is not None
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
+        value != f"https://slow.pics{parsed.path}"
         or _SLOWPICS_COMPARISON_PATH.fullmatch(parsed.path) is None
     ):
         raise ValueError("slowpics.url must be a canonical https://slow.pics/c/ URL")
@@ -399,6 +394,14 @@ class _StoredSlowpics(BaseModel):
     outcome: SlowpicsOutcome
     url: str | None = None
 
+    @model_validator(mode="after")
+    def validate_upload(self) -> Self:
+        if (self.outcome == "uploaded") != (self.url is not None):
+            raise ValueError("Only uploaded outcomes must include a slowpics.url")
+        if self.url is not None:
+            _slowpics_url(self.url)
+        return self
+
 
 class _StoredFailure(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -444,6 +447,20 @@ class _StoredRunResult(BaseModel):
         if not isinstance(value, str):
             raise ValueError("run-result timestamp must be ISO datetime text")
         return datetime.fromisoformat(value)
+
+    @model_validator(mode="after")
+    def validate_outcome(self) -> Self:
+        if self.completed_at < self.started_at:
+            raise ValueError("Run completion precedes its start")
+        if (self.status == "failed") != (self.failure is not None):
+            raise ValueError("Only failed runs must include a failure table")
+        if len(self.warning_summaries) != min(self.warning_count, _MAX_WARNING_SUMMARIES):
+            raise ValueError("Run warning count and summaries disagree")
+        if self.status != "failed" and (self.status == "completed_with_warnings") != (
+            self.warning_count > 0
+        ):
+            raise ValueError("Run completion status and warning count disagree")
+        return self
 
     def to_record(self) -> RunResultRecord:
         return RunResultRecord(

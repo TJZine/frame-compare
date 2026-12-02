@@ -279,6 +279,48 @@ def test_history_lists_supported_and_malformed_records_independently(tmp_path: P
     assert (broken / "run_result.toml").read_text(encoding="utf-8") == "version = 99\n"
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("completed_at", "2026-07-14T11:59:59Z"),
+        ("status", "failed"),
+        ("status", "completed"),
+        ("warning_count", 2),
+        ("slowpics", {"outcome": "uploaded"}),
+        ("slowpics", {"outcome": "declined", "url": "https://slow.pics/c/safe"}),
+        ("slowpics", {"outcome": "uploaded", "url": "https://slow.pics/c/safe?"}),
+    ],
+    ids=[
+        "reversed-times",
+        "missing-failure",
+        "warnings-on-completed",
+        "summary-count",
+        "missing-upload-url",
+        "unexpected-upload-url",
+        "noncanonical-upload-url",
+    ],
+)
+def test_history_isolates_inconsistent_record(tmp_path: Path, field: str, value: object) -> None:
+    generated = tmp_path / "generated"
+    valid = generated / "valid"
+    broken = generated / "broken"
+    for path in (valid, broken):
+        path.mkdir(parents=True)
+    write_run_result(valid, _record(tmp_path, valid))
+    payload = tomllib.loads(serialize_run_result(_record(tmp_path, broken)))
+    payload[field] = value
+    (broken / RUN_RESULT_FILENAME).write_text(tomli_w.dumps(payload), encoding="utf-8")
+
+    assert [
+        (entry.name, entry.status, entry.report_available) for entry in list_history(generated)
+    ] == [
+        ("valid", "completed_with_warnings", True),
+        ("broken", "unavailable", False),
+    ]
+    with pytest.raises(HistoryOpenError, match="result record is unavailable"):
+        resolve_history_report(generated, broken.name)
+
+
 @pytest.mark.parametrize("version", [True, 1.0], ids=["boolean", "float"])
 def test_history_rejects_noninteger_record_version(tmp_path: Path, version: bool | float) -> None:
     generated = tmp_path / "generated"
