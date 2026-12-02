@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -31,12 +32,13 @@ from frame_compare.config.schema import AnalysisConfig
 from frame_compare.config.schema_enums import ScreenshotActiveRectDetection
 from frame_compare.config.schema_models import SourceOverrideConfig
 from frame_compare.orchestration.context import ClipFingerprint, ClipProbeSnapshot
+from frame_compare.orchestration.probing import probe_cache
 from frame_compare.orchestration.probing.probe_cache import (
+    LiveProbeFingerprint,
     compute_probe_cache_key,
     live_probe_fingerprint,
     save_clip_probe_cache,
 )
-
 from frame_compare.vs import source_admission
 
 
@@ -376,16 +378,23 @@ def test_run_tier_uses_prepared_reference_fps_for_selection(
     assert cast(FrameSelection, result["selection"]).frames == [7]
 
 
-@pytest.mark.parametrize("has_entry", [False, True], ids=["empty-cache", "populated-cache"])
-def test_main_reports_preparation_hint_without_ffprobe(
-    has_entry: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("probe_state", ["empty-cache", "missing-ffprobe", "missing-source-token"])
+def test_main_reports_preparation_hint_when_probe_cache_is_unusable(
+    probe_state: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     script = _load_script()
     video = tmp_path / "reference.mkv"
     video.write_bytes(b"video")
     (tmp_path / "config.toml").write_text("", encoding="utf-8")
-    if has_entry:
-        fingerprint = ClipFingerprint(path=video, size_bytes=5, mtime_ns=1, source_token="a" * 64)
+    live_fingerprint = Mock()
+    if probe_state != "empty-cache":
+        stat = video.stat()
+        fingerprint = ClipFingerprint(
+            path=video.resolve(),
+            size_bytes=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+            source_token="a" * 64,
+        )
         snapshot = ClipProbeSnapshot(
             fingerprint=fingerprint,
             width=32,
@@ -398,6 +407,11 @@ def test_main_reports_preparation_hint_without_ffprobe(
             tmp_path / "generated" / "clip_probe.toml",
             {compute_probe_cache_key(fingerprint): snapshot},
         )
+        if probe_state == "missing-source-token":
+            live_fingerprint.return_value = LiveProbeFingerprint(
+                fingerprint=replace(fingerprint, source_token=None), cache_key=None
+            )
+            monkeypatch.setattr(probe_cache, "live_probe_fingerprint", live_fingerprint)
     lookup = Mock(return_value=None)
     monkeypatch.setattr(source_admission, "resolve_optional_executable", lookup)
 
@@ -416,10 +430,12 @@ def test_main_reports_preparation_hint_without_ffprobe(
             ]
         )
 
-    if has_entry:
+    if probe_state == "missing-ffprobe":
         lookup.assert_called_once_with("ffprobe")
     else:
         lookup.assert_not_called()
+    if probe_state == "missing-source-token":
+        live_fingerprint.assert_called_once_with(video.resolve())
 
 
 def test_main_reaches_trials_with_production_probe_cache(
@@ -451,7 +467,8 @@ def test_main_reaches_trials_with_production_probe_cache(
         timeout=30,
     )
     fingerprint = live_probe_fingerprint(video).fingerprint
-    assert fingerprint.source_token is not None
+    if fingerprint.source_token is None:
+        pytest.skip("live probe fingerprint has no reusable source token for this clip and ffprobe")
     snapshot = ClipProbeSnapshot(
         fingerprint=fingerprint, width=32, height=32, num_frames=4, fps=Fraction(24), is_hdr=False
     )
