@@ -611,5 +611,8 @@ def _format_warning_panel_text(warnings: list[RunWarning], *, glyphs: GlyphSet) 
         else:
             lines.append(Text.assemble((glyphs.warning, WARN), f" {warning.message}"))
         if warning.detail is not None:
-            lines.append(Text.assemble("  ", (warning.detail, "dim")))
+            lines.extend(
+                Text.assemble("  ", (detail_line, "dim"))
+                for detail_line in warning.detail.split("\n")
+            )
     return Text("\n").join(lines)

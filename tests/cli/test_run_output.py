@@ -169,8 +169,9 @@ def test_run_renders_multiline_warning_detail_literally(
     assert result.exit_code == 0
     assert "Comparison complete" in result.stdout
     assert "Could not write URL shortcut" in result.stdout
-    assert "Path escaped the workspace [red]outside[/red]" in result.stdout
-    assert f"Hint: move {path} inside the workspace." in result.stdout
+    stdout = _normalize_cli_output(result.stdout)
+    assert "\n│   Path escaped the workspace [red]outside[/red]" in stdout
+    assert f"\n│   Hint: move {path} inside the workspace." in stdout
 
 
 @pytest.mark.parametrize("broken", [False, True], ids=["summary-written", "broken-pipe"])
