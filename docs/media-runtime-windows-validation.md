@@ -369,9 +369,12 @@ Verify all of the following:
 - A first run creates an index and commit metadata under
   `<resolved paths.generated_dir>/cache/source-indexes/`. A second run opens it
   with `cache=0` and leaves the committed bytes and modification times unchanged.
-  Confirm the warm open still probes headers and reuses the committed geometry
-  proof. Cold opens and the private fallback, including in VSView, scan complete
-  coded and visible frame geometry before the native open.
+  With the default `sources.scan_frame_geometry = false`, confirm cold, warm,
+  and private cache-free opens probe headers without a full frame-geometry scan,
+  including in VSView. With `sources.scan_frame_geometry = true`, confirm cold
+  and private cache-free opens scan coded and visible frame geometry before the
+  native open, and a warm managed open still probes headers and reuses matching
+  scan evidence.
 - On NTFS, replace source bytes in place with the same byte length and restore the
   original modification time. The next run must reject the old index because the
   handle-reported ChangeTime changed. Repeat a normal cold write and warm hit to
