@@ -1,6 +1,7 @@
 """Native mapper and VSView packing proof for generated preview sessions.
 
-Source loading and overlays are injected. Each case owns an offscreen child process.
+Source loading and overlays are injected. The fast and fallback cases use real
+VSView registration and packing. Each case owns an offscreen child process.
 """
 
 from __future__ import annotations
@@ -35,28 +36,15 @@ from frame_compare.vs.env import ensure_vs_environment, detect_plugins
 from frame_compare.vs.tonemap_runtime import probe_libplacebo_runtime
 ensure_vs_environment()
 mode = sys.argv[1]
+check_packing = mode in {"fast", "fallback"}
 if mode in {"quality", "fast", "probe"} and (
     not detect_plugins(vs.core).get("libplacebo") or not probe_libplacebo_runtime()
 ):
     print("libplacebo/Vulkan unavailable")
     sys.exit(77)
 
-from PIL import Image
-from PySide6.QtGui import QColorSpace
-from PySide6.QtWidgets import QApplication
-from vsengine.loops import set_loop
-from vsview.api.output import get_outputs
-from vsview.app.outputs.video import VideoOutput
-from vsview.app.packing import Packer
-from vsview.app.plugins.manager import PluginManager
-from vsview.app.settings import SettingsManager
-from vsview.vsenv import QtEventLoop
-
 from frame_compare.config.schema import ConfigSchema
-from frame_compare.config.schema_enums import VsScreenshotWriter
-from frame_compare.render.encoders import render_frame_detailed
 from frame_compare.render.prepare import resolve_tonemap_settings
-from frame_compare.render.types import EncoderSettings, RenderRequest
 from frame_compare.vs import hdr_probe, source_admission
 from frame_compare.vs.props import detect_hdr
 from frame_compare.vs.tonemap import apply_tonemap
@@ -67,15 +55,39 @@ from frame_compare.vsview.alignment_review_contract import (
     AlignmentReviewOutputCandidate, parse_alignment_review_workspace_metadata,
 )
 
-app = QApplication([])
-set_loop(QtEventLoop(app))
-SettingsManager(noop=True)
-PluginManager.load()
-deadline = time.monotonic() + 10
-while not PluginManager.loaded:
-    assert time.monotonic() < deadline, "VSView plugin loading timed out"
-    app.processEvents()
-    time.sleep(0.01)
+if check_packing:
+    from PIL import Image
+    from PySide6.QtGui import QColorSpace
+    from PySide6.QtWidgets import QApplication
+    from vsengine.loops import set_loop
+    from vsview.api.output import get_outputs
+    from vsview.app.outputs.video import VideoOutput
+    from vsview.app.packing import Packer
+    from vsview.app.plugins.manager import PluginManager
+    from vsview.app.settings import SettingsManager
+    from vsview.vsenv import QtEventLoop
+
+    from frame_compare.config.schema_enums import VsScreenshotWriter
+    from frame_compare.render.encoders import render_frame_detailed
+    from frame_compare.render.types import EncoderSettings, RenderRequest
+
+    app = QApplication([])
+    set_loop(QtEventLoop(app))
+    SettingsManager(noop=True)
+    PluginManager.load()
+    deadline = time.monotonic() + 10
+    while not PluginManager.loaded:
+        assert time.monotonic() < deadline, "VSView plugin loading timed out"
+        app.processEvents()
+        time.sleep(0.01)
+else:
+    outputs = []
+    def capture_output(clip, index, name, *, hdr, **metadata):
+        assert hdr is False
+        outputs.append((clip, index, name, metadata))
+    vsview_module = types.ModuleType("vsview")
+    vsview_module.set_output = capture_output
+    sys.modules["vsview"] = vsview_module
 root = Path(sys.argv[2])
 speed = "fast" if mode in {"fast", "fallback"} else "quality"
 config = ConfigSchema.model_validate({"color": {"tonemap_speed": speed}})
@@ -88,7 +100,7 @@ def gray(width, luma):
                               color=[luma, 32768, 32768], fpsnum=24000, fpsden=1001)
 
 # Keep unique luma by frame. Packing checks also sample an eight-step grayscale ramp.
-if mode in {"fast", "fallback"}:
+if check_packing:
     source = core.std.Splice([
         core.std.StackHorizontal([gray(8, 4096 + step * 7000 + n * 500) for step in range(8)])
         for n in range(3)
@@ -184,13 +196,14 @@ if mode == "legacy":
     runtime.run_session(data, script, metadata_version=runtime.REVIEW_METADATA_VERSION)
 else:
     exec(compile(text, str(script), "exec"), {"__file__": str(script)})
-registrations = get_outputs()
-native_outputs = vs.get_outputs()
-outputs = [
-    (native_outputs[index].clip, index, meta.name, meta.kwargs)
-    for index, meta in registrations.items()
-]
-assert all(meta.hdr is False for meta in registrations.values())
+if check_packing:
+    registrations = get_outputs()
+    native_outputs = vs.get_outputs()
+    outputs = [
+        (native_outputs[index].clip, index, meta.name, meta.kwargs)
+        for index, meta in registrations.items()
+    ]
+    assert all(meta.hdr is False for meta in registrations.values())
 assert [output[1:3] for output in outputs] == [(0, "Reference"), (1, "Comparison 1"), (2, "Comparison 2")]
 workspace = parse_alignment_review_workspace_metadata(tuple(
     AlignmentReviewOutputCandidate(index, clip.num_frames, metadata)
@@ -248,7 +261,7 @@ if mode in {"quality", "fast", "fallback"}:
     actual = [pixels(outputs[0][0], n) for n in range(3)]
     assert actual == [pixels(expected.clip, n) for n in range(3)]
     assert len(set(actual)) == 3
-    if mode in {"fast", "fallback"}:
+    if check_packing:
         stills = apply_tonemap(source, settings, metadata, still_image=True)
         if mode == "fast":
             assert isinstance(stills.applied.transform, LibplaceboTonemap)
@@ -256,7 +269,7 @@ if mode in {"quality", "fast", "fallback"}:
         else:
             assert isinstance(stills.applied.transform, FallbackTonemap)
         assert actual == [pixels(stills.clip, n) for n in range(3)]
-if mode in {"fast", "fallback"}:
+if check_packing:
     # Use the same output preparation and packer as the VSView workspace.
     packer = Packer(8)
     packed_outputs = {}
@@ -291,7 +304,7 @@ print("OK")
     "mode", ["quality", "fast", "fallback", "sdr", "disabled", "legacy", "probe"]
 )
 def test_generated_session_native_preview(mode: str, tmp_path: Path) -> None:
-    if importlib.util.find_spec("vsview") is None:
+    if mode in {"fast", "fallback"} and importlib.util.find_spec("vsview") is None:
         pytest.skip("VSView unavailable for native preview packing")
     result = subprocess.run(
         [sys.executable, "-c", _NATIVE_PREVIEW, mode, str(tmp_path)],
