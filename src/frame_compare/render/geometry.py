@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from frame_compare.render.errors import RenderError
 from frame_compare.utils.canvas import validate_canvas_size
 from frame_compare.utils.media_facts import ActivePictureProvenance
 
@@ -135,7 +136,17 @@ def plan_render_geometry(
     _validate_options(resolved_options)
     crop_rects = tuple(_mod_safe_rect(source.active_rect) for source in sources)
     canvas_size = _target_canvas(crop_rects, options=resolved_options)
-    validate_canvas_size(*canvas_size, label="Canvas")
+    width, height = canvas_size
+    policy = resolved_options.aligned_scale_policy
+    try:
+        validate_canvas_size(
+            width, height, label=f"Aligned canvas {width}x{height} from {policy!r}"
+        )
+    except ValueError as error:
+        raise RenderError(
+            reason=str(error),
+            hint="Choose a smaller aligned canvas policy such as smallest_active",
+        ) from error
     scaled_sizes = _fit_to_target(crop_rects, canvas_size)
 
     plans: list[RenderGeometryPlan] = []

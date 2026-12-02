@@ -1,5 +1,6 @@
 import pytest
 
+from frame_compare.render.errors import RenderError
 from frame_compare.render.geometry import (
     GeometryMargins,
     GeometryMode,
@@ -78,7 +79,7 @@ def test_exact_8k_and_asymmetric_fit_use_integer_geometry() -> None:
     assert plans[1].final_canvas_size == (7680, 4320)
     # Largest-active derives maxima independently. Each source is valid, but
     # their combined 7680×7680 target exceeds the total-pixel budget.
-    with pytest.raises(ValueError, match="33,177,600 pixels total"):
+    with pytest.raises(RenderError, match="33,177,600 pixels total"):
         plan_render_geometry((horizontal, vertical), mode="aligned")
 
 

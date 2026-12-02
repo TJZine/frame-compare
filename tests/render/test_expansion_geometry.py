@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from frame_compare.cli.errors import ExitCode
 from frame_compare.config.loader import get_default_config
 from frame_compare.config.schema import ConfigSchema
 from frame_compare.config.schema_enums import (
@@ -13,13 +15,16 @@ from frame_compare.config.schema_enums import (
     ScreenshotGeometryMode,
 )
 from frame_compare.config.schema_models import ScreenshotsConfig
+from frame_compare.orchestration import RunDependencies, RunRequest, RunResult
 from frame_compare.render.batch.expansion import expand_batch_render_requests
+from frame_compare.render.errors import RenderError
 from frame_compare.render.types import PreparedRenderSource, ScreenshotBatchRequest
 from frame_compare.utils.media_facts import (
     ActivePictureFacts,
     PresentationState,
     SourceSignalFacts,
 )
+from tests.cli.cli_helpers import _invoke_run_with_minimal_workspace
 from tests.render_test_support import selections
 
 
@@ -131,9 +136,39 @@ def test_supplied_active_picture_wins_over_config_detection(mock_prepare: MagicM
     assert requests[0].geometry_plan.provenance == "explicit"
 
 
-def test_prepared_dimensions_cannot_silently_replace_active_picture_bounds() -> None:
-    from frame_compare.render.errors import RenderError
+@patch("frame_compare.render.batch.expansion.prepare_clip_for_render")
+def test_oversized_aligned_canvas_is_reported_as_a_render_error(
+    mock_prepare: MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock_prepare.side_effect = [_prepared(7680, 4320), _prepared(4320, 7680)]
+    config = ConfigSchema(
+        screenshots=ScreenshotsConfig(geometry_mode=ScreenshotGeometryMode.ALIGNED)
+    )
+    output_dir = tmp_path / "screenshots"
+    with pytest.raises(RenderError, match="7680x7680.*largest_active") as caught:
+        expand_batch_render_requests(
+            [_batch("landscape", 7680, 4320), _batch("portrait", 4320, 7680)],
+            output_dir=output_dir,
+            config=config,
+            overlay_mode=OverlayMode.NONE,
+        )
+    assert list(output_dir.glob("*.png")) == []
 
+    def run(_request: RunRequest, dependencies: RunDependencies | None = None) -> RunResult:
+        raise caught.value
+
+    monkeypatch.setattr("frame_compare.cli.entry.runner.run", run)
+    result = _invoke_run_with_minimal_workspace(
+        ["--json"], tmp_path=tmp_path, monkeypatch=monkeypatch
+    )
+    assert result.exit_code == int(ExitCode.PROCESSING_ERROR)
+    assert result.stderr == ""
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "FC-4004"
+    assert "smallest_active" in error["hint"]
+
+
+def test_prepared_dimensions_cannot_silently_replace_active_picture_bounds() -> None:
     request = _batch("oversized", 1920, 1080)
     with (
         patch(
