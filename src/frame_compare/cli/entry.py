@@ -568,15 +568,26 @@ def console_main() -> None:
     try:
         app()
     except SystemExit as error:
-        if sys.platform == "win32" and error.code == 130:
-            import signal
+        if error.code == ExitCode.INTERRUPTED:
+            if sys.platform == "win32":
+                import signal
 
-            # Python resets callable handlers before native module destruction.
-            # Ignore survives that reset, keeping a late console event from
-            # replacing the selected 130 with Windows STATUS_CONTROL_C_EXIT.
-            # Apply only after CLI cleanup, and preserve caller-owned handlers.
-            if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
-                signal.signal(signal.SIGINT, signal.SIG_IGN)
+                # Python resets callable handlers before native module destruction.
+                # Ignore survives that reset, keeping a late console event from
+                # replacing the selected 130 with Windows STATUS_CONTROL_C_EXIT.
+                # Apply only after CLI cleanup, and preserve caller-owned handlers.
+                if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+                    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+            stderr = sys.stderr
+            if stderr is not None and not stderr.closed:
+                try:
+                    stderr.flush()
+                except OSError:
+                    # CPython turns a shutdown flush failure into exit 120.
+                    # Give any buffered diagnostics a writable destination.
+                    with open(os.devnull, "wb") as sink:
+                        os.dup2(sink.fileno(), stderr.fileno())
         raise
     except Exception:
         typer.echo(UNEXPECTED_ERROR_MESSAGE, err=True)

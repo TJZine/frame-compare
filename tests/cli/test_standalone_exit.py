@@ -3,11 +3,41 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from .cli_helpers import _write_minimal_config
+
+
+@pytest.mark.parametrize("closed_stderr", [False, True], ids=["open-stderr", "closed-stderr"])
+def test_interrupted_run_preserves_standalone_exit(tmp_path: Path, closed_stderr: bool) -> None:
+    config = _write_minimal_config(tmp_path)
+    script = """
+import sys
+from frame_compare.cli import entry
+
+def interrupt(*args, **kwargs):
+    raise KeyboardInterrupt
+
+entry.runner.run = interrupt
+sys.argv[1:1] = ['run', '--no-color']
+entry.console_main()
+"""
+    command = [sys.executable, "-c", script, "--root", str(tmp_path), "--config", str(config)]
+    if closed_stderr:
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)
+        with os.fdopen(write_fd, "wb") as stderr:
+            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=stderr, timeout=15)
+    else:
+        result = subprocess.run(command, capture_output=True, timeout=15)
+        assert result.stderr.strip() == b"! Interrupted"
+
+    assert result.returncode == 130, result.stdout
 
 
 @pytest.mark.parametrize(
