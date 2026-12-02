@@ -40,6 +40,56 @@ entry.console_main()
     assert result.returncode == 130, result.stdout
 
 
+@pytest.mark.parametrize("has_stdout", [True, False], ids=["reusable-app", "no-stdout"])
+def test_broken_interruption_summary_preserves_stdout_and_exit(
+    tmp_path: Path, has_stdout: bool
+) -> None:
+    config = _write_minimal_config(tmp_path)
+    script = """
+import io
+import sys
+from frame_compare.cli import entry
+
+class BrokenStderr(io.StringIO):
+    def write(self, text):
+        raise BrokenPipeError
+
+has_stdout = sys.argv.pop(1) == 'True'
+
+def interrupt(*args, **kwargs):
+    sys.stderr = BrokenStderr()
+    if not has_stdout:
+        sys.stdout = None
+    raise KeyboardInterrupt
+
+entry.runner.run = interrupt
+sys.argv[1:1] = ['run', '--no-color']
+if has_stdout:
+    code = entry.app(standalone_mode=False)
+    print('stdout after app returns', flush=True)
+    raise SystemExit(code)
+entry.console_main()
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(has_stdout),
+            "--root",
+            str(tmp_path),
+            "--config",
+            str(config),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 130, result.stdout + result.stderr
+    if has_stdout:
+        assert result.stdout.endswith("stdout after app returns\n"), result.stdout
+
+
 @pytest.mark.parametrize(
     ("target", "code", "custom_handler"),
     [

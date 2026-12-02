@@ -79,9 +79,10 @@ def human_console(
     color_system: _ColorSystem | None = "auto",
     width: int | None = None,
     height: int | None = None,
+    console_type: type[Console] = Console,
 ) -> Console:
     """Build a Rich console for human output with highlighting disabled."""
-    console = Console(
+    console = console_type(
         file=file,
         stderr=stderr,
         no_color=no_color,

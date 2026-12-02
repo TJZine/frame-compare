@@ -6,7 +6,6 @@ from pathlib import Path, PureWindowsPath
 
 import pytest
 from pytest import MonkeyPatch
-from rich.console import Console
 
 from frame_compare.analysis.errors import ExclusionRecoverySelectionError
 from frame_compare.cli.entry import app
@@ -680,35 +679,6 @@ def test_run_exit_code_is_130_on_keyboard_interrupt(
     elif not second_interrupt:
         assert result.stderr.strip() == "! Interrupted"
         assert "╰─\n\n! Interrupted" in _normalize_cli_output(result.output)
-
-
-@pytest.mark.parametrize("rich_broken_pipe", [False, True], ids=["os-error", "rich-exit"])
-def test_run_keeps_interrupt_exit_when_summary_pipe_breaks(
-    rich_broken_pipe: bool, monkeypatch: MonkeyPatch, tmp_path: Path
-) -> None:
-    class BrokenPipeConsole(Console):
-        def print(self, *args: object, **kwargs: object) -> None:
-            if rich_broken_pipe:
-                try:
-                    raise BrokenPipeError
-                except BrokenPipeError as exc:
-                    raise SystemExit(1) from exc
-            raise BrokenPipeError
-
-    def console_factory(*, stderr: bool, no_color: bool) -> Console:
-        if stderr:
-            return BrokenPipeConsole(stderr=stderr, no_color=no_color)
-        return Console(stderr=stderr, no_color=no_color)
-
-    def interrupt(_request: RunRequest, dependencies: RunDependencies | None = None) -> RunResult:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr("frame_compare.cli.entry.human_console", console_factory)
-    monkeypatch.setattr("frame_compare.cli.entry.runner.run", interrupt)
-
-    result = _invoke_run_with_minimal_workspace([], tmp_path=tmp_path, monkeypatch=monkeypatch)
-
-    assert result.exit_code == int(ExitCode.INTERRUPTED)
 
 
 def test_run_error_wraps_colon_after_a_full_width_config_path(

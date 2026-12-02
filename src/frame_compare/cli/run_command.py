@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, override
 
 import structlog
 import typer
@@ -51,6 +52,7 @@ from frame_compare.utils.terminal_theme import (
     ACCENT,
     format_exclusion_duration,
     glyphs_for_console,
+    human_console,
     print_with_paths,
 )
 
@@ -86,6 +88,13 @@ class RunnerLike(Protocol):
 
 class ConsoleFactory(Protocol):
     def __call__(self, *, stderr: bool, no_color: bool) -> Console: ...
+
+
+class _InterruptionConsole(Console):
+    @override
+    def on_broken_pipe(self) -> None:
+        # Rich's default hook redirects process stdout even for a stderr console.
+        raise BrokenPipeError
 
 
 class ConfigureLoggingFn(Protocol):
@@ -358,18 +367,14 @@ def handle_run(args: RunCliRawArgs, deps: RunCommandDeps) -> None:
         if not (args.quiet or args.json_output) and (
             interrupted is not None or isinstance(error, KeyboardInterrupt)
         ):
-            try:
+            with suppress(KeyboardInterrupt, OSError):
                 print_interruption(
-                    deps.console_factory(stderr=True, no_color=effective_no_color),
+                    human_console(
+                        stderr=True, no_color=effective_no_color, console_type=_InterruptionConsole
+                    ),
                     interrupted,
                     root=args.resolved_root,
                 )
-            except (KeyboardInterrupt, OSError):
-                pass
-            except SystemExit as exc:
-                # Rich exits with code 1 while handling a broken output pipe.
-                if exc.code != 1 or not isinstance(exc.__context__, BrokenPipeError):
-                    raise
         raise typer.Exit(code=int(ExitCode.INTERRUPTED)) from None
     except Exception as error:
         if failure_diagnostics is None:
