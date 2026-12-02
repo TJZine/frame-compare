@@ -531,26 +531,43 @@ if (!(Test-WindowsImageWithinDirectory $env:LONG_IMAGE (Split-Path -Parent $env:
         assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
 def test_windows_image_containment_normalizes_paths(
-    pwsh: str, tmp_path: Path, repo_root: Path
+    tmp_path: Path, repo_root: Path, interpreter: str
 ) -> None:
+    if os.name != "nt":
+        pytest.skip("Windows native path lookup required")
+    executable = shutil.which(interpreter)
+    if executable is None:
+        pytest.skip(f"{interpreter} not available")
+    bundle = tmp_path / "existing bundle"
+    (bundle / "bin").mkdir(parents=True)
+    (bundle / "ping.exe").touch()
+    neighbor = bundle.with_name(bundle.name + "-neighbor")
+    neighbor.mkdir()
+    (neighbor / "ping.exe").touch()
     result = _run(
-        pwsh,
+        executable,
         r"""
-. $env:PATH_SAFETY
 $ErrorActionPreference = 'Stop'
-if (!(Test-WindowsImageWithinDirectory '\\?\C:\bundle\bin\..\ping.exe' 'c:/BUNDLE/')) {
-  throw 'extended drive image not recognized'
-}
-if (!(Test-WindowsImageWithinDirectory '\\server\share\bundle\ping.exe' '\\?\UNC\SERVER\share\bundle\')) {
+. $env:PATH_SAFETY
+$unc = Remove-WindowsExtendedPathPrefix '\\?\unc\SERVER\share\bundle\'
+if ($unc -cne '\\SERVER\share\bundle\' -or
+    !(Test-PathWithin '\\server\share\bundle\ping.exe' $unc)) {
   throw 'extended UNC directory not recognized'
 }
-if (Test-WindowsImageWithinDirectory 'C:\bundle-neighbor\ping.exe' 'C:\bundle') {
+if (!(Test-WindowsImageWithinDirectory $env:EXTENDED_IMAGE $env:BUNDLE)) {
+  throw 'extended drive image not recognized'
+}
+if (Test-WindowsImageWithinDirectory $env:NEIGHBOR_IMAGE $env:BUNDLE) {
   throw 'sibling accepted as a descendant'
 }
 """,
         tmp_path,
         PATH_SAFETY=str(repo_root / "tools/windows_portable/path_safety.ps1"),
+        EXTENDED_IMAGE="\\\\?\\" + str(bundle / "bin" / ".." / "ping.exe"),
+        BUNDLE=bundle.as_posix().upper() + "/",
+        NEIGHBOR_IMAGE=str(neighbor / "ping.exe"),
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -598,10 +615,12 @@ if (!(Test-WindowsImageWithinDirectory $env:IMAGE $env:BUNDLE)) {
 def test_windows_image_containment_expands_existing_short_path(
     pwsh: str, tmp_path: Path, repo_root: Path
 ) -> None:
-    image = Path(pwsh)
+    image = tmp_path / "existing directory" / "ping.exe"
+    image.parent.mkdir()
+    image.touch()
     alias = _short_path(image)
     if alias is None:
-        pytest.skip("The installed PowerShell executable has no distinct 8.3 directory path")
+        pytest.skip("The fixture volume has no distinct 8.3 directory path")
     result = _run(
         pwsh,
         r"""
