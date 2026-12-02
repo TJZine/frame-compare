@@ -79,12 +79,8 @@ notes used by the release workflows.
   preview updates while keeping live frame drafts and markers current.
 - Run the Windows native runtime and VSView smoke checks with the bundled Python
   interpreter.
-
-- Refresh Python dependencies, including HTTPX 0.29.0, Typer 0.29.3, NumPy 2.5.5,
-  Pydantic 2.14.4, and GuessIt 4.5.5. GuessIt fixes some title parsing (for example,
-  `Mob Psycho 100 - NCED01` now yields the title `Mob Psycho 100`), which can
-  change labels and TMDB searches.
-- Update the build and release tooling to uv 0.13.12, Syft 1.57.2, and Grype 0.122.1.
+- Refresh Python dependencies and build and release tools. GuessIt 4.5.5 improves
+  title parsing for some filenames, which can change labels and TMDB searches.
 
 ### Removed
 
@@ -135,9 +131,8 @@ notes used by the release workflows.
 - Show a duration just under a minute as `1m 00s` instead of `60.0 s`.
 - Render multiline warnings without turning a completed run into exit 1.
 - Print a failure summary for unsuccessful comparisons and exit with code 5.
-- Use the selected configuration for the `doctor` TMDB check. An unreadable
-  config fails the check, and the hint names the selected file.
-- Name the selected config file in override validation errors.
+- Use the selected configuration for the `doctor` TMDB check and name it in
+  override validation errors and in the check's failure hint if the file is unreadable.
 - Keep run-folder labels distinct even when sanitization produces the same name.
 - Reject cached analysis when sample positions or metric algorithm metadata
   differ from the request.
