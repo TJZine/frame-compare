@@ -584,15 +584,9 @@ def _prepare_interrupted_stderr() -> None:
         # An injected stream may have no usable descriptor.
         pass
 
-    try:
-        # The replacement must stay open through interpreter shutdown.
-        replacement = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
-    except (Exception, KeyboardInterrupt):
-        # If devnull is unavailable, detach the stream to prevent another flush.
-        replacement = None
-    sys.stderr = replacement
+    sys.stderr = None
     if sys.__stderr__ is stderr:
-        sys.__stderr__ = replacement
+        sys.__stderr__ = None
 
 
 def console_main() -> None:

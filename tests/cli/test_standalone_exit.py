@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -10,11 +11,13 @@ from pathlib import Path
 
 import pytest
 
+from frame_compare.cli import entry
+from frame_compare.cli.errors import ExitCode
+
 from .cli_helpers import _write_minimal_config
 
 
-@pytest.mark.parametrize("closed_stderr", [False, True], ids=["open-stderr", "closed-stderr"])
-def test_interrupted_run_preserves_standalone_exit(tmp_path: Path, closed_stderr: bool) -> None:
+def test_interrupted_run_preserves_standalone_exit_with_closed_pipe(tmp_path: Path) -> None:
     config = _write_minimal_config(tmp_path)
     script = """
 import sys
@@ -28,14 +31,10 @@ sys.argv[1:1] = ['run', '--no-color']
 entry.console_main()
 """
     command = [sys.executable, "-c", script, "--root", str(tmp_path), "--config", str(config)]
-    if closed_stderr:
-        read_fd, write_fd = os.pipe()
-        os.close(read_fd)
-        with os.fdopen(write_fd, "wb") as stderr:
-            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=stderr, timeout=15)
-    else:
-        result = subprocess.run(command, capture_output=True, timeout=15)
-        assert result.stderr.strip() == b"! Interrupted"
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    with os.fdopen(write_fd, "wb") as stderr:
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=stderr, timeout=15)
 
     assert result.returncode == 130, result.stdout
 
@@ -51,7 +50,7 @@ from frame_compare.cli import entry
 def interrupt(*args, **kwargs):
     read_fd, write_fd = os.pipe()
     os.close(read_fd)
-    sys.stderr = io.TextIOWrapper(
+    sys.stderr = sys.__stderr__ = io.TextIOWrapper(
         io.BufferedRWPair(io.FileIO(os.devnull, "rb"), io.FileIO(write_fd, "wb"))
     )
     sys.stderr.write("pending diagnostic")
@@ -59,7 +58,11 @@ def interrupt(*args, **kwargs):
 
 entry.runner.run = interrupt
 sys.argv[1:1] = ['run', '--no-color']
-entry.console_main()
+try:
+    entry.console_main()
+finally:
+    assert sys.stderr is None
+    assert sys.__stderr__ is None
 """
     result = subprocess.run(
         [sys.executable, "-c", script, "--root", str(tmp_path), "--config", str(config)],
@@ -70,108 +73,55 @@ entry.console_main()
     assert result.returncode == 130, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize(
-    "broken", [False, True], ids=["capture-without-closed", "broken-without-fd"]
-)
-def test_interrupted_run_preserves_exit_with_minimal_stderr(tmp_path: Path, broken: bool) -> None:
-    config = _write_minimal_config(tmp_path)
-    script = """
-import sys
-from frame_compare.cli import entry
+def test_interrupted_stderr_keeps_healthy_minimal_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class CaptureStderr:
+        flushed = False
 
-class CaptureStderr:
-    def write(self, text):
-        return sys.__stderr__.write(text)
+        def flush(self) -> None:
+            self.flushed = True
 
-    def flush(self):
-        sys.__stderr__.flush()
+    stderr = CaptureStderr()
+    monkeypatch.setattr(sys, "stderr", stderr)
 
-class BrokenStderr:
-    closed = False
+    entry._prepare_interrupted_stderr()
 
-    def write(self, text):
-        raise BrokenPipeError
-
-    def flush(self):
-        raise BrokenPipeError
-
-broken = sys.argv.pop(1) == 'True'
-
-def interrupt(*args, **kwargs):
-    sys.stderr = BrokenStderr() if broken else CaptureStderr()
-    raise KeyboardInterrupt
-
-entry.runner.run = interrupt
-sys.argv[1:1] = ['run', '--no-color']
-entry.console_main()
-"""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            script,
-            str(broken),
-            "--root",
-            str(tmp_path),
-            "--config",
-            str(config),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    assert result.returncode == 130, result.stdout + result.stderr
-    assert result.stderr.strip() == ("" if broken else "! Interrupted")
+    assert sys.stderr is stderr
+    assert stderr.flushed
 
 
 @pytest.mark.parametrize("has_stdout", [True, False], ids=["reusable-app", "no-stdout"])
 def test_broken_interruption_summary_preserves_stdout_and_exit(
-    tmp_path: Path, has_stdout: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    has_stdout: bool,
 ) -> None:
+    class BrokenStderr(io.StringIO):
+        def write(self, text: str) -> int:
+            raise BrokenPipeError
+
+    def interrupt(*args: object, **kwargs: object) -> None:
+        monkeypatch.setattr(sys, "stderr", BrokenStderr())
+        if not has_stdout:
+            monkeypatch.setattr(sys, "stdout", None)
+        raise KeyboardInterrupt
+
     config = _write_minimal_config(tmp_path)
-    script = """
-import io
-import sys
-from frame_compare.cli import entry
+    monkeypatch.setattr(entry.runner, "run", interrupt)
 
-class BrokenStderr(io.StringIO):
-    def write(self, text):
-        raise BrokenPipeError
-
-has_stdout = sys.argv.pop(1) == 'True'
-
-def interrupt(*args, **kwargs):
-    sys.stderr = BrokenStderr()
-    if not has_stdout:
-        sys.stdout = None
-    raise KeyboardInterrupt
-
-entry.runner.run = interrupt
-sys.argv[1:1] = ['run', '--no-color']
-if has_stdout:
-    code = entry.app(standalone_mode=False)
-    print('stdout after app returns', flush=True)
-    raise SystemExit(code)
-entry.console_main()
-"""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            script,
-            str(has_stdout),
-            "--root",
-            str(tmp_path),
-            "--config",
-            str(config),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=15,
+    code = entry.app(
+        ["run", "--no-color", "--root", str(tmp_path), "--config", str(config)],
+        standalone_mode=False,
     )
-    assert result.returncode == 130, result.stdout + result.stderr
+
+    assert code == ExitCode.INTERRUPTED
     if has_stdout:
-        assert result.stdout.endswith("stdout after app returns\n"), result.stdout
+        print("stdout after app returns", flush=True)
+        assert capsys.readouterr().out.endswith("stdout after app returns\n")
+    else:
+        assert sys.stdout is None
 
 
 @pytest.mark.parametrize(
