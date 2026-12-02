@@ -718,6 +718,24 @@ def test_truncated_stderr_redacts_secrets_split_at_both_edges(
     assert diagnostic == head + b"<redacted>\n[...output truncated...]\n<redacted>" + tail
 
 
+@pytest.mark.parametrize("cap", [64, 16 * 1024], ids=["whole-excerpt", "head-and-tail"])
+def test_stderr_cap_redacts_secret_split_at_end_of_capture(
+    cap: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = b"https://example.com/hooks/secret-prefix-secret-suffix"
+    prefix = secret.removesuffix(b"-secret-suffix")
+    monkeypatch.setenv("FRAME_COMPARE_SLOWPICS__WEBHOOK_URL", secret.decode())
+    script = f"import os; os.write(2, b'x' * {cap + 1 - len(prefix)} + {secret!r})"
+
+    with pytest.raises(SubprocessOutputLimitExceeded) as error:
+        run_subprocess([sys.executable, "-c", script], timeout_seconds=5, max_stderr_bytes=cap)
+
+    assert error.value.observed == cap + 1
+    assert error.value.diagnostics.endswith(b"x<redacted>")
+    assert prefix not in error.value.diagnostics
+    assert error.value.stderr == error.value.diagnostics
+
+
 @pytest.mark.parametrize("fd", [1, 2], ids=["stdout", "stderr"])
 def test_cancel_after_cap_sized_output_closes_both_pipes(
     fd: int, streaming_children: list[subprocess.Popen[bytes]], tmp_path: Path

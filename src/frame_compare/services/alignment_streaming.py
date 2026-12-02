@@ -156,6 +156,7 @@ def _read_stdout(
         while not stop.is_set():
             chunk = stream.read(min(_READ_BYTES, budget.limit - budget.observed + 1))
             if not chunk:
+                budget.reached_eof = True
                 return
             budget.consume(chunk)
             while not stop.is_set():
@@ -182,6 +183,7 @@ def _read_stderr(
         while True:
             chunk = stream.read(min(_READ_BYTES, capture.limit - capture.observed + 1))
             if not chunk:
+                capture.reached_eof = True
                 return
             capture.consume(chunk)
     except SubprocessOutputLimitExceeded as exc:

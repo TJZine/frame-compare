@@ -210,6 +210,7 @@ class OutputBudget:
     limit: int
     secrets: tuple[str, ...] = field(default_factory=diagnostic_secrets)
     observed: int = field(init=False, default=0)
+    reached_eof: bool = field(init=False, default=False)
     _head: bytearray = field(init=False, default_factory=bytearray)
     _tail: bytearray = field(init=False, default_factory=bytearray)
 
@@ -226,16 +227,20 @@ class OutputBudget:
             )
 
     def diagnostics(self) -> bytes:
-        if self.observed == len(self._head) + len(self._tail):
-            return sanitize_diagnostic(bytes(self._head + self._tail), self.secrets)[
-                : 2 * _DIAGNOSTIC_EDGE_BYTES
-            ]
+        if not self.truncated:
+            return sanitize_diagnostic(
+                bytes(self._head + self._tail),
+                self.secrets,
+                truncated_edge=None if self.reached_eof else "end",
+            )[: 2 * _DIAGNOSTIC_EDGE_BYTES]
         head = sanitize_diagnostic(bytes(self._head), self.secrets, truncated_edge="end")[
             :_DIAGNOSTIC_EDGE_BYTES
         ]
-        tail = sanitize_diagnostic(bytes(self._tail), self.secrets, truncated_edge="start")[
-            -_DIAGNOSTIC_EDGE_BYTES:
-        ]
+        tail = sanitize_diagnostic(
+            bytes(self._tail),
+            self.secrets,
+            truncated_edge="start" if self.reached_eof else "both",
+        )[-_DIAGNOSTIC_EDGE_BYTES:]
         return head + b"\n[...output truncated...]\n" + tail
 
     @property
@@ -434,6 +439,7 @@ def run_subprocess(
                 except BlockingIOError:
                     continue
                 if not chunk:
+                    budget.reached_eof = True
                     del readers[fd]
                     continue
                 progressed = True
@@ -448,9 +454,13 @@ def run_subprocess(
         # Stdout may have stopped the loop before its stderr read. Take one
         # nonblocking read within the remaining budget and keep the original error.
         stderr_remaining = stderr_budget.limit - stderr_budget.observed
-        if stderr_fd is not None and stderr_remaining > 0:
+        if stderr_fd is not None and not stderr_budget.reached_eof and stderr_remaining > 0:
             with suppress(OSError):
-                stderr_budget.consume(os.read(stderr_fd, min(_READ_BYTES, stderr_remaining)))
+                chunk = os.read(stderr_fd, min(_READ_BYTES, stderr_remaining))
+                if chunk:
+                    stderr_budget.consume(chunk)
+                else:
+                    stderr_budget.reached_eof = True
         exc.stderr = stderr_budget.diagnostics()
         raise
     finally:

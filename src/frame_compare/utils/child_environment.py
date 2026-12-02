@@ -50,9 +50,9 @@ def diagnostic_secrets(environment: Mapping[str, str] | None = None) -> tuple[st
     return tuple(sorted(values, key=lambda value: (-len(value), value)))
 
 
-def _redact_truncated_edge(
+def _truncated_edge_cut(
     output: bytes, secrets: tuple[str, ...], edge: Literal["start", "end"]
-) -> bytes:
+) -> int:
     # Match raw bytes so a cut inside a UTF-8 character still removes the fragment.
     encoded_secrets = tuple(value.encode("utf-8", errors="replace") for value in secrets)
     fragment_size = 0
@@ -68,7 +68,7 @@ def _redact_truncated_edge(
                 fragment_size = size
                 break
     if not fragment_size:
-        return output
+        return 0 if edge == "start" else len(output)
 
     # Keep complete matches redacted when they overlap the fragment's inner edge.
     cut = fragment_size if edge == "start" else len(output) - fragment_size
@@ -77,17 +77,26 @@ def _redact_truncated_edge(
         if match.start() < cut < match.end():
             cut = match.end() if edge == "start" else match.start()
             break
-    return b"<redacted>" + output[cut:] if edge == "start" else output[:cut] + b"<redacted>"
+    return cut
 
 
 def sanitize_diagnostic(
     output: bytes,
     secrets: tuple[str, ...],
     *,
-    truncated_edge: Literal["start", "end"] | None = None,
+    truncated_edge: Literal["start", "end", "both"] | None = None,
 ) -> bytes:
     if secrets and truncated_edge is not None:
-        output = _redact_truncated_edge(output, secrets, truncated_edge)
+        # Match both cuts against the original bytes so overlapping fragments are covered.
+        start = 0 if truncated_edge == "end" else _truncated_edge_cut(output, secrets, "start")
+        end = (
+            len(output)
+            if truncated_edge == "start"
+            else _truncated_edge_cut(output, secrets, "end")
+        )
+        prefix = b"<redacted>" if start else b""
+        suffix = b"<redacted>" if end < len(output) and (not start or start < end) else b""
+        output = prefix + output[start:end] + suffix
     text = output.decode("utf-8", errors="replace")
     if secrets:
         pattern = "|".join(re.escape(value) for value in secrets)
