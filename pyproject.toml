@@ -22,16 +22,16 @@ classifiers = [
 ]
 
 dependencies = [
-    "typer>=0.29.1",
+    "typer>=0.29.3",
     "rich>=15.0.0",
-    "numpy>=2.5.4",
-    "httpx>=0.28.1",
-    "pydantic>=2.14.3",
-    "pydantic-settings>=2.16.2",
+    "numpy>=2.5.5",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
     "structlog>=26.1.0",
     "tomli-w>=1.2.0",
     "pillow==13.0.0",
-    "guessit>=4.5.1",
+    "guessit>=4.5.5",
     "anitopy>=2.1.1",
     "pyperclip>=1.11.0",
 ]
@@ -65,7 +65,7 @@ packages = ["src/frame_compare"]
 # ─── Dependency Groups (PEP 735) ───────────────────────────────────────────────
 [dependency-groups]
 docs = [
-    "zensical==0.1.1",
+    "zensical==0.1.5",
 ]
 docker-test = [
     # pytest 9.2 breaks xdist 3.8 loadgroup scheduling (pytest-dev/pytest#15303).
@@ -76,14 +76,14 @@ docker-test = [
 dev = [
     "anyio>=4.16.0",
     "bandit[toml]>=1.9.4",
-    "import-linter>=2.16",
+    "import-linter>=2.17",
     "pytest>=9.1.1,<9.2",
     "pytest-mock>=3.17.0",
     "pytest-cov>=7.1.0",
-    "pyyaml>=6.0.3",
+    "pyyaml>=6.0.4",
     "pyright>=1.1.414",
     "nodejs-wheel-binaries>=24.19.0",
-    "ruff>=0.17.5",
+    "ruff>=0.17.6",
     "respx>=0.23.1",
     "pip-audit==2.10.1",
     "pytest-xdist>=3.8.0",
