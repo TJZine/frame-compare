@@ -101,6 +101,22 @@ function Get-PortableMigrationLocation($Folder) {
   }
 }
 
+function Test-PreviousPortableShims([string]$BundleRoot, [string]$StateDirectory) {
+  $source = Join-Path $BundleRoot "shim"
+  $bin = Join-Path (Split-Path -Parent $StateDirectory) "bin"
+  try {
+    foreach ($name in (Get-PortableShimNames)) {
+      $expected = Get-OptionalPortableRegularFile (Join-Path $source $name)
+      $installed = Get-OptionalPortableRegularFile (Join-Path $bin $name)
+      if ($null -eq $expected -or $null -eq $installed -or
+          !(Test-PortableBytesEqual ([IO.File]::ReadAllBytes($expected.FullName)) ([IO.File]::ReadAllBytes($installed.FullName)))) {
+        return $false
+      }
+    }
+    return $true
+  } catch { return $false }
+}
+
 function Write-PendingMigrationRefusal([string]$MarkerPath, [string]$PointerPath) {
   Write-Warning "A pending source migration marker was found: $MarkerPath"
   try {
@@ -135,8 +151,10 @@ function Write-PendingMigrationRefusal([string]$MarkerPath, [string]$PointerPath
           Write-Warning "Already in place: $($folder.Source)"
         }
       }
-      if ($movedFolders.Count -eq 0) {
-        Write-Warning "No folder moved. It is safe to delete the pending migration marker: $MarkerPath"
+      if (!(Test-PreviousPortableShims $previous (Split-Path -Parent $MarkerPath))) {
+        Write-Warning "Recovery must be retried. Restore and verify the installed launcher shims from the previous bundle before removing the pending migration marker: $MarkerPath"
+      } elseif ($movedFolders.Count -eq 0) {
+        Write-Warning "User folders are in place and the installed launcher shims match the previous bundle. It is safe to delete the pending migration marker: $MarkerPath"
       } else {
         Write-Warning "After restoring the listed folders, delete $MarkerPath before retrying installation."
       }

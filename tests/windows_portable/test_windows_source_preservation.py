@@ -1078,6 +1078,7 @@ if ($env:HOLD_ACTIVATION -eq '1') {
         "after-commit",
         "after-pointer",
         "before-first-move",
+        "before-first-move-shim-mismatch",
         "partial-move",
         "conflicting-target",
         "unrelated-pointer",
@@ -1190,6 +1191,8 @@ if (HOLD_CONDITION) {
                     }
                 )
             )
+        if boundary == "before-first-move-shim-mismatch":
+            (pointer.parent.parent / "bin/frame-compare.cmd").write_bytes(b"interrupted shim")
         before = _snapshot(tmp_path)
         retry_command = "function uv {}; & $env:INSTALL -SkipSync -OutDir $env:OUT"
         if boundary == "unreadable-pointer":
@@ -1231,9 +1234,13 @@ finally { $held.Dispose() }
             assert "safe to delete" not in output
         elif boundary == "before-first-move":
             assert "not committed" in output
-            assert "no folder moved" in output
+            assert "user folders are in place" in output
             assert "already in place" in output
             assert "safe to delete" in output
+        elif boundary == "before-first-move-shim-mismatch":
+            assert "not committed" in output
+            assert "restore and verify the installed launcher shims" in output
+            assert "safe to delete" not in output
         elif boundary == "partial-move":
             assert "not committed" in output
             assert (
