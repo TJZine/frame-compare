@@ -8,7 +8,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from threading import Barrier, Event
+from threading import Event
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
@@ -273,28 +273,21 @@ def test_concurrent_safety_probes_publish_their_own_identity() -> None:
     first = tonemap_runtime.LibplaceboPluginIdentity("first.dll", "a" * 64)
     second = tonemap_runtime.LibplaceboPluginIdentity("second.dll", "b" * 64)
     first_started = Event()
-    both_started = Barrier(2)
-    second_published = Event()
+    release_first = Event()
 
     def first_probe() -> bool:
         first_started.set()
-        both_started.wait(timeout=5)
-        assert second_published.wait(timeout=5)
+        assert release_first.wait(timeout=5)
         return True
 
-    def second_probe() -> bool:
-        both_started.wait(timeout=5)
-        return False
-
     cached_probe = tonemap_runtime.cached_libplacebo_runtime_probe
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(cached_probe, state, first_probe, plugin_identity=first)
         assert first_started.wait(timeout=5)
         try:
-            other = pool.submit(cached_probe, state, second_probe, plugin_identity=second)
-            assert other.result(timeout=5) is False
+            assert cached_probe(state, lambda: False, plugin_identity=second) is False
         finally:
-            second_published.set()
+            release_first.set()
         assert pending.result(timeout=5) is True
 
     assert not cached_probe(state, lambda: False, plugin_identity=second)
