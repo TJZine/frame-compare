@@ -563,6 +563,38 @@ def preset_save(
     )
 
 
+def _prepare_interrupted_stderr() -> None:
+    stderr = sys.stderr
+    if stderr is None:
+        return
+    try:
+        if not getattr(stderr, "closed", False):
+            stderr.flush()
+        return
+    except (Exception, KeyboardInterrupt):
+        # CPython turns a shutdown flush failure into exit 120.
+        pass
+
+    try:
+        stderr_fd = stderr.fileno()
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), stderr_fd)
+        return
+    except (Exception, KeyboardInterrupt):
+        # An injected stream may have no usable descriptor.
+        pass
+
+    try:
+        # The replacement must stay open through interpreter shutdown.
+        replacement = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    except (Exception, KeyboardInterrupt):
+        # If devnull is unavailable, detach the stream to prevent another flush.
+        replacement = None
+    sys.stderr = replacement
+    if sys.__stderr__ is stderr:
+        sys.__stderr__ = replacement
+
+
 def console_main() -> None:
     """Run the standalone CLI, retaining its interrupted exit during native teardown."""
     try:
@@ -579,23 +611,7 @@ def console_main() -> None:
                 if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
                     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
-            stderr = sys.stderr
-            if stderr is not None and not stderr.closed:
-                try:
-                    stderr.flush()
-                except OSError:
-                    # CPython turns a shutdown flush failure into exit 120.
-                    # Give any buffered diagnostics a writable destination.
-                    try:
-                        stderr_fd = stderr.fileno()
-                    except (OSError, ValueError):
-                        # The replacement must stay open through interpreter shutdown.
-                        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
-                        if sys.__stderr__ is stderr:
-                            sys.__stderr__ = sys.stderr
-                    else:
-                        with open(os.devnull, "wb") as sink:
-                            os.dup2(sink.fileno(), stderr_fd)
+            _prepare_interrupted_stderr()
         raise
     except Exception:
         typer.echo(UNEXPECTED_ERROR_MESSAGE, err=True)

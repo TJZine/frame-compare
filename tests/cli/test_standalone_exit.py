@@ -70,6 +70,60 @@ entry.console_main()
     assert result.returncode == 130, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize(
+    "broken", [False, True], ids=["capture-without-closed", "broken-without-fd"]
+)
+def test_interrupted_run_preserves_exit_with_minimal_stderr(tmp_path: Path, broken: bool) -> None:
+    config = _write_minimal_config(tmp_path)
+    script = """
+import sys
+from frame_compare.cli import entry
+
+class CaptureStderr:
+    def write(self, text):
+        return sys.__stderr__.write(text)
+
+    def flush(self):
+        sys.__stderr__.flush()
+
+class BrokenStderr:
+    closed = False
+
+    def write(self, text):
+        raise BrokenPipeError
+
+    def flush(self):
+        raise BrokenPipeError
+
+broken = sys.argv.pop(1) == 'True'
+
+def interrupt(*args, **kwargs):
+    sys.stderr = BrokenStderr() if broken else CaptureStderr()
+    raise KeyboardInterrupt
+
+entry.runner.run = interrupt
+sys.argv[1:1] = ['run', '--no-color']
+entry.console_main()
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(broken),
+            "--root",
+            str(tmp_path),
+            "--config",
+            str(config),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 130, result.stdout + result.stderr
+    assert result.stderr.strip() == ("" if broken else "! Interrupted")
+
+
 @pytest.mark.parametrize("has_stdout", [True, False], ids=["reusable-app", "no-stdout"])
 def test_broken_interruption_summary_preserves_stdout_and_exit(
     tmp_path: Path, has_stdout: bool
