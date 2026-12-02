@@ -141,6 +141,31 @@ def test_run_human_output_routes_summaries_and_runtime_diagnostics(
     assert "╰─\n\n╭─ ! Warnings" in combined
 
 
+def test_run_renders_multiline_warning_detail_literally(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    warning = RunWarning(
+        "slow.pics",
+        "warning",
+        "Could not write URL shortcut",
+        "Path escaped the workspace [red]outside[/red]\nHint: choose a contained path.",
+    )
+    monkeypatch.setattr(
+        "frame_compare.cli.entry.runner.run",
+        lambda *_args, **_kwargs: RunResult(success=True, warnings=[warning]),
+    )
+
+    result = _invoke_run_with_minimal_workspace(
+        [], terminal_width=120, tmp_path=tmp_path, monkeypatch=monkeypatch
+    )
+
+    assert result.exit_code == 0
+    assert "Comparison complete" in result.stdout
+    assert "Could not write URL shortcut" in result.stdout
+    assert "Path escaped the workspace [red]outside[/red]" in result.stdout
+    assert "Hint: choose a contained path." in result.stdout
+
+
 def test_run_non_tty_routes_fps_diagnostics_through_logging(
     monkeypatch: MonkeyPatch,
     tmp_path: Path,

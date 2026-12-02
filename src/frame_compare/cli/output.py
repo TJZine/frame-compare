@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from rich.console import Console
 from rich.markup import escape
+from rich.text import Text
 
 from frame_compare.utils.artifact_paths import (
     absolute_display_path,
@@ -509,11 +510,11 @@ def print_result_summary(
     table.print(console)
 
     if warnings:
-        warning_text = _format_warning_panel_text(warnings, glyphs=glyphs)
         section = Section(
             title=f"[{STYLE_WARN}]{glyphs.warning} Warnings[/]", rail_style=BORDER_PENDING
         )
-        for line in warning_text.split("\n"):
+        warning_text = Text.from_markup(_format_warning_panel_text(warnings, glyphs=glyphs))
+        for line in warning_text.split(allow_blank=True):
             section.add_line(line)
         section.print(console)
 
