@@ -59,26 +59,26 @@ def _validate_webhook_url(webhook_url: str) -> httpx.URL | None:
         return None
     try:
         url = httpx.URL(webhook_url)
+
+        host = url.raw_host.decode("ascii")
+        normalized_host = host.rstrip(".")
+        if url.scheme != "https" or not normalized_host or url.userinfo:
+            return None
+        if url.port is not None and not 1 <= url.port <= 65535:
+            return None
+
+        authority_and_path, _, query = webhook_url.partition("://")[2].partition("?")
+        authority, _, path = authority_and_path.partition("/")
+        # The parsed properties do not distinguish empty userinfo or fragments from
+        # absent ones. Reject their delimiters even when the components are empty.
+        if "#" in webhook_url or authority.startswith("@"):
+            return None
+        # HTTPX percent-encodes raw spaces in the request target during parsing.
+        if " " in path or " " in query:
+            return None
+        return url.copy_with(host=normalized_host) if normalized_host != host else url
     except httpx.InvalidURL:
         return None
-
-    host = url.raw_host.decode("ascii")
-    normalized_host = host.rstrip(".")
-    if url.scheme != "https" or not normalized_host or url.userinfo:
-        return None
-    if url.port is not None and not 1 <= url.port <= 65535:
-        return None
-
-    authority_and_path, _, query = webhook_url.partition("://")[2].partition("?")
-    authority, _, path = authority_and_path.partition("/")
-    # The parsed properties do not distinguish empty userinfo or fragments from
-    # absent ones. Reject their delimiters even when the components are empty.
-    if "#" in webhook_url or authority.startswith("@"):
-        return None
-    # HTTPX percent-encodes raw spaces in the request target during parsing.
-    if " " in path or " " in query:
-        return None
-    return url.copy_with(host=normalized_host) if normalized_host != host else url
 
 
 @contextmanager

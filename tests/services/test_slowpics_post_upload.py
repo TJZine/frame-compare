@@ -239,3 +239,37 @@ async def test_run_slowpics_post_upload_actions_webhook_validation_failure_retur
             warning=WEBHOOK_VALIDATION_WARNING,
         ),
     )
+
+
+async def test_invalid_normalized_webhook_host_preserves_shortcut_result(
+    tmp_path: Path, monkeypatch
+) -> None:
+    malformed_host = "192.168.1.999."
+    run_dir = tmp_path / "workspace" / "generated" / "Collateral"
+    request = _request(tmp_path, run_dir=run_dir, webhook_url=f"https://{malformed_host}/notify")
+    diagnostics: list[tuple[str, dict[str, object]]] = []
+
+    def capture_warning(event: str, **kwargs: object) -> None:
+        diagnostics.append((event, kwargs))
+
+    monkeypatch.setattr("frame_compare.services.slowpics_post_upload.log.warning", capture_warning)
+
+    shortcut, webhook = await run_slowpics_post_upload_actions(request)
+
+    assert shortcut.kind == "shortcut" and shortcut.success
+    shortcut_path = run_dir / "Frame Comparison.url"
+    assert shortcut.path == shortcut_path
+    assert shortcut_path.is_file()
+    assert webhook == PostUploadActionResult(
+        kind="webhook", success=False, warning=WEBHOOK_VALIDATION_WARNING
+    )
+    assert diagnostics == [
+        (
+            "slowpics_webhook_delivery_failed",
+            {
+                "warning": WEBHOOK_VALIDATION_WARNING.text,
+                "failure_kind": WebhookFailureKind.VALIDATION.value,
+                "status_code": None,
+            },
+        ),
+    ]
