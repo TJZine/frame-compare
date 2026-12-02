@@ -398,38 +398,36 @@ def test_layout_fit_uses_static_or_explicit_raw_degradation():
 
 def test_cross_source_selector_overlap_has_independent_outputs(monkeypatch):
     vs = native()
+    core = vs.core
     original = overlay._paint
-    active = 0
-    peak = 0
-    lock = threading.Lock()
+    completed_pairs = []
+    rendezvous = threading.Barrier(2, action=lambda: completed_pairs.append(True), timeout=5)
 
-    def delayed(f, raster):
-        nonlocal active, peak
-        out = original(f, raster)
-        with lock:
-            active += 1
-            peak = max(peak, active)
-        time.sleep(0.03)  # controlled GIL-release probe, not natural memcpy-overlap evidence
-        with lock:
-            active -= 1
-        return out
+    def synchronized_paint(f, raster):
+        rendezvous.wait()
+        return original(f, raster)
 
-    monkeypatch.setattr(overlay, "_paint", delayed)
+    monkeypatch.setattr(overlay, "_paint", synchronized_paint)
     sources = [
-        vs.core.std.BlankClip(width=642, height=240, format=vs.GRAY8, length=8, color=[c])
+        core.std.BlankClip(width=642, height=240, format=vs.GRAY8, length=8, color=[c])
         for c in (33, 77)
     ]
-    nodes = [overlay.apply_alignment_overlay(vs.core, s, model()) for s in sources]
+    nodes = [overlay.apply_alignment_overlay(core, s, model()) for s in sources]
 
     def request(key):
         sid, n = key
         f = nodes[sid].get_frame(n)
         assert np.asarray(f[0])[220, 600] == (33, 77)[sid]
-        return frame_arrays(f)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(request, [(0, 0), (1, 5), (0, 7), (1, 2)]))
-    assert len(results) == 4 and peak == 2 and active == 0
+    previous_threads = core.num_threads
+    try:
+        core.num_threads = max(2, previous_threads)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            for pair in ([(0, 0), (1, 5)], [(0, 7), (1, 2)]):
+                list(pool.map(request, pair))
+    finally:
+        core.num_threads = previous_threads
+    assert len(completed_pairs) == 2 and not rendezvous.broken
 
 
 def test_runtime_wires_native_previews_using_strict_launch_workspace(tmp_path, monkeypatch):
