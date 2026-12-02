@@ -128,14 +128,14 @@ jobs:
           mkdir "$tools"
           curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
             --output "$tools/syft.tar.gz" \
-            https://github.com/anchore/syft/releases/download/v1.57.1/syft_1.57.1_linux_amd64.tar.gz
+            https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz
           curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
             --output "$tools/grype.tar.gz" \
-            https://github.com/anchore/grype/releases/download/v0.121.3/grype_0.121.3_linux_amd64.tar.gz
+            https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz
           (
             cd "$tools"
-            echo "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c  syft.tar.gz" | sha256sum --check
-            echo "e9da18cc1429e786722e32161288103600efffd8e483c90761f90485bd1bec85  grype.tar.gz" | sha256sum --check
+            echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  syft.tar.gz" | sha256sum --check
+            echo "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538  grype.tar.gz" | sha256sum --check
             tar --extract --gzip --file syft.tar.gz --no-same-owner syft
             tar --extract --gzip --file grype.tar.gz --no-same-owner grype
           )
@@ -169,8 +169,8 @@ jobs:
             --cyclonedx "$evidence/windows-portable.cyclonedx.json" \
             --grype "$evidence/windows-portable.grype.json" \
             --db-status "$evidence/grype-db-status.json" \
-            --expected-syft-version 1.57.1 \
-            --expected-grype-version 0.121.3 \
+            --expected-syft-version 1.57.2 \
+            --expected-grype-version 0.122.1 \
             --output "$evidence/artifact-security.json"
 
       - name: Retain final-artifact security evidence

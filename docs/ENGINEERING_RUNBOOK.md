@@ -585,10 +585,10 @@ Use [Syft](https://oss.anchore.com/docs/guides/sbom/) for inventories and
 [Grype](https://oss.anchore.com/docs/guides/vulnerability/scan-targets/) for
 advisory matching. The candidate scanner pins for the Linux x64 scan are:
 
-| Verified release archive | SHA-256 |
-| --- | --- |
-| [Syft 1.57.1 Linux x64](https://github.com/anchore/syft/releases/tag/v1.57.1) | `bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c` |
-| [Grype 0.121.3 Linux x64](https://github.com/anchore/grype/releases/tag/v0.121.3) | `e9da18cc1429e786722e32161288103600efffd8e483c90761f90485bd1bec85` |
+| Verified release archive | Official checksum file | SHA-256 |
+| --- | --- | --- |
+| [Syft 1.57.2 Linux x64](https://github.com/anchore/syft/releases/tag/v1.57.2) | [Syft checksums](https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_checksums.txt) | `ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b` |
+| [Grype 0.122.1 Linux x64](https://github.com/anchore/grype/releases/tag/v0.122.1) | [Grype checksums](https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_checksums.txt) | `f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538` |
 
 Verify archive hashes before extracting tools. For Windows, consume the original
 portable ZIP by immutable artifact ID and SHA-256. Use the portable

@@ -89,10 +89,16 @@ def test_windows_workflow_scans_the_raw_producer_zip(repo_root: Path) -> None:
     ):
         assert argument in stage["run"]
     pins = _step_by_name(scanner, "Install checksum-pinned scanners")["run"]
-    assert "syft_1.57.1_linux_amd64.tar.gz" in pins
-    assert "grype_0.121.3_linux_amd64.tar.gz" in pins
-    assert pins.count("sha256sum --check") == 2
     policy = _step_by_name(scanner, "Generate SBOMs and unsuppressed advisory evidence")
+    for name, version, digest in (
+        ("syft", "1.57.2", "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"),
+        ("grype", "0.122.1", "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538"),
+    ):
+        url = f"https://github.com/anchore/{name}/releases/download/v{version}"
+        assert f"{url}/{name}_{version}_linux_amd64.tar.gz\n" in pins
+        assert f'echo "{digest}  {name}.tar.gz" | sha256sum --check' in pins
+        assert f"--expected-{name}-version {version} " in policy["run"]
+    assert pins.count("sha256sum --check") == 2
     assert policy["env"]["GRYPE_DB_MAX_ALLOWED_BUILT_AGE"] == "120h"
     for field in (
         "GRYPE_DB_REQUIRE_UPDATE_CHECK",
