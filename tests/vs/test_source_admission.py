@@ -25,6 +25,7 @@ from frame_compare.vs.source_admission import (
     bounded_decoder_options,
     source_identity,
 )
+from frame_compare.vs.source_index_cache import ManagedSourceIndexCache
 
 _VIDEO: dict[str, object] = {
     "index": 2,
@@ -76,6 +77,10 @@ def test_source_identity_distinguishes_an_immediate_same_size_overwrite(tmp_path
     source = tmp_path / "source.mkv"
     source.write_bytes(b"original")
     before = source.stat()
+    if os.name != "nt" and (
+        before.st_ctime_ns % 1_000_000_000 == 0 and before.st_mtime_ns % 1_000_000_000 == 0
+    ):
+        pytest.skip("Immediate reusable identity requires subsecond source timestamps")
 
     identity = source_identity(source)
     # NTFS and Linux without multigrain timestamps can give two changes within one
@@ -90,6 +95,63 @@ def test_source_identity_distinguishes_an_immediate_same_size_overwrite(tmp_path
     assert os.path.samestat(before, after)
     assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
     assert source_identity(source) != identity
+
+
+def test_recent_coarse_source_opens_without_index_cache(
+    video: Path, executable: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    change_time = 101_000_000_000
+    real_stat = type(video).stat
+
+    def stat_with_controlled_times(
+        path: Path, *, follow_symlinks: bool = True
+    ) -> os.stat_result | SimpleNamespace:
+        info = real_stat(path, follow_symlinks=follow_symlinks)
+        if path not in (video, executable):
+            return info
+        timestamp = change_time if path == video else 98_500_000_000
+        return SimpleNamespace(
+            st_mode=info.st_mode,
+            st_dev=info.st_dev,
+            st_ino=info.st_ino,
+            st_size=info.st_size,
+            st_mtime_ns=timestamp,
+            st_ctime_ns=timestamp,
+        )
+
+    monkeypatch.setattr(type(video), "stat", stat_with_controlled_times)
+    monkeypatch.setattr(admission_module, "os", SimpleNamespace(name="posix", path=os.path))
+    monkeypatch.setattr(admission_module, "time_ns", lambda: change_time + 50_000_000)
+    monkeypatch.setattr(
+        admission_module,
+        "probe_admission_headers",
+        lambda *_args, **_kwargs: (
+            [_VIDEO],
+            {
+                "format": {"format_name": "matroska,webm"},
+                "program_version": {"version": "7.1.5"},
+                "library_versions": [{"name": "libavcodec", "version": 61}],
+            },
+        ),
+    )
+    assert admit_source(video, abort_check=lambda: None).geometry_probe_token is not None
+
+    clip = MagicMock(
+        width=62, height=66, num_frames=2, fps=SimpleNamespace(numerator=24, denominator=1)
+    )
+    clip.get_frame.return_value.props = {"_Transfer": 1, "_Primaries": 1, "_Matrix": 1}
+    loader = MagicMock()
+    loader.LWLibavSource.return_value = clip
+    cache = ManagedSourceIndexCache(video.parent / "generated")
+
+    result = load_source(video, cast(Core, SimpleNamespace(lsmas=loader)), index_cache=cache)
+
+    assert result.clip is clip
+    loader.LWLibavSource.assert_called_once()
+    kwargs = loader.LWLibavSource.call_args.kwargs
+    assert kwargs["cache"] == 0
+    index = Path(kwargs["cachefile"])
+    assert index.name == "disabled.lwi" and not index.parent.exists()
 
 
 @pytest.mark.parametrize(
@@ -563,7 +625,6 @@ def test_elementary_mpeg2_private_native_open_honors_scan_policy(
 ) -> None:
     from typing import Any
 
-    from frame_compare.vs.source_index_cache import ManagedSourceIndexCache
     from frame_compare.vsview.session_runtime import load_preview_source
 
     stream = dict(_VIDEO) if coded_header else {**_VIDEO, "coded_width": 0, "coded_height": 0}
