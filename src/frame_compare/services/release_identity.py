@@ -258,8 +258,9 @@ def unique_presentation_names(
     *,
     roles: list[str],
     protected: list[bool] | None = None,
+    role_separator: str = " | ",
 ) -> list[str]:
-    """Resolve display-only collisions deterministically without changing identities."""
+    """Resolve label collisions deterministically without changing identities."""
     if len(names) != len(roles):
         raise ValueError("names and roles must have equal lengths")
     protected = [False] * len(names) if protected is None else protected
@@ -267,7 +268,9 @@ def unique_presentation_names(
         raise ValueError("names and protected must have equal lengths")
     counts = Counter(names)
     resolved = [
-        f"{roles[index]} | {name}" if counts[name] > 1 and not protected[index] else name
+        f"{roles[index]}{role_separator}{name}"
+        if counts[name] > 1 and not protected[index]
+        else name
         for index, name in enumerate(names)
     ]
     used = {name for index, name in enumerate(resolved) if protected[index]}

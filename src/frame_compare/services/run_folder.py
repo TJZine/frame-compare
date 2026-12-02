@@ -136,13 +136,11 @@ def reserve_run_folder(
         label_tokens = _STEM_WORDS.findall(label.casefold())
         if label_tokens and set(label_tokens).issubset(title_tokens):
             cleaned_labels[index] = ""
-    labels = [
-        _clean_folder_text(label)
-        for label in unique_presentation_names(
-            [label or roles[index] for index, label in enumerate(cleaned_labels)],
-            roles=roles,
-        )
-    ]
+    labels = unique_presentation_names(
+        [label or roles[index] for index, label in enumerate(cleaned_labels)],
+        roles=roles,
+        role_separator=" ",
+    )
 
     def _candidate_name(suffix: str = "") -> str:
         limit = _MAX_FOLDER_NAME_LENGTH - len(suffix)

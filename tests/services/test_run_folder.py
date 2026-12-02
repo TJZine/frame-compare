@@ -106,6 +106,7 @@ def test_reserve_run_folder_preserves_explicit_labels_when_no_title_parses(tmp_p
     [
         (("???", "HERON"), "Reference, HERON"),
         (("???", "Reference"), "Reference Reference, Comparison 1 Reference"),
+        (("A?B", "A|B", "Reference A B"), "Reference A B, Comparison 1 A B, Reference A B (2)"),
     ],
 )
 def test_reserve_run_folder_keeps_sources_distinct_after_sanitizing(
