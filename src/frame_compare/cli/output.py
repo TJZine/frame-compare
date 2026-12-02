@@ -538,7 +538,9 @@ def print_interruption(
             path = format_display_path(workspace.run_dir, root=root)
             print_with_paths(
                 console,
-                f"  kept      {kept} of {interruption.planned_screenshots} screenshots · {escape(path)}",
+                Text(
+                    f"  kept      {kept} of {interruption.planned_screenshots} screenshots · {path}"
+                ),
                 (path,),
             )
 

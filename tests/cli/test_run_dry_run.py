@@ -259,6 +259,25 @@ def test_run_dry_run_preserves_quoted_windows_selector_in_human_error(
     assert all(len(line) <= 80 for line in result.stderr.splitlines())
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows path separators")
+def test_run_dry_run_keeps_bracketed_windows_path_at_narrow_width(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLUMNS", "20")
+    with isolated_cli_filesystem(tmp_path, monkeypatch):
+        root = Path("library") / "[BD]" / "Episode 01"
+        config_path = _write_workspace(root)
+        input_dir = root / "comparison_videos"
+        input_dir.mkdir()
+        (input_dir / "source.mkv").touch()
+        expected_path = str(root.resolve())
+        result = _invoke(root, config_path, "--skip-metadata", "--no-upload")
+
+    assert result.exit_code == 0
+    assert " ".join(expected_path.split()) in " ".join(result.stdout.split()), result.stdout
+
+
 def test_run_dry_run_wraps_after_a_full_width_source_filename(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

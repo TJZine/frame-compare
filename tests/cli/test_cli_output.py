@@ -1325,6 +1325,35 @@ def test_warning_deduplication_includes_source() -> None:
     assert "history" in output and "slow.pics" in output
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows path separators")
+def test_interruption_keeps_bracketed_windows_screenshot_path_at_narrow_width(
+    tmp_path: Path,
+) -> None:
+    from frame_compare.cli.output import print_interruption
+    from frame_compare.orchestration.types import InterruptedRun
+    from frame_compare.utils.types import WorkspacePaths
+
+    run_dir = tmp_path / "library" / "[BD]" / "Episode 01"
+    workspace = WorkspacePaths(
+        root=tmp_path,
+        input_dir=tmp_path / "inputs",
+        generated_root=run_dir.parent,
+        run_dir=run_dir,
+        screenshots_dir=run_dir / "screenshots",
+        generated_dir=run_dir / "generated",
+        config_dir=tmp_path / "config",
+        config_file=tmp_path / "config/config.toml",
+    )
+    console = _console_at_width(20)
+    print_interruption(
+        console,
+        InterruptedRun(phase="Render", workspace=workspace, planned_screenshots=1),
+        root=tmp_path,
+    )
+
+    assert str(run_dir.relative_to(tmp_path)) in " ".join(_render(console).split())
+
+
 def test_interruption_receipt_names_both_written_caches() -> None:
     from frame_compare.cli.output import print_interruption
     from frame_compare.orchestration.types import InterruptedRun

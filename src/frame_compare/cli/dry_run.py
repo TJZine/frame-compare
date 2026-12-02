@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from rich.console import Console
-from rich.markup import escape
+from rich.text import Text
 
 from frame_compare.config.schema import ConfigSchema
 from frame_compare.orchestration.analysis_policy import needs_analysis
@@ -442,7 +442,7 @@ def _print_section(
     console.print()
     console.print(f"[bold]{title}[/]")
     for label, value in rows:
-        print_with_paths(console, f"  {label}: {escape(value)}", paths)
+        print_with_paths(console, Text(f"  {label}: {value}"), paths)
 
 
 def _selection_label(name: str) -> str:
