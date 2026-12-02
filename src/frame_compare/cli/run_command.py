@@ -379,6 +379,9 @@ def handle_run(args: RunCliRawArgs, deps: RunCommandDeps) -> None:
         handle_json_output(result)
         return
 
+    if not result.success:
+        raise typer.Exit(code=int(ExitCode.PROCESSING_ERROR))
+
     post_upload_actions = collect_interactive_slowpics_actions(
         result,
         args=args,
@@ -895,3 +898,5 @@ def handle_json_output(result: RunResult) -> None:
         "errors": list(result.errors),
     }
     typer.echo(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False))
+    if not result.success:
+        raise typer.Exit(code=int(ExitCode.PROCESSING_ERROR))

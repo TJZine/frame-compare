@@ -4,11 +4,14 @@ import json
 import sys
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from pytest import MonkeyPatch
 
 from frame_compare.cli.entry import app
+from frame_compare.cli.errors import ExitCode
 from frame_compare.orchestration import RunDependencies, RunRequest, RunResult
 from frame_compare.orchestration.alignment_report import (
     AlignmentReportComparison,
@@ -274,6 +277,40 @@ def test_run_json_is_machine_only_and_omits_post_upload_actions(
     assert "Screenshots:" not in result.stdout
     assert "Warnings" not in result.stdout
     assert result.stderr == ""
+
+
+@pytest.mark.parametrize("options", [[], ["--quiet"], ["--json"]], ids=["human", "quiet", "json"])
+def test_unsuccessful_run_exits_with_processing_error(
+    options: list[str], monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        "frame_compare.cli.entry.runner.run",
+        lambda *_args, **_kwargs: RunResult(
+            success=False,
+            errors=["comparison failed"],
+            slowpics_url="https://slow.pics/c/example",
+            report_path=Path("report.html"),
+        ),
+    )
+    monkeypatch.setattr(
+        "frame_compare.cli.entry.sys",
+        SimpleNamespace(stdout=SimpleNamespace(isatty=lambda: True)),
+    )
+    desktop_action = Mock(return_value=True)
+    for name in ("_copy_text_to_clipboard", "_open_url_in_browser", "_maybe_open_report"):
+        monkeypatch.setattr(f"frame_compare.cli.entry.{name}", desktop_action)
+
+    result = _invoke_run_with_minimal_workspace(options, tmp_path=tmp_path, monkeypatch=monkeypatch)
+
+    desktop_action.assert_not_called()
+    assert result.exit_code == int(ExitCode.PROCESSING_ERROR)
+    if "--json" in options:
+        payload = json.loads(result.stdout)
+        assert payload["success"] is False
+        assert payload["errors"] == ["comparison failed"]
+        assert result.stderr == ""
+    else:
+        assert "Comparison complete" not in result.stdout
 
 
 def test_run_env_no_color_propagates_to_request(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
