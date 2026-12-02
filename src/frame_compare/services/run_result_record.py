@@ -9,7 +9,7 @@ from asyncio import CancelledError
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
-from stat import S_ISREG
+from stat import FILE_ATTRIBUTE_REPARSE_POINT, S_ISDIR, S_ISREG
 from typing import Annotated, Literal, NotRequired, TypedDict
 from urllib.parse import urlsplit
 
@@ -507,24 +507,35 @@ def _require_history_root(generated_root: Path) -> Path:
     return root
 
 
-def _history_entry(run_dir: Path) -> HistoryEntry | None:
-    record_path = run_dir / RUN_RESULT_FILENAME
+def _resolve_history_child(owner: Path, path: Path, *, directory: bool = False) -> Path:
+    info = path.lstat()
+    expected_type = S_ISDIR if directory else S_ISREG
+    if not expected_type(info.st_mode) or (
+        getattr(info, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise ValueError("History path is not a real directory or regular file")
+    resolved = path.resolve(strict=True)
+    if resolved.parent != owner:
+        raise ValueError("History path is outside its owning directory")
+    return resolved
+
+
+def _canonical_history_report(run_dir: Path, report_path: str | None) -> Path:
+    if report_path != "report.html":
+        raise ValueError("History report path is not canonical")
+    report = _resolve_history_child(run_dir, run_dir / report_path)
+    if report.suffix.casefold() != ".html":
+        raise ValueError("History report does not resolve to an HTML file")
+    return report
+
+
+def _history_entry(root: Path, run_dir: Path) -> HistoryEntry | None:
     try:
-        record_path.lstat()
+        resolved_dir = _resolve_history_child(root, run_dir, directory=True)
+        record_path = _resolve_history_child(resolved_dir, resolved_dir / RUN_RESULT_FILENAME)
+        record = read_run_result(record_path)
     except FileNotFoundError:
         return None
-    except OSError:
-        return HistoryEntry(
-            run_dir.name,
-            "unavailable",
-            None,
-            None,
-            None,
-            False,
-            warning="A run result record could not be read.",
-        )
-    try:
-        record = read_run_result(record_path)
     except Exception:
         return HistoryEntry(
             run_dir.name,
@@ -537,10 +548,9 @@ def _history_entry(run_dir: Path) -> HistoryEntry | None:
         )
 
     try:
-        report_available = (
-            record.report_path == "report.html" and (run_dir / "report.html").is_file()
-        )
-    except OSError:
+        _canonical_history_report(resolved_dir, record.report_path)
+        report_available = True
+    except (OSError, RuntimeError, ValueError):
         report_available = False
     return HistoryEntry(
         run_dir.name,
@@ -590,7 +600,7 @@ def list_history(generated_root: Path) -> list[HistoryEntry]:
                 )
             )
             continue
-        entry = _history_entry(child)
+        entry = _history_entry(root, child)
         if entry is not None:
             entries.append(entry)
     entries.sort(key=lambda entry: entry.name)
@@ -622,26 +632,26 @@ def resolve_run_directory(generated_root: Path, run_name: str) -> Path:
     root = _require_history_root(generated_root)
     candidate = root / run_name
     try:
-        is_dir = candidate.is_dir()
-    except OSError as exc:
-        raise _history_root_unavailable(root) from exc
-    if not is_dir:
+        return _resolve_history_child(root, candidate, directory=True)
+    except (FileNotFoundError, ValueError) as exc:
         raise HistoryAccessError(
             "Run was not found.", "Use an exact folder name shown by 'history list'."
-        )
-    return candidate
+        ) from exc
+    except (OSError, RuntimeError) as exc:
+        raise _history_root_unavailable(root) from exc
 
 
 def resolve_history_report(generated_root: Path, run_name: str) -> Path:
     """Find the canonical report named by a run's result record."""
     run_dir = resolve_run_directory(generated_root, run_name)
     try:
-        record = read_run_result(run_dir / RUN_RESULT_FILENAME)
+        record_path = _resolve_history_child(run_dir, run_dir / RUN_RESULT_FILENAME)
+        record = read_run_result(record_path)
     except FileNotFoundError as exc:
         raise HistoryOpenError(
             "This run has no result record.", "Only completed recorded reports can be opened."
         ) from exc
-    except (OSError, ValueError, OverflowError) as exc:
+    except (OSError, RuntimeError, ValueError, OverflowError) as exc:
         raise HistoryOpenError(
             "This run's result record is unavailable.", "Inspect or recreate the run."
         ) from exc
@@ -654,15 +664,10 @@ def resolve_history_report(generated_root: Path, run_name: str) -> Path:
             "The result record does not name the canonical report.html.",
             "Inspect or recreate the run.",
         )
-    report = run_dir / "report.html"
     try:
-        report_exists = report.is_file()
-    except OSError as exc:
+        return _canonical_history_report(run_dir, record.report_path)
+    except (OSError, RuntimeError, ValueError) as exc:
         raise HistoryOpenError(
-            "The recorded report is missing.", "Check whether generated files were moved."
+            "The recorded report is missing or unavailable.",
+            "Check whether generated files were moved or redirected.",
         ) from exc
-    if not report_exists:
-        raise HistoryOpenError(
-            "The recorded report is missing.", "Check whether generated files were moved."
-        )
-    return report

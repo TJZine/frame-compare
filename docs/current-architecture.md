@@ -546,7 +546,8 @@ Selected-video identity is not persisted.
   to UTC, and ignores unknown fields. History discovers immediate child directories
   with a result record, isolates unreadable or unsupported records as unavailable,
   and orders entries deterministically. A report is available when the record names
-  `report.html` and that file exists in the run directory. An unavailable generated
+  `report.html` and that path resolves to a regular HTML file inside the run directory.
+  History refuses redirected run directories, records, and reports. An unavailable generated
   root raises a typed history error. History validates exact run names and is read-only.
 - `<run-folder>/generated/clip_probe.toml`: current-run clip probe snapshot
 - `<run-folder>/alignment_diagnostics/comparison-<ordinal>.json`: diagnostic-only

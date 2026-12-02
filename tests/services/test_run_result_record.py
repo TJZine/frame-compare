@@ -388,14 +388,14 @@ def test_history_preserves_valid_record_when_report_check_fails(
     write_run_result(run_dir, record)
 
     report = run_dir / "report.html"
-    original_is_file = Path.is_file
+    original_lstat = Path.lstat
 
-    def deny_report_check(path: Path) -> bool:
+    def deny_report_check(path: Path) -> os.stat_result:
         if path == report:
             raise PermissionError("report cannot be inspected")
-        return original_is_file(path)
+        return original_lstat(path)
 
-    monkeypatch.setattr(Path, "is_file", deny_report_check)
+    monkeypatch.setattr(Path, "lstat", deny_report_check)
 
     (entry,) = list_history(generated)
 

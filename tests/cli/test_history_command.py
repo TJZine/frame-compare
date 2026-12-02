@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import tomllib
 from asyncio import CancelledError
 from dataclasses import replace
@@ -364,6 +366,60 @@ def test_history_open_uses_exact_recorded_report(
     else:
         assert result.stdout.endswith("Opened report for run 'Exact Run'.\n")
         assert result.stdout[:2] in ("✓ ", "+ ")
+
+
+@pytest.mark.parametrize("redirected", ["report.html", "run_result.toml", "run junction"])
+def test_history_refuses_redirected_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, redirected: str
+) -> None:
+    root = tmp_path / "workspace"
+    report = _setup(root)
+    run_dir = report.parent
+    target = tmp_path / "copied-artifact"
+    if redirected == "run junction":
+        if sys.platform != "win32":
+            pytest.skip("Windows directory junctions are unavailable")
+        run_dir.rename(target)
+        junction = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(run_dir), str(target)],
+            capture_output=True,
+            check=False,
+        )
+        if junction.returncode:
+            pytest.skip("Could not create a Windows directory junction")
+    else:
+        artifact = run_dir / redirected
+        artifact.rename(target)
+        try:
+            artifact.symlink_to(target)
+        except (OSError, NotImplementedError):
+            pytest.skip("File symlinks are unavailable")
+
+    opened: list[Path] = []
+
+    def open_report(path: Path) -> bool:
+        opened.append(path)
+        return True
+
+    monkeypatch.setattr("frame_compare.cli.entry._maybe_open_report", open_report)
+    listed = _invoke(root, ["list", "--json"])
+    assert listed.exit_code == 0
+    (entry,) = json.loads(listed.stdout)["runs"]
+    assert entry["report_available"] is False
+    assert entry["status"] == ("completed" if redirected == "report.html" else "unavailable")
+
+    assert _invoke(root, ["open", run_dir.name]).exit_code != 0
+    assert opened == []
+
+    if redirected == "run junction":
+        run_dir.rmdir()
+        target.rename(run_dir)
+    else:
+        artifact = run_dir / redirected
+        artifact.unlink()
+        target.rename(artifact)
+    assert _invoke(root, ["open", run_dir.name]).exit_code == 0
+    assert opened == [report.resolve()]
 
 
 @pytest.mark.parametrize("outcome", [False, RuntimeError("browser secret")])

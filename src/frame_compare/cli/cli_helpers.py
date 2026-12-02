@@ -149,8 +149,8 @@ def _run_desktop_action(action: str, value: str, *extra: str) -> bool:
 
 def maybe_open_report(report_path: Path) -> bool:
     """Best-effort open of a generated HTML report in the default browser."""
-    resolved = report_path.resolve()
-    return _run_desktop_action("report", str(resolved), resolved.as_uri())
+    absolute_path = report_path.absolute()
+    return _run_desktop_action("report", str(absolute_path), absolute_path.as_uri())
 
 
 def copy_text_to_clipboard(text: str) -> None:
