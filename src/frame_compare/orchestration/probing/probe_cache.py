@@ -287,10 +287,12 @@ def load_clip_probe_cache(cache_path: Path) -> dict[str, ClipProbeSnapshot]:
 
 
 def load_prepared_probe_snapshots(
-    cache_path: Path, paths: Sequence[Path]
+    cache_path: Path, paths: Sequence[Path], *, skip_empty_cache: bool = False
 ) -> dict[Path, ClipProbeSnapshot] | None:
     """Return snapshots only when every input has reusable probe data."""
     entries = load_clip_probe_cache(cache_path)
+    if skip_empty_cache and not entries:
+        return None
     snapshots: dict[Path, ClipProbeSnapshot] = {}
     for path in paths:
         raise_if_cancelling()

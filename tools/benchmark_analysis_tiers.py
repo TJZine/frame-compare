@@ -1379,7 +1379,12 @@ def _resolve_benchmark_analysis_source(
             role="sources.analysis_source",
         )
     )
-    snapshots = load_prepared_probe_snapshots(cache_path, selection.ordered_paths)
+    try:
+        snapshots = load_prepared_probe_snapshots(
+            cache_path, selection.ordered_paths, skip_empty_cache=True
+        )
+    except SourceLoadError:
+        snapshots = None
     if snapshots is None:
         raise SystemExit(
             f"Prepared clip probe data is missing or stale in {cache_path}. "

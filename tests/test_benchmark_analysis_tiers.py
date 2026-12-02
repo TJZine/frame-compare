@@ -30,12 +30,14 @@ from frame_compare.config.loader import get_default_config
 from frame_compare.config.schema import AnalysisConfig
 from frame_compare.config.schema_enums import ScreenshotActiveRectDetection
 from frame_compare.config.schema_models import SourceOverrideConfig
-from frame_compare.orchestration.context import ClipProbeSnapshot
+from frame_compare.orchestration.context import ClipFingerprint, ClipProbeSnapshot
 from frame_compare.orchestration.probing.probe_cache import (
     compute_probe_cache_key,
     live_probe_fingerprint,
     save_clip_probe_cache,
 )
+
+from frame_compare.vs import source_admission
 
 
 def test_help_exposes_only_production_benchmark_options() -> None:
@@ -372,6 +374,52 @@ def test_run_tier_uses_prepared_reference_fps_for_selection(
     assert request.metric_frame_range == frame_range
     assert captured["selection_fps"] == Fraction(25)
     assert cast(FrameSelection, result["selection"]).frames == [7]
+
+
+@pytest.mark.parametrize("has_entry", [False, True], ids=["empty-cache", "populated-cache"])
+def test_main_reports_preparation_hint_without_ffprobe(
+    has_entry: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = _load_script()
+    video = tmp_path / "reference.mkv"
+    video.write_bytes(b"video")
+    (tmp_path / "config.toml").write_text("", encoding="utf-8")
+    if has_entry:
+        fingerprint = ClipFingerprint(path=video, size_bytes=5, mtime_ns=1, source_token="a" * 64)
+        snapshot = ClipProbeSnapshot(
+            fingerprint=fingerprint,
+            width=32,
+            height=32,
+            num_frames=4,
+            fps=Fraction(24),
+            is_hdr=False,
+        )
+        save_clip_probe_cache(
+            tmp_path / "generated" / "clip_probe.toml",
+            {compute_probe_cache_key(fingerprint): snapshot},
+        )
+    lookup = Mock(return_value=None)
+    monkeypatch.setattr(source_admission, "resolve_optional_executable", lookup)
+
+    with pytest.raises(SystemExit, match=r"Run the normal preparation path first\."):
+        script.main(
+            [
+                "--root",
+                str(tmp_path),
+                "--config",
+                "config.toml",
+                "--output",
+                "report.json",
+                "--window-end-exclusive",
+                "4",
+                str(video),
+            ]
+        )
+
+    if has_entry:
+        lookup.assert_called_once_with("ffprobe")
+    else:
+        lookup.assert_not_called()
 
 
 def test_main_reaches_trials_with_production_probe_cache(
