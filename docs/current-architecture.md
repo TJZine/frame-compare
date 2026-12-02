@@ -473,10 +473,13 @@ never searches parent directories.
   to its reported program and library versions. Windows reads NTFS change time
   from the source handle. Sources without that Windows identity or a verifiable
   probe token use a private cache-free open. POSIX uses ctime. Change times
-  advance once per clock interval (up to 15.625 ms on NTFS), so an identity is
-  read only after its change time is at least 32 ms old. A later overwrite that
-  keeps the size and mtime then still records a newer change time. A change time
-  ahead of the system clock gives no reusable identity.
+  advance once per clock interval (up to 15.625 ms on NTFS). For fine-grained
+  timestamps, reuse waits until the sampled change time is at least 32 ms old
+  so a later overwrite with the same size and mtime records a newer change time.
+  When both timestamps are whole seconds, reuse treats the change time as
+  unsettled until it is at least 1 second plus 32 ms old, or 2 seconds plus
+  32 ms if both timestamps land on even seconds. Recent coarse timestamps and
+  change times ahead of the system clock use the private cache-free path.
   A miss or invalid entry builds with `cache=1` in an unpredictable private
   staging directory beneath the cache root. Publication replaces the stable
   index and commits its metadata last. Older cache metadata is rebuilt on demand.
@@ -589,8 +592,9 @@ Selected-video identity is not persisted.
 - Windows source installs build verified bundles under
   `dist/frame-compare-portable-win-x64-<yyyyMMdd-HHmmss>Z` (UTC). The builder validates
   inputs before atomically reserving the final output path, refuses occupied or
-  unsafe paths, and cleans up only its own reservation on failure. Building at the
-  final path keeps the requirements-lock fingerprint stable for CI's fixed location.
+  unsafe paths, and cleans up only its own reservation on failure. The requirements
+  export uses a fixed relative filename in a temporary commit snapshot, which keeps
+  its fingerprint independent of the build location.
 - The bundle's `portable_activation.ps1` owns activation for both ZIP and source
   installs. Source installation holds the exclusive `state/source-install.lock`
   handle across provisioning and building, then passes it to the built bundle's
@@ -601,7 +605,8 @@ Selected-video identity is not persisted.
   decoding for pointer and marker interpretation. A fully qualified existing
   bundle other than the candidate can supply user data. The helper checks
   reparse-point ancestry and moves non-empty `config/`, `comparison_videos/`, and
-  `generated/` by same-volume rename after recording the planned moves.
+  `generated/` by same-volume rename after recording the planned moves. It refuses
+  to move data while a process is running from the previous bundle.
   `-UserData Leave` skips the moves. The helper retains both bundle directories
   and leaves external generated-data roots in place.
 - Activation commits after the helper writes the shims and pointer, initializes
@@ -613,7 +618,9 @@ Selected-video identity is not persisted.
   absence, restores the installer's registration changes, and reverses completed
   moves. If the pointer changes unexpectedly or recovery cannot proceed safely,
   the helper stops and reports the pointer state and folder locations. A
-  candidate pointer may appear before registration completes. After commit,
+  candidate pointer may appear before registration completes. Manual recovery checks
+  the data locations and previous launcher shims before advising marker deletion.
+  After commit,
   failure to remove a legacy updater file yields a warning. Failure to remove
   the pending migration marker returns a nonzero exit and leaves the new
   installation active.

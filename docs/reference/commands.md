@@ -239,9 +239,10 @@ Skip the TMDB lookup.
 Saved by `--write-config`
 :   No
 
-Refresh the matching shared analysis cache entry: remove it during preparation,
-recompute analysis, and persist a fresh entry. Unrelated analysis entries,
-alignment reuse, and TMDB caches are preserved. See the
+When metric analysis is required, remove the matching shared analysis cache entry
+during preparation, recompute analysis, and persist a fresh entry. Random-only
+selections skip analysis. Unrelated analysis entries, alignment reuse, and TMDB
+caches are preserved. See the
 [run command contract](../current-cli-contract.md#run-command-contract).
 
 #### `--from-cache-only` { #run-from-cache-only .fc-key }
@@ -249,8 +250,9 @@ alignment reuse, and TMDB caches are preserved. See the
 Saved by `--write-config`
 :   No
 
-Require valid cached analysis. If the cache is missing for your selection, run once
-without `--from-cache-only` to build it.
+Require a valid cache entry when metric analysis is required. Random-only
+selections skip analysis. To build the cache, run once with your intended metric
+selection without `--from-cache-only`.
 
 #### `--dry-run` { #run-dry-run .fc-key }
 

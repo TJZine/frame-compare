@@ -506,12 +506,13 @@ Values
 Default
 :   `"largest_active"`
 
-Canvas size in aligned mode.
+Canvas size in aligned mode. Every aligned canvas is limited to 7,680 pixels per
+axis and 33,177,600 total pixels (width × height).
 
 #### `screenshots.aligned_target_width` { #screenshots.aligned_target_width .fc-key }
 
 Values
-:   positive even integer, or unset
+:   positive even integer up to 7,680, or unset
 
 Default
 :   unset
@@ -521,7 +522,7 @@ Canvas width for `explicit_size`.
 #### `screenshots.aligned_target_height` { #screenshots.aligned_target_height .fc-key }
 
 Values
-:   positive even integer, or unset
+:   positive even integer up to 7,680, or unset
 
 Default
 :   unset

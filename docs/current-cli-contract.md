@@ -275,9 +275,10 @@ unchanged.
   match runs.
 - Discovery inspects immediate child directories of the configured generated-data
   root. Real directories without a `run_result.toml` are omitted. Rejected
-  directory redirects are listed as `unavailable` because record presence cannot
-  be verified safely. Discovery skips the shared `cache` directory and names
-  containing control characters.
+  directory redirects are listed as `unavailable` when their targets are existing
+  directories. Discovery skips dangling redirects whose targets are missing,
+  the shared `cache` directory, and names containing control characters.
+  `history open` refuses both kinds of redirect.
 - Valid V1 `run_result.toml` entries report `completed`,
   `completed_with_warnings`, or `failed`. Malformed or unsupported records report
   `unavailable`; each warning goes to stderr and does not hide other entries.
@@ -1057,9 +1058,10 @@ recovery requirement.
   persist raw warning
   or exception text, tracebacks, secrets, absolute paths, URL credentials, query,
   or fragment data.
-- `--no-cache` deletes only the matching shared analysis cache entry for the current
-  inputs, selected reference, all-source selection domain, performance mode,
-  metric algorithm identity, and analysis settings before continuing. Analyze
+- When metric analysis is required, `--no-cache` deletes only the matching shared
+  analysis cache entry for the current inputs, selected reference, all-source
+  selection domain, performance mode, metric algorithm identity, and analysis
+  settings before continuing. Analyze
   recomputes metrics for every attempted window, including an accepted full-window
   retry. It does not clear unrelated shared analysis entries and does not delete shared
   previous-offset reuse entries under
@@ -1788,6 +1790,9 @@ dedicated `run` flags for them:
   mode. In aligned mode, both are required for `explicit_size` and both must be
   omitted for all other scale policies. In native mode they are inert for
   behavior, but any provided target value must still be positive and even.
+  Aligned canvases are limited to 7,680 pixels per axis and 33,177,600 total
+  pixels (width × height). The same limits apply to explicit dimensions in
+  native mode.
 - Aligned scaling preserves aspect ratio, fits active content inside the selected
   target width and height without exceeding either dimension, and centers black
   padding on the final canvas. Derived policy targets are normalized downward to
@@ -1799,10 +1804,10 @@ dedicated `run` flags for them:
 - VapourSynth screenshots use 8-bit RGB PNG with or without baked overlays.
   VapourSynth prefers recognized native frame matrix tags and fills missing matrix
   and HDR evidence from the prepared source. HDR without a recognized matrix uses
-  BT.2020 non-constant luminance. Untagged SDR uses BT.601 when the coded source is
-  at most 1024 pixels wide and 576 pixels high, and BT.709 otherwise. The decision
-  uses the prepared source dimensions before any crop, resize, padding, or
-  display-aspect expansion.
+  BT.2020 non-constant luminance. Untagged SDR uses BT.601 when the prepared
+  (decoded) source is at most 1024 pixels wide and 576 pixels high, and BT.709
+  otherwise. The decision uses dimensions before any crop, resize, padding,
+  or display-aspect expansion.
 - `png_compression` remains an integer from `0` through `9`. It is the public
   compression input for Pillow and VapourSynth fpng. Pillow receives the value
   directly. Fpng maps `0..3` to `0`, `4..6` to `1`, and `7..9` to `2`;

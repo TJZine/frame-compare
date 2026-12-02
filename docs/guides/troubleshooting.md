@@ -99,8 +99,11 @@ entry.
 
 ### `--no-cache` and `--from-cache-only` are rejected together
 
-`--no-cache` deletes and recomputes the matching analysis cache entry, while
-`--from-cache-only` requires an existing entry, so they cannot be combined. See
+The two flags are mutually exclusive, even for random-only selections, which
+skip analysis. When metric analysis is required, `--no-cache` refreshes the
+matching analysis cache entry and `--from-cache-only` requires a valid existing
+entry. To build the cache, run once with your intended metric selection without
+`--from-cache-only`. See
 [Cache Mode Semantics](../current-cli-contract.md#cache-mode-semantics).
 
 ### Docker prints `without an L-SMASH index cache`
