@@ -124,6 +124,17 @@ def test_run_record_accepts_only_canonical_slowpics_identifier_lengths(tmp_path:
     assert read_run_result(path) == record
 
 
+def test_read_run_result_rejects_slowpics_identifier_over_128_characters(tmp_path: Path) -> None:
+    record = _record(tmp_path, tmp_path)
+    payload = tomllib.loads(serialize_run_result(record))
+    payload["slowpics"]["url"] = "https://slow.pics/c/" + "a" * 129
+    path = tmp_path / RUN_RESULT_FILENAME
+    path.write_text(tomli_w.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must be a canonical https://slow.pics/c/ URL"):
+        read_run_result(path)
+
+
 @pytest.mark.parametrize(
     ("unsafe_url", "secret"),
     [
