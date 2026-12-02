@@ -410,6 +410,10 @@ def _parse_audio_review(raw: object) -> AlignmentReviewAudioReview:
         raise AlignmentReviewContractError("alignment review current authority origin is invalid")
     if frame_offset is not None and not _is_int(frame_offset):
         raise AlignmentReviewContractError("alignment review current authority offset is invalid")
+    if (origin == "none") != (frame_offset is None):
+        raise AlignmentReviewContractError(
+            "alignment review current authority origin and offset disagree"
+        )
     decision_state = root["decision_state"]
     if decision_state is not None and not _is_decision_state(decision_state):
         raise AlignmentReviewContractError("alignment review decision state is invalid")

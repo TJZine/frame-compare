@@ -345,6 +345,25 @@ def test_panel_reports_invalid_workspace_metadata(tmp_path: Path, problem: str) 
         assert str(tmp_path) not in message
 
 
+@pytest.mark.parametrize(
+    ("origin", "frame_offset"),
+    [("none", 9), ("shared_computed_offsets", None)],
+)
+def test_panel_rejects_inconsistent_authority_before_activation(
+    tmp_path: Path, origin: str, frame_offset: int | None
+) -> None:
+    review = json.loads(_audio_review(None))
+    review["current_authority"] = {"origin": origin, "frame_offset": frame_offset}
+
+    panel, _, script = _panel(tmp_path, audio_review=json.dumps(review))
+
+    assert "Inactive" in panel.progress_label.text()
+    assert "current authority origin and offset disagree" in panel.error_label.text()
+    assert not panel.keep_button.isEnabled()
+    assert not panel.use_positions_button.isEnabled()
+    assert not script.with_name(f"{script.stem}.alignment-result.json").exists()
+
+
 def test_session_read_failure_is_bounded_and_sanitized(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
