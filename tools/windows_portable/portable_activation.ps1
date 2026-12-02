@@ -41,12 +41,18 @@ function ConvertFrom-PortableUtf8([byte[]]$Bytes) {
   return [Text.UTF8Encoding]::new($false, $true).GetString($Bytes).TrimStart([char]0xFEFF)
 }
 
-function Get-PortablePointerBundle([byte[]]$Bytes) {
+function Get-PortablePointerBundle([byte[]]$Bytes, [switch]$RejectArray) {
   if ($null -eq $Bytes) { return $null }
   try {
     $json = ConvertFrom-PortableUtf8 $Bytes
-    if (!$json.TrimStart().StartsWith("{")) { return $null }
+    $first = $json.TrimStart()
+    if (!$first.StartsWith("{") -and !($RejectArray -and $first.StartsWith("["))) { return $null }
     $pointer = $json | ConvertFrom-Json
+  } catch { return $null }
+  if ($first.StartsWith("[")) {
+    throw "Invalid install pointer: expected a top-level JSON object."
+  }
+  try {
     if ($pointer -isnot [pscustomobject] -or
         ($pointer.schema_version -isnot [int] -and $pointer.schema_version -isnot [long]) -or
         $pointer.schema_version -ne 1 -or $pointer.install_type -isnot [string] -or
@@ -61,7 +67,7 @@ function Get-PortablePointerBundle([byte[]]$Bytes) {
 }
 
 function Get-PortableMoveSource([byte[]]$PointerBytes, [string]$BundleRoot) {
-  $previous = Get-PortablePointerBundle $PointerBytes
+  $previous = Get-PortablePointerBundle $PointerBytes -RejectArray
   if ($null -eq $previous -or $previous -eq $BundleRoot) { return $null }
   # A disconnected drive has no ancestry to inspect. Check the mounted letter
   # explicitly so errors from existing drives or UNC paths still fail closed.

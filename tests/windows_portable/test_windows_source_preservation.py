@@ -760,6 +760,31 @@ def test_source_install_pointer_edges(
             assert (previous / "config").is_dir()
 
 
+def test_source_install_refuses_array_wrapped_pointer_before_build_or_migration(
+    pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path]
+) -> None:
+    script, previous, pointer = source_fixture
+    wrapped = b"[" + pointer.read_bytes() + b"]"
+    pointer.write_bytes(wrapped)
+    before = _snapshot(previous)
+    out = script.parents[2] / "dist/explicit"
+
+    result = _run(
+        pwsh,
+        "function uv {}; & $env:INSTALL -SkipSync -OutDir $env:OUT",
+        tmp_path,
+        INSTALL=str(script),
+        OUT=str(out),
+    )
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "expected a top-level JSON object" in result.stderr
+    assert pointer.read_bytes() == wrapped
+    assert not (pointer.parent / "source-migration.pending.json").exists()
+    assert not out.exists()
+    assert _snapshot(previous) == before
+
+
 def test_source_install_repeat_uses_fresh_default(
     pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path]
 ) -> None:
