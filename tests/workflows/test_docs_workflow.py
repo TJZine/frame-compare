@@ -23,7 +23,7 @@ EXPECTED_PATHS = {
 EXPECTED_ACTIONS = {
     "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
     "actions/setup-python": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
-    "astral-sh/setup-uv": "68559e99cc807c1eb7e9238fd43a15bba460eec2",
+    "astral-sh/setup-uv": "2a39bcff78b189a5800d31cfcf0205c7a3e8381e",
     "actions/configure-pages": "45bfe0192ca1faeb007ade9deae92b16b8254a0d",
     "actions/upload-pages-artifact": "fc324d3547104276b827a68afc52ff2a11cc49c9",
     "actions/deploy-pages": "368f82528645a54fb793d4d04e342629a3f51346",
