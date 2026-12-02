@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parent
 
 
 def compare(reference: Path, candidate: Path):
+    mismatches = []
+
     def collect(directory):
         results = sorted(directory.glob("*/result.json"))
         assert results, f"No results under {directory}"
@@ -28,21 +30,25 @@ def compare(reference: Path, candidate: Path):
             result = json.loads(path.read_text())
             assert result["status"] == "passed", str(path)
             inputs.append(result)
-            for row in result["rows"]:
+            rows = result["rows"]
+            captured = [(row.get("request"), row.get("n")) for row in rows]
+            if captured != list(enumerate(result["requests"])):
+                mismatches.append(f"request rows:{path}")
+                continue
+            for row in rows:
                 found.setdefault(row["n"], []).append((path.parent / row["arrays"], row))
         return found, inputs
 
     (refs, ref_inputs), (candidates, candidate_inputs) = collect(reference), collect(candidate)
-    assert refs.keys() == candidates.keys(), "Frame coverage mismatch"
     # Native binary and mode intentionally differ. Input controls/runtime must not.
     fields = ["fixture", "settings", "tone_kwargs", "platform", "python", "vapoursynth"]
     fingerprint = {key: ref_inputs[0][key] for key in fields}
-    mismatches = [
+    mismatches.extend(
         key
         for item in ref_inputs + candidate_inputs
         for key in fields
         if key not in item or item[key] != fingerprint[key]
-    ]
+    )
     expected_histories = {item["history"]: item["requests"] for item in ref_inputs}
     actual_histories = {item["history"]: item["requests"] for item in candidate_inputs}
     partial_negative = all(item["mode"] == "stock-sequence" for item in candidate_inputs)
@@ -58,6 +64,7 @@ def compare(reference: Path, candidate: Path):
             "input_mismatches": sorted(set(mismatches)),
             "tolerance": 0,
         }
+    assert refs.keys() == candidates.keys(), "Frame coverage mismatch"
     observations = []
     for n in sorted(refs):
         with np.load(refs[n][0][0], allow_pickle=False) as arrays:
@@ -111,34 +118,49 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     if args.self_test:
         # Verify comparator enforcement, rather than claiming another GPU test.
-        for directory in ["ref/h", "good/h", "bad/h", "wrong-settings/h"]:
-            d = args.output / directory
+        for case in ["ref", "good", "bad", "wrong-settings", "missing-row", "wrong-position"]:
+            d = args.output / case / "h"
             d.mkdir(parents=True)
             a = np.arange(12, dtype=np.uint16).reshape(3, 2, 2)
             b = np.arange(12, dtype=np.uint8).reshape(3, 2, 2)
-            if directory.startswith("bad"):
+            if case == "bad":
                 a[0, 0, 0] += 1
             np.savez_compressed(d / "frame.npz", native16=a, srgb8=b)
+            requests = [0, 0]
+            rows = [{"request": i, "n": n, "arrays": "frame.npz"} for i, n in enumerate(requests)]
+            if case == "missing-row":
+                rows.pop()
+            elif case == "wrong-position":
+                rows[1]["request"] = 0
             metadata = {
                 "status": "passed",
-                "rows": [{"n": 0, "arrays": "frame.npz"}],
+                "rows": rows,
                 "fixture": "comparator-selftest-only",
                 "settings": {},
                 "tone_kwargs": {"smoothing_period": 45},
                 "platform": "synthetic",
                 "python": "synthetic",
                 "vapoursynth": "synthetic",
-                "history": "direct",
-                "requests": [0],
+                "history": "repeated",
+                "requests": requests,
                 "mode": "stock-fresh",
             }
-            if directory.startswith("wrong-settings"):
+            if case == "wrong-settings":
                 metadata["tone_kwargs"]["smoothing_period"] = 0
             (d / "result.json").write_text(json.dumps(metadata))
         good = compare(args.output / "ref", args.output / "good")
         bad = compare(args.output / "ref", args.output / "bad")
         wrong_settings = compare(args.output / "ref", args.output / "wrong-settings")
         assert good["status"] == "passed" and bad["status"] == "failed"
+        invalid_rows = {
+            case: compare(args.output / "ref", args.output / case)
+            for case in ["missing-row", "wrong-position"]
+        }
+        for comparison in invalid_rows.values():
+            assert comparison["status"] == "failed"
+            assert any(
+                mismatch.startswith("request rows:") for mismatch in comparison["input_mismatches"]
+            )
         assert (
             wrong_settings["status"] == "failed"
             and "tone_kwargs" in wrong_settings["input_mismatches"]
@@ -154,13 +176,12 @@ def main():
                     "known_good": good,
                     "deliberate_native_only_violation": bad,
                     "identical_pixels_wrong_settings": wrong_settings,
+                    "invalid_request_rows": invalid_rows,
                 },
                 indent=2,
             )
         )
-        print(
-            "Comparator self-test passed: equal accepted; native-only one-code difference rejected."
-        )
+        print("Comparator self-test passed: equal accepted, pixel and input mismatches rejected.")
         return 0
     if not args.mode:
         parser.error("--mode is required unless --self-test")
