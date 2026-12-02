@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
 
@@ -84,6 +85,40 @@ async def test_success_posts_exact_payload_and_headers_without_reading_body() ->
     assert request.headers["Content-Type"] == "application/json"
     assert body.closed
     assert probe.sleeps == []
+
+
+@pytest.mark.parametrize("status", [204, 403])
+async def test_webhook_target_is_absent_from_http_logs(
+    status: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    path_secret = "synthetic-path-credential"
+    query_secret = "synthetic-query-credential"
+    url = f"{_WEBHOOK_URL}/{path_secret}?token={query_secret}"
+    unrelated_url = "https://other.example.test/check"
+    caplog.set_level(logging.DEBUG)
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == url
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200))
+        ) as client:
+            await client.get(unrelated_url)
+        return httpx.Response(status)
+
+    result = await deliver_slowpics_webhook(
+        webhook_url=url,
+        slowpics_url=_SLOWPICS_URL,
+        transport=httpx.MockTransport(handle),
+    )
+
+    assert result.success is (status == 204)
+    for record in caplog.records:
+        for secret in (path_secret, query_secret):
+            assert secret not in record.getMessage()
+            assert secret not in repr(vars(record))
+    assert any(
+        record.name == "httpx" and unrelated_url in record.getMessage() for record in caplog.records
+    )
 
 
 @pytest.mark.parametrize(

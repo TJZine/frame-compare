@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import ssl
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -79,6 +81,24 @@ def _validate_webhook_url(webhook_url: str) -> httpx.URL | None:
     return url.copy_with(host=normalized_host) if normalized_host != host else url
 
 
+@contextmanager
+def _hide_webhook_request_log(url: httpx.URL) -> Generator[None]:
+    # HTTPX logs the URL as an argument before running response hooks.
+    logger = logging.getLogger("httpx")
+
+    def keep_record(record: logging.LogRecord) -> bool:
+        args = record.args
+        return not isinstance(args, tuple) or not any(
+            isinstance(arg, httpx.URL) and arg == url for arg in args
+        )
+
+    logger.addFilter(keep_record)
+    try:
+        yield
+    finally:
+        logger.removeFilter(keep_record)
+
+
 async def _discard_redirect_location(response: httpx.Response) -> None:
     # HTTPX builds a redirect request even when following redirects is disabled.
     if response.is_redirect:
@@ -141,9 +161,10 @@ async def deliver_slowpics_webhook(
             can_retry = attempt + 1 < WEBHOOK_ATTEMPTS
             delay = 2.0**attempt
             try:
-                async with client.stream("POST", url, content=body) as response:
-                    status = response.status_code
-                    headers = response.headers
+                with _hide_webhook_request_log(url):
+                    async with client.stream("POST", url, content=body) as response:
+                        status = response.status_code
+                        headers = response.headers
             except (httpx.ConnectError, httpx.ConnectTimeout) as error:
                 if not can_retry:
                     return _failure_result(
