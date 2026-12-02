@@ -6,7 +6,7 @@ function Test-PathWithin([string]$Path, [string]$Parent) {
   return $Path.StartsWith($parentPrefix, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
-# Shared build-time helpers; safe to dot-source more than once.
+# Shared Windows path helpers; safe to dot-source more than once.
 if (-not ("FrameCompareNativeDirectory" -as [type])) {
   Add-Type @"
 using System;
@@ -15,9 +15,46 @@ public static class FrameCompareNativeDirectory {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool CreateDirectory(string path, IntPtr securityAttributes);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern uint GetLongPathNameW(string path, System.Text.StringBuilder buffer, uint capacity);
 }
 
 "@
+}
+
+function Remove-WindowsExtendedPathPrefix([string]$Path) {
+  if ($Path.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) {
+    return '\\' + $Path.Substring(8)
+  }
+  if ($Path.StartsWith('\\?\', [StringComparison]::Ordinal)) {
+    return $Path.Substring(4)
+  }
+  return $Path
+}
+
+function ConvertTo-WindowsComparisonPath([string]$Path) {
+  $fullPath = [IO.Path]::GetFullPath((Remove-WindowsExtendedPathPrefix ($Path.Replace('/', '\'))))
+  $nativePath = $fullPath
+  if ($fullPath.Length -ge 260) {
+    if ($fullPath.StartsWith('\\')) { $nativePath = '\\?\UNC\' + $fullPath.Substring(2) }
+    else { $nativePath = '\\?\' + $fullPath }
+  }
+  $buffer = [Text.StringBuilder]::new(260)
+  $count = [FrameCompareNativeDirectory]::GetLongPathNameW($nativePath, $buffer, $buffer.Capacity)
+  if ($count -ge $buffer.Capacity) {
+    $buffer = [Text.StringBuilder]::new([int]$count)
+    $count = [FrameCompareNativeDirectory]::GetLongPathNameW($nativePath, $buffer, $buffer.Capacity)
+  }
+  if ($count -gt 0 -and $count -lt $buffer.Capacity) {
+    return Remove-WindowsExtendedPathPrefix $buffer.ToString()
+  }
+  # A process can exit between enumeration and lookup, or its path may be unreadable.
+  return $fullPath
+}
+
+function Test-WindowsImageWithinDirectory([string]$ImagePath, [string]$Directory) {
+  return Test-PathWithin (ConvertTo-WindowsComparisonPath $ImagePath) (ConvertTo-WindowsComparisonPath $Directory)
 }
 
 function New-AtomicallyReservedDirectory([string]$Path, [string]$Label = "ExtractRoot") {

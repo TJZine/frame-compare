@@ -596,7 +596,7 @@ function Invoke-PortableActivation(
         }
         foreach ($process in (Get-Process)) {
           try { $imagePath = $process.Path } catch { continue }
-          if ($imagePath -and (Test-PathWithin $imagePath $previousBundle)) {
+          if ($imagePath -and (Test-WindowsImageWithinDirectory $imagePath $previousBundle)) {
             throw "Cannot move user data while a process is running from the previous bundle (PID $($process.Id), $imagePath). Close it and retry, or use -UserData Leave."
           }
         }
