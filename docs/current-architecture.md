@@ -775,8 +775,9 @@ reads selected-stream packets starting at
 `video_start + max(0, source_frame_count / source_fps - 60)` seconds. A
 `packet_tail` duration is the latest packet end minus the stream start, accepted
 only if every packet value parses, a packet reaches the absolute seek point,
-and the duration is positive. Packet probes bound stdout and retain a 64 KiB
-stderr tail. Failed child reaping is a fatal alignment cleanup error.
+the duration is positive, and ffprobe emits no error-level stderr. Packet
+probes bound stdout and retain a 64 KiB stderr tail. Failed child reaping is a
+fatal alignment cleanup error.
 Missing packet evidence remains
 `selected_audio_timeline_unavailable`; exact retime rates above the supported
 bound produce the distinct `retime_rate_unsupported` rejection. These durations

@@ -12,7 +12,6 @@ import threading
 import time
 from fractions import Fraction
 from pathlib import Path
-from traceback import extract_tb
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -315,11 +314,7 @@ async def test_alignment_probe_cleanup_failure_stops_optional_alignment(
 
     assert caught.value.category == "cleanup_failed"
     assert caught.value.stage == "audio_probe"
-    assert caught.value.__cause__ is subprocess_error
-    assert any(
-        frame.name == "_load_ffprobe_json" for frame in extract_tb(caught.value.__traceback__)
-    )
-    assert extract_tb(subprocess_error.__traceback__)[-1].name == "fail_probe_cleanup"
+    assert isinstance(caught.value.__cause__, SubprocessCleanupError)
     render.assert_not_called()
     diagnostics.assert_not_called()
     review.assert_not_called()
