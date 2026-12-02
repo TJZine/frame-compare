@@ -230,8 +230,12 @@ class OutputBudget:
             return sanitize_diagnostic(bytes(self._head + self._tail), self.secrets)[
                 : 2 * _DIAGNOSTIC_EDGE_BYTES
             ]
-        head = sanitize_diagnostic(bytes(self._head), self.secrets)[:_DIAGNOSTIC_EDGE_BYTES]
-        tail = sanitize_diagnostic(bytes(self._tail), self.secrets)[-_DIAGNOSTIC_EDGE_BYTES:]
+        head = sanitize_diagnostic(bytes(self._head), self.secrets, truncated_edge="end")[
+            :_DIAGNOSTIC_EDGE_BYTES
+        ]
+        tail = sanitize_diagnostic(bytes(self._tail), self.secrets, truncated_edge="start")[
+            -_DIAGNOSTIC_EDGE_BYTES:
+        ]
         return head + b"\n[...output truncated...]\n" + tail
 
     @property

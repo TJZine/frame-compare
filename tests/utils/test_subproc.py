@@ -696,6 +696,28 @@ def test_retained_diagnostics_are_bounded_and_sanitized(
     assert all(value not in str(error.value) for value in secret_values)
 
 
+def test_truncated_stderr_redacts_secrets_split_at_both_edges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "https://example.com/hooks/secret-prefix-secret-suffix"
+    monkeypatch.setenv("FRAME_COMPARE_SLOWPICS__WEBHOOK_URL", secret)
+    suffix = b"-secret-suffix"
+    prefix = secret.encode().removesuffix(suffix)
+    edge_bytes = 4096
+    head = b"head context " + b"x" * (edge_bytes - len(b"head context ") - len(prefix))
+    tail = b"y" * (edge_bytes - len(suffix) - len(b" tail context")) + b" tail context"
+    script = (
+        f"import os; secret = {secret.encode()!r}; "
+        f"os.write(2, {head!r} + secret + b'z' * 8192 + secret + {tail!r}); "
+        "raise SystemExit(7)"
+    )
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        run_subprocess([sys.executable, "-c", script], timeout_seconds=5)
+
+    diagnostic = error.value.stderr
+    assert diagnostic == head + b"<redacted>\n[...output truncated...]\n<redacted>" + tail
+
+
 @pytest.mark.parametrize("fd", [1, 2], ids=["stdout", "stderr"])
 def test_cancel_after_cap_sized_output_closes_both_pipes(
     fd: int, streaming_children: list[subprocess.Popen[bytes]], tmp_path: Path
