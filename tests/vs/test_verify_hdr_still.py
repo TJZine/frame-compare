@@ -1,17 +1,18 @@
 """Run the HDR still comparator's synthetic acceptance and rejection cases."""
 
-import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+from tools import verify_hdr_still
 
-def test_verify_hdr_still_comparator_self_test(tmp_path: Path) -> None:
-    tool = Path(__file__).resolve().parents[2] / "tools" / "verify_hdr_still.py"
-    result = subprocess.run(
-        [sys.executable, str(tool), "--self-test", "--output", str(tmp_path / "comparison")],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
+
+def test_verify_hdr_still_comparator_self_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "comparison"
+    monkeypatch.setattr(
+        sys, "argv", ["verify_hdr_still.py", "--self-test", "--output", str(output)]
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+
+    assert verify_hdr_still.main() == 0

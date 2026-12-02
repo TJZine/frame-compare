@@ -123,19 +123,22 @@ def main():
     if args.self_test:
         # Verify comparator enforcement, rather than claiming another GPU test.
         invalid_cases = ["missing-row", "wrong-position", "aliased-capture"]
-        for case in ["ref", "good", "bad", "wrong-settings", *invalid_cases]:
+        pixel_cases = ["ref", "good", "bad", "wrong-settings"]
+        for case in [*pixel_cases, "metadata-ref", *invalid_cases]:
             d = args.output / case / "h"
             d.mkdir(parents=True)
-            a = np.arange(12, dtype=np.uint16).reshape(3, 2, 2)
-            b = np.arange(12, dtype=np.uint8).reshape(3, 2, 2)
-            if case == "bad":
-                a[0, 0, 0] += 1
             requests = [0, 0]
-            rows = []
-            for i, n in enumerate(requests):
-                filename = f"request-{i:02d}-frame-{n}.npz"
-                np.savez_compressed(d / filename, native16=a, srgb8=b)
-                rows.append({"request": i, "n": n, "arrays": filename})
+            rows = [
+                {"request": i, "n": n, "arrays": f"request-{i:02d}-frame-{n}.npz"}
+                for i, n in enumerate(requests)
+            ]
+            if case in pixel_cases:
+                a = np.arange(12, dtype=np.uint16).reshape(3, 2, 2)
+                b = np.arange(12, dtype=np.uint8).reshape(3, 2, 2)
+                if case == "bad":
+                    a[0, 0, 0] += 1
+                for row in rows:
+                    np.savez_compressed(d / row["arrays"], native16=a, srgb8=b)
             if case == "missing-row":
                 rows.pop()
             elif case == "wrong-position":
@@ -163,7 +166,8 @@ def main():
         wrong_settings = compare(args.output / "ref", args.output / "wrong-settings")
         assert good["status"] == "passed" and bad["status"] == "failed"
         invalid_rows = {
-            case: compare(args.output / "ref", args.output / case) for case in invalid_cases
+            case: compare(args.output / "metadata-ref", args.output / case)
+            for case in invalid_cases
         }
         for comparison in invalid_rows.values():
             assert comparison["status"] == "failed"
