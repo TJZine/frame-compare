@@ -51,10 +51,9 @@ def diagnostic_secrets(environment: Mapping[str, str] | None = None) -> tuple[st
 
 
 def _truncated_edge_cut(
-    output: bytes, secrets: tuple[str, ...], edge: Literal["start", "end"]
+    output: bytes, encoded_secrets: tuple[bytes, ...], edge: Literal["start", "end"]
 ) -> int:
     # Match raw bytes so a cut inside a UTF-8 character still removes the fragment.
-    encoded_secrets = tuple(value.encode("utf-8", errors="replace") for value in secrets)
     fragment_size = 0
     for secret in encoded_secrets:
         min_size = max(_MIN_REDACTED_FRAGMENT_BYTES, fragment_size + 1)
@@ -87,16 +86,25 @@ def sanitize_diagnostic(
     truncated_edge: Literal["start", "end", "both"] | None = None,
 ) -> bytes:
     if secrets and truncated_edge is not None:
+        encoded_secrets = tuple(value.encode("utf-8", errors="replace") for value in secrets)
         # Match both cuts against the original bytes so overlapping fragments are covered.
-        start = 0 if truncated_edge == "end" else _truncated_edge_cut(output, secrets, "start")
+        start = (
+            0 if truncated_edge == "end" else _truncated_edge_cut(output, encoded_secrets, "start")
+        )
         end = (
             len(output)
             if truncated_edge == "start"
-            else _truncated_edge_cut(output, secrets, "end")
+            else _truncated_edge_cut(output, encoded_secrets, "end")
         )
+        excerpt = output[start:end]
+        # A retained excerpt may sit entirely inside a credential.
+        if len(excerpt) >= _MIN_REDACTED_FRAGMENT_BYTES and any(
+            excerpt in secret for secret in encoded_secrets
+        ):
+            return b"<redacted>"
         prefix = b"<redacted>" if start else b""
         suffix = b"<redacted>" if end < len(output) and (not start or start < end) else b""
-        output = prefix + output[start:end] + suffix
+        output = prefix + excerpt + suffix
     text = output.decode("utf-8", errors="replace")
     if secrets:
         pattern = "|".join(re.escape(value) for value in secrets)

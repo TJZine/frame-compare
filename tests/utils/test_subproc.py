@@ -18,6 +18,7 @@ import pytest
 import frame_compare.utils.subproc as subproc_module
 from frame_compare.utils.child_environment import child_environment
 from frame_compare.utils.subproc import (
+    OutputBudget,
     SubprocessAborted,
     SubprocessCleanupError,
     SubprocessOutputLimitExceeded,
@@ -716,6 +717,26 @@ def test_truncated_stderr_redacts_secrets_split_at_both_edges(
 
     diagnostic = error.value.stderr
     assert diagnostic == head + b"<redacted>\n[...output truncated...]\n<redacted>" + tail
+
+
+@pytest.mark.parametrize("cut", ["start", "end", "both"])
+def test_stderr_excerpt_inside_long_secret_is_redacted(cut: str) -> None:
+    fragment = b"0123456789abcdef"
+    excerpt = fragment * 256
+    secret = b"credential-start-" + excerpt * 2 + b"-credential-end"
+    budget = OutputBudget("stderr", limit=32 * 1024, secrets=(secret.decode(),))
+    context = b"x" * 8192
+
+    if cut == "end":
+        budget.consume(excerpt)
+        retained = budget.diagnostics()
+    else:
+        budget.consume(context + secret[: -len(b"-credential-end")])
+        budget.reached_eof = cut == "start"
+        retained = budget.diagnostics().split(b"\n[...output truncated...]\n")[1]
+
+    assert len(retained) == len(b"<redacted>")
+    assert retained == b"<redacted>"
 
 
 @pytest.mark.parametrize("cap", [64, 16 * 1024], ids=["whole-excerpt", "head-and-tail"])
