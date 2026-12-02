@@ -65,10 +65,22 @@ are marked; unavailable or outside-range hints never mean matching content is ab
 If the whole list cannot fit, static labels explicitly say live hints are unavailable.
 The panel lists the actual tracked or manually entered original frames for confirmation.
 
-The preview is untrimmed and uses ordinary SDR packing even for HDR sources,
-leaving final report tone mapping unchanged. Correct PQ/HLG/source color properties
-remain intact. If neither live nor static labels fit, a warning accompanies raw
-preview; explicit numeric entry remains available.
+The preview is untrimmed and uses VSView's SDR packing. How Frame Compare prepares
+the clip depends on the session.
+
+- **HDR with tone mapping enabled.** Source PQ or HLG and other HDR properties guide
+  mapping. VSView receives full-range RGB with sRGB transfer and BT.709 primaries.
+  If the fallback mapper is used, VSView interprets its RGB samples as sRGB, matching
+  how the screenshot encoder presents them.
+- **Tone mapping disabled.** Frame Compare keeps valid source color properties on
+  the preview clip and fills missing or unspecified matrix, transfer, and primaries
+  with BT.709 defaults. VSView then applies its ordinary SDR packing. SDR sources
+  follow this path even when tone mapping is enabled.
+- **Legacy sessions without tone-map settings.** These use the same preview defaults
+  and SDR packing as sessions with tone mapping disabled.
+
+If neither live nor static labels fit, a warning accompanies the preview and explicit
+numeric entry remains available.
 
 ## Enter known values
 
