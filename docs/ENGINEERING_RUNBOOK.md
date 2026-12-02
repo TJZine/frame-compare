@@ -454,8 +454,8 @@ config/media/generated sentinels using both default Move and `-UserData Leave`, 
 inject a manifest failure. Verify old runtime/code and the previous pointer survive failures, moved
 folders reverse on failed activation before and after pointer replacement, and the
 shim launches the new bundle after success. Old bundles must remain for manual
-removal. Source targets use a UTC timestamp; direct maintainer/CI builds retain the
-same final path to preserve the requirements-lock fingerprint. Static tests and
+removal. Source targets use a UTC timestamp. The requirements-lock fingerprint
+is independent of the output path. Static tests and
 non-Windows skips do not establish these filesystem observations.
 The installer re-reads a single pointer byte snapshot after the build under the
 exclusive `state/source-install.lock` handle. Source migration, bundle activation,
@@ -474,8 +474,8 @@ Canonical verification path:
 2. Download every artifact with exact byte-size and SHA-256 verification.
 3. The builder refuses occupied or unsafe output paths. Remove disposable candidate
    output explicitly before rebuilding; never remove a populated installed bundle.
-   Build twice at the same final path (removing only the disposable first build)
-   and compare `bundle_info.requirements_lock_sha256`; it must remain identical.
+   Build twice from the same commit at different final paths and compare
+   `bundle_info.requirements_lock_sha256`; it must remain identical.
    Build the portable bundle and validate its deterministic ZIP layout, native
    plugin manifests, license inventory, source provenance, and runtime fingerprint.
 4. Run the extracted bundle's `--help`, `version`, and `doctor --json` smoke checks;

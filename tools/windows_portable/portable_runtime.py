@@ -593,21 +593,24 @@ def snapshot_manifest(repo: Path, commit: str, root: Path) -> None:
 
 
 def export(repo: Path, commit: str, output: Path) -> bytes:
-    # uv writes the output argument into the hashed requirements header.
-    output = output.absolute()
+    # uv records the output argument in the hashed header. Keep it independent
+    # of the caller's destination and of the temporary snapshot path.
+    filename = "requirements.lock.txt"
     with tempfile.TemporaryDirectory(prefix="portable-lock-") as directory:
         snapshot = Path(directory)
         for name in ("pyproject.toml", "uv.lock"):
             (snapshot / name).write_bytes(git_blob(repo, commit, Path(name)))
         subprocess.run(
-            [*EXPORT, "--output-file", str(output)],
+            [*EXPORT, "--output-file", filename],
             cwd=snapshot,
             stdout=subprocess.DEVNULL,
             timeout=90,
             env=os.environ | {"UV_OFFLINE": "1", "UV_NO_CONFIG": "1"},
             check=True,
         )
-    return output.read_bytes()
+        requirements = (snapshot / filename).read_bytes()
+    output.write_bytes(requirements)
+    return requirements
 
 
 def main() -> None:

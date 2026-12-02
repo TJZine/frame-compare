@@ -2101,7 +2101,7 @@ def test_windows_portable_requirements_export_uses_the_captured_commit(
             "--format",
             "requirements.txt",
             "--output-file",
-            str(output),
+            output.name,
         ],
         cwd=source,
         env=os.environ | {"UV_OFFLINE": "1", "UV_NO_CONFIG": "1"},
@@ -2109,37 +2109,39 @@ def test_windows_portable_requirements_export_uses_the_captured_commit(
         capture_output=True,
         timeout=45,
     )
-    expected = output.read_bytes()
-    output.unlink()
+    expected = (source / output.name).read_bytes()
     # Exporting from the live checkout would now fail to parse the lock.
     (source / "uv.lock").write_text("corrupt live lock", encoding="utf-8")
 
-    owner = repo_root / "tools/windows_portable/portable_runtime.py"
-    subprocess.run(
-        [
-            sys.executable,
-            "-B",
-            "-I",
-            "-S",
-            "-c",
-            (
-                "import runpy, sys; from pathlib import Path; "
-                "export = runpy.run_path(sys.argv[1])['export']; "
-                "export(Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]))"
-            ),
-            str(owner),
-            str(source),
-            captured,
-            str(output),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=45,
-    )
-
     assert b"vsview==0.14.0" in expected
-    assert output.read_bytes() == expected
+    second_output = tmp_path / "another-output" / output.name
+    second_output.parent.mkdir()
+    for destination in (output, second_output):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-I",
+                "-S",
+                "-c",
+                (
+                    "import runpy, sys; from pathlib import Path; "
+                    "export = runpy.run_path(sys.argv[1])['export']; "
+                    "export(Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]))"
+                ),
+                str(repo_root / "tools/windows_portable/portable_runtime.py"),
+                str(source),
+                captured,
+                str(destination),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+
+        assert result.returncode == 0, _normalized_process_output(result)
+        assert destination.read_bytes() == expected
 
 
 @pytest.mark.parametrize("field", ["bytes", "source_bytes", "build_source_bytes"])
