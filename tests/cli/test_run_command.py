@@ -1,10 +1,12 @@
 import json
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from typing import NoReturn, cast
 
 import pytest
 import typer
+from rich.console import Console
 
 from frame_compare.cli.errors import ExitCode
 from frame_compare.cli.run_command import (
@@ -27,7 +29,7 @@ from frame_compare.config.schema import (
 )
 from frame_compare.config.schema_enums import TonemapSpeed
 from frame_compare.errors import PathEscapesRootError
-from frame_compare.orchestration import RunResult
+from frame_compare.orchestration import RunDependencies, RunRequest, RunResult
 from frame_compare.orchestration.run_inputs import acquire_run_config, resolve_run_workspace
 
 from .run_command_test_support import (
@@ -69,6 +71,32 @@ def test_build_run_request_from_cli_maps_all_runtime_options(tmp_path: Path) -> 
     assert request.skip_metadata and request.json_output and request.no_color
     assert request.quiet and request.verbose
     assert request.inputs.config.slowpics.auto_upload is False
+
+
+def test_interruption_summary_uses_injected_stderr_console() -> None:
+    class InterruptingRunner(RecordingRunner):
+        def run(self, request: RunRequest, dependencies: RunDependencies | None = None) -> NoReturn:
+            raise KeyboardInterrupt
+
+    stderr_sink = StringIO()
+    deps = _deps(
+        DepsOptions(
+            runner=InterruptingRunner(),
+            load_config=lambda *_args, **_kwargs: get_default_config(),
+        )
+    )
+
+    def console_factory(*, stderr: bool, no_color: bool) -> Console:
+        return Console(file=stderr_sink if stderr else StringIO(), no_color=no_color)
+
+    with pytest.raises(typer.Exit) as exc_info:
+        handle_run(
+            replace(_base_args(), quiet=False, no_color=True),
+            replace(deps, console_factory=console_factory),
+        )
+
+    assert exc_info.value.exit_code == ExitCode.INTERRUPTED
+    assert stderr_sink.getvalue().strip() == "! Interrupted"
 
 
 @pytest.mark.parametrize(

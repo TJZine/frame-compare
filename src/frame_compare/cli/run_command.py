@@ -9,7 +9,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, override
+from typing import TYPE_CHECKING, Protocol
 
 import structlog
 import typer
@@ -52,7 +52,6 @@ from frame_compare.utils.terminal_theme import (
     ACCENT,
     format_exclusion_duration,
     glyphs_for_console,
-    human_console,
     print_with_paths,
 )
 
@@ -90,11 +89,9 @@ class ConsoleFactory(Protocol):
     def __call__(self, *, stderr: bool, no_color: bool) -> Console: ...
 
 
-class _InterruptionConsole(Console):
-    @override
-    def on_broken_pipe(self) -> None:
-        # Rich's default hook redirects process stdout even for a stderr console.
-        raise BrokenPipeError
+def _raise_broken_pipe() -> None:
+    # Rich's default hook redirects process stdout even for a stderr console.
+    raise BrokenPipeError
 
 
 class ConfigureLoggingFn(Protocol):
@@ -368,13 +365,11 @@ def handle_run(args: RunCliRawArgs, deps: RunCommandDeps) -> None:
             interrupted is not None or isinstance(error, KeyboardInterrupt)
         ):
             with suppress(KeyboardInterrupt, OSError):
-                print_interruption(
-                    human_console(
-                        stderr=True, no_color=effective_no_color, console_type=_InterruptionConsole
-                    ),
-                    interrupted,
-                    root=args.resolved_root,
+                interruption_console = deps.console_factory(
+                    stderr=True, no_color=effective_no_color
                 )
+                interruption_console.on_broken_pipe = _raise_broken_pipe
+                print_interruption(interruption_console, interrupted, root=args.resolved_root)
         raise typer.Exit(code=int(ExitCode.INTERRUPTED)) from None
     except Exception as error:
         if failure_diagnostics is None:
