@@ -3,6 +3,7 @@
 from datetime import datetime
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 import pytest
 
@@ -117,6 +118,16 @@ def test_reserve_run_folder_keeps_sources_distinct_after_sanitizing(
     assert result.path == tmp_path / name
     assert result.path.is_dir()
     assert result.naming_source == "filename_stems"
+
+
+def test_reserve_run_folder_keeps_sources_distinct_after_reserved_name_rewrite(
+    tmp_path: Path,
+) -> None:
+    with patch.object(Path, "mkdir", autospec=True) as mkdir:
+        result = reserve_run_folder(tmp_path, _explicit("CON.x", "A.B", "A B"), now=_NOW)
+
+    assert result.path == tmp_path / "CON x, Comparison 1 A B, Comparison 2 A B run"
+    mkdir.assert_called_once_with(result.path, exist_ok=False)
 
 
 def test_reserve_run_folder_counts_role_label_omitted_for_length(tmp_path: Path) -> None:

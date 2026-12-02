@@ -59,14 +59,6 @@ def _token_prefix(value: str, limit: int) -> str:
     return value[:boundary].rstrip(_TOKEN_SEPARATORS) if boundary >= 0 else ""
 
 
-def _avoid_windows_reserved_filename(name: str, limit: int) -> str:
-    if ntpath.isreserved(name):
-        safe_name = _clean_folder_text(f"{name.replace('.', ' ')} run")
-        safe_name = _token_prefix(safe_name, limit)
-        return safe_name if safe_name and not ntpath.isreserved(safe_name) else _UNNAMED_RUN_BASE
-    return name
-
-
 def _folder_title(
     sources: Sequence[ShortNameSource], tmdb_metadata: TmdbMetadata | None
 ) -> tuple[str, RunFolderNamingSource]:
@@ -136,16 +128,22 @@ def reserve_run_folder(
         label_tokens = _STEM_WORDS.findall(label.casefold())
         if label_tokens and set(label_tokens).issubset(title_tokens):
             cleaned_labels[index] = ""
-    labels = unique_presentation_names(
-        [label or roles[index] for index, label in enumerate(cleaned_labels)],
-        roles=roles,
-        role_separator=" ",
-    )
+    labels = [label or role for label, role in zip(cleaned_labels, roles, strict=True)]
+    distinct_labels = unique_presentation_names(labels, roles=roles, role_separator=" ")
 
     def _candidate_name(suffix: str = "") -> str:
         limit = _MAX_FOLDER_NAME_LENGTH - len(suffix)
-        name = _fit_folder_name(title, labels, limit)
-        return _avoid_windows_reserved_filename(name, limit) + suffix
+        name = _fit_folder_name(title, distinct_labels, limit)
+        if ntpath.isreserved(name):
+            safe_title = _clean_folder_text(title.replace(".", " "))
+            safe_labels = unique_presentation_names(
+                [_clean_folder_text(label.replace(".", " ")) for label in labels],
+                roles=roles,
+                role_separator=" ",
+            )
+            run_suffix = " run"
+            name = _fit_folder_name(safe_title, safe_labels, limit - len(run_suffix)) + run_suffix
+        return name + suffix
 
     base_name = _candidate_name()
 
