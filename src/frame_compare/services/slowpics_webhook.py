@@ -11,7 +11,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
-from threading import Lock
 
 import httpx
 
@@ -34,8 +33,6 @@ WEBHOOK_VALIDATION_WARNING = RunWarning(
 )
 
 _WEBHOOK_DELIVERY = ContextVar[bool]("webhook_delivery", default=False)
-_TRANSPORT_LOG_FILTER_LOCK = Lock()
-_transport_log_filter_installed = False
 
 
 class WebhookFailureKind(StrEnum):
@@ -90,29 +87,22 @@ def _validate_webhook_url(webhook_url: str) -> httpx.URL | None:
         return None
 
 
-class _WebhookTransportLogFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        return not _WEBHOOK_DELIVERY.get()
+def _allow_transport_log(_record: logging.LogRecord) -> bool:
+    return not _WEBHOOK_DELIVERY.get()
 
 
 def _install_transport_log_filter() -> None:
-    global _transport_log_filter_installed
-    with _TRANSPORT_LOG_FILTER_LOCK:
-        if _transport_log_filter_installed:
-            return
-        log_filter = _WebhookTransportLogFilter()
-        # Logger filters run only on the emitting logger. HTTP Core traces raw
-        # headers on these child loggers before HTTPX runs its response hooks.
-        for name in (
-            "httpx",
-            "httpcore.connection",
-            "httpcore.http11",
-            "httpcore.http2",
-            "httpcore.proxy",
-            "httpcore.socks",
-        ):
-            logging.getLogger(name).addFilter(log_filter)
-        _transport_log_filter_installed = True
+    # Logger filters run only on the emitting logger. HTTP Core traces raw
+    # headers on these child loggers before HTTPX runs its response hooks.
+    for name in (
+        "httpx",
+        "httpcore.connection",
+        "httpcore.http11",
+        "httpcore.http2",
+        "httpcore.proxy",
+        "httpcore.socks",
+    ):
+        logging.getLogger(name).addFilter(_allow_transport_log)
 
 
 @contextmanager
