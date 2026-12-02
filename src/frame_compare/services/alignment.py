@@ -860,8 +860,11 @@ async def _await_audio_computation(
         asyncio.to_thread(compute),
         name="alignment-audio-computation",
     )
+    computation_succeeded = False
     try:
-        return await asyncio.shield(worker)
+        result = await asyncio.shield(worker)
+        computation_succeeded = True
+        return result
     except asyncio.CancelledError:
         cancellation.set()
         while not worker.done():
@@ -875,7 +878,12 @@ async def _await_audio_computation(
         raise
     finally:
         if stage_active and progress is not None:
-            progress.complete_phase(retain=False)
+            try:
+                progress.complete_phase(retain=False)
+            except BaseException:
+                # Preserve the failure already propagating from the computation.
+                if computation_succeeded:
+                    raise
 
 
 def _record_alignment_progress(

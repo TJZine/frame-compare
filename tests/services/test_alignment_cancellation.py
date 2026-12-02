@@ -19,7 +19,12 @@ import numpy as np
 import pytest
 
 from frame_compare.orchestration import execution
-from frame_compare.orchestration.execution_types import ExecutionState, FramePlanPhaseOutput
+from frame_compare.orchestration.execution_types import (
+    ExecutionState,
+    FramePlanPhaseOutput,
+    RenderArtifacts,
+    RenderPhaseOutput,
+)
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.services import alignment, alignment_audio
 from frame_compare.services.alignment_audio import (
@@ -42,6 +47,7 @@ from frame_compare.services.errors import (
 )
 from frame_compare.services.types import AlignmentConfig
 from frame_compare.utils.progress import NullProgressReporter
+from frame_compare.utils.run_warnings import RunWarning
 from frame_compare.utils.subproc import SubprocessCleanupError
 from tests.orchestration.phase_task_helpers import _clip, _context, prep_for_context
 from tests.run_request_support import make_run_request
@@ -248,39 +254,64 @@ async def test_worker_error_racing_outer_cancellation_does_not_replace_cancellat
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("cancel", [False, True], ids=["probe-failure", "during-cancellation"])
+@pytest.mark.parametrize(
+    ("probe_fails", "progress_fails", "cancel"),
+    [
+        pytest.param(True, False, False, id="probe-failure"),
+        pytest.param(True, False, True, id="during-cancellation"),
+        pytest.param(True, True, False, id="probe-and-progress-failure"),
+        pytest.param(True, True, True, id="probe-and-progress-failure-during-cancellation"),
+        pytest.param(False, True, False, id="progress-failure-after-success"),
+    ],
+)
 async def test_alignment_probe_cleanup_failure_stops_optional_alignment(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    probe_fails: bool,
+    progress_fails: bool,
     cancel: bool,
 ) -> None:
     comparison = tmp_path / "comparison_videos" / "encode.mkv"
     ctx = _context(tmp_path, comparisons=[_clip(comparison, label="Encode")])
     comparison.touch()
     ctx.config.audio_alignment.use_vsview = False
+    ctx.config.audio_alignment.reference_stream = None
+    ctx.config.audio_alignment.comparison_streams = {}
+    nested_progress = MagicMock(spec=NullProgressReporter)
+    progress_error = OSError("could not complete nested progress")
+    if progress_fails:
+        nested_progress.complete_phase.side_effect = progress_error
+    ctx.reporter = nested_progress
     state = ExecutionState()
     steps = execution.RunSteps(
         reporter=NullProgressReporter(), state=state, monotonic_timer=time.monotonic
     )
-    request = make_run_request(root=tmp_path, config=ctx.config, skip_analysis=True)
+    request = make_run_request(
+        root=tmp_path, config=ctx.config, skip_analysis=True, skip_metadata=True
+    )
     prep = prep_for_context(ctx, state)
     deps = RunDependencies()
     started = threading.Event()
     cleanup_release = threading.Event()
     subprocess_error = SubprocessCleanupError("child wait failed")
 
-    def fail_probe_cleanup(argv: list[str], **_kwargs: object) -> None:
+    def probe(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         assert "-read_intervals" not in argv
         started.set()
         if cancel:
             assert cleanup_release.wait(timeout=5)
-        raise subprocess_error
+        if probe_fails:
+            raise subprocess_error
+        # A valid stream with no duration ends the computation without decoding.
+        return subprocess.CompletedProcess(
+            argv, 0, b'{"streams":[{"index":0,"codec_type":"audio"}]}', b""
+        )
 
-    monkeypatch.setattr(alignment_audio, "run_subprocess", fail_probe_cleanup)
+    monkeypatch.setattr(alignment_audio, "run_subprocess", probe)
     monkeypatch.setattr(
         execution, "select_initial_frame_plan", lambda *_a, **_kw: FramePlanPhaseOutput([0])
     )
-    render = MagicMock()
+    render = MagicMock(return_value=RenderPhaseOutput(RenderArtifacts((), None)))
     monkeypatch.setattr(execution, "run_render_phase", render)
     diagnostics = MagicMock()
     review = MagicMock()
@@ -309,13 +340,20 @@ async def test_alignment_probe_cleanup_failure_stops_optional_alignment(
         finally:
             cleanup_release.set()
 
-    with pytest.raises(AudioAlignmentCleanupError) as caught:
-        await task
+    if probe_fails:
+        with pytest.raises(AudioAlignmentCleanupError) as caught:
+            await task
 
-    assert caught.value.category == "cleanup_failed"
-    assert caught.value.stage == "audio_probe"
-    assert isinstance(caught.value.__cause__, SubprocessCleanupError)
-    render.assert_not_called()
+        assert caught.value.category == "cleanup_failed"
+        assert caught.value.stage == "audio_probe"
+        assert caught.value.__cause__ is subprocess_error
+        render.assert_not_called()
+    else:
+        await task
+        assert state.warnings == [RunWarning("alignment", "warning", f"align: {progress_error}")]
+        render.assert_called_once()
+
+    nested_progress.complete_phase.assert_called_once_with(retain=False)
     diagnostics.assert_not_called()
     review.assert_not_called()
     cache_write.assert_not_called()
