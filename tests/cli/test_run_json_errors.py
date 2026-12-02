@@ -2,7 +2,7 @@ import json
 import os
 import subprocess
 import sys
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 import pytest
 from pytest import MonkeyPatch
@@ -11,7 +11,6 @@ from frame_compare.analysis.errors import ExclusionRecoverySelectionError
 from frame_compare.cli.entry import app
 from frame_compare.cli.errors import ExitCode, format_error_json, get_exit_code
 from frame_compare.config.errors import ConfigNotFoundError, ConfigParseError
-from frame_compare.config.loader import load_config
 from frame_compare.errors import ErrorContext, FrameCompareError
 from frame_compare.orchestration import RunDependencies, RunRequest, RunResult
 
@@ -90,22 +89,14 @@ def test_run_json_rejects_external_config_before_load_write_or_runner(
 
 
 @pytest.mark.parametrize("options", [[], ["--json"]], ids=["human", "json"])
-@pytest.mark.parametrize("windows_path", [False, True], ids=["native", "windows-brackets"])
 def test_run_invalid_override_names_selected_config(
-    options: list[str], windows_path: bool, monkeypatch: MonkeyPatch, tmp_path: Path
+    options: list[str], monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
-    with isolated_cli_filesystem(tmp_path, monkeypatch):
-        config_path = Path("custom.toml")
+    with isolated_cli_filesystem(tmp_path, monkeypatch) as root:
+        config_path = root / "[BD]" / "custom.toml"
+        config_path.parent.mkdir()
         config_path.write_text(MINIMAL_CONFIG, encoding="utf-8")
         selected = config_path.resolve()
-        if windows_path:
-            config = load_config(selected)
-            selected = Path(str(PureWindowsPath(r"C:\x\[BD]\custom.toml")))
-            monkeypatch.setattr(
-                "frame_compare.orchestration.run_inputs.resolve_selected_config_path",
-                lambda *_args: selected,
-            )
-            monkeypatch.setattr("frame_compare.cli.entry.load_config", lambda *_args: config)
         result = runner.invoke(
             app,
             ["run", "--config", str(config_path), "--tm-target", "99", "--no-color", *options],
