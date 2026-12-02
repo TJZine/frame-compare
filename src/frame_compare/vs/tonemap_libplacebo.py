@@ -125,6 +125,7 @@ def apply_libplacebo(
     hdr_metadata: HDRMetadata | None = None,
     *,
     still_image: bool = False,
+    verified_identity: tonemap_runtime.LibplaceboPluginIdentity | None = None,
 ) -> TonemapResult | TonemapFallbackCause:
     """Apply tonemapping using libplacebo."""
     import vapoursynth as vs
@@ -163,7 +164,7 @@ def apply_libplacebo(
         clip = (
             core.placebo.Tonemap(clip, **tm_kwargs)
             if still_image and not settings.dynamic_peak_detection
-            else _still_frame_tonemap(clip, core, tm_kwargs)
+            else _still_frame_tonemap(clip, core, tm_kwargs, verified_identity=verified_identity)
             if still_image
             else core.placebo.Tonemap(clip, **tm_kwargs)
         )
@@ -205,7 +206,11 @@ def apply_libplacebo(
 
 
 def _still_frame_tonemap(
-    clip: vs.VideoNode, core: vs.Core, kwargs: dict[str, object]
+    clip: vs.VideoNode,
+    core: vs.Core,
+    kwargs: dict[str, object],
+    *,
+    verified_identity: tonemap_runtime.LibplaceboPluginIdentity | None,
 ) -> vs.VideoNode:
     """Use verified experimental reuse only for its admitted native input class."""
     if tonemap_runtime.experimental_native_stills_enabled():
@@ -227,13 +232,16 @@ def _still_frame_tonemap(
             and kwargs.get("dst_csp") == 0
             and "dovi_el" not in kwargs
         )
-        identity = tonemap_runtime.experimental_native_still_plugin(core) if admitted else None
-        if identity is not None:
+        if (
+            admitted
+            and verified_identity is not None
+            and verified_identity == tonemap_runtime.experimental_native_still_plugin(core)
+        ):
             log.debug(
                 "native_still_backend_selected",
                 backend="experimental_independent",
-                plugin_path=identity.path,
-                plugin_sha256=identity.sha256,
+                plugin_path=verified_identity.path,
+                plugin_sha256=verified_identity.sha256,
             )
             return core.placebo.Tonemap(clip, **kwargs, independent=1)
         log.debug(

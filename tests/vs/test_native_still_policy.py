@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from threading import Barrier, Event
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
@@ -15,7 +17,7 @@ import pytest
 import vapoursynth as vs
 
 from frame_compare.config.schema_enums import TonemapSpeed
-from frame_compare.vs import tonemap_libplacebo, tonemap_runtime
+from frame_compare.vs import tonemap, tonemap_libplacebo, tonemap_runtime
 from frame_compare.vs.errors import TonemapError
 from frame_compare.vs.types import HDRMetadata, LibplaceboTonemap, TonemapResult, TonemapSettings
 
@@ -137,6 +139,7 @@ def test_still_routing_preserves_supported_fresh_path_and_native_kwargs(
 ) -> None:
     core = _reviewed_plugin(tmp_path, monkeypatch)
     monkeypatch.setenv("FRAME_COMPARE_EXPERIMENTAL_NATIVE_STILLS", "1")
+    verified_identity = tonemap_runtime.experimental_native_still_plugin(core)
     clip = _rgb48()
     kwargs: dict[str, object] = {
         "src_csp": 1,
@@ -173,7 +176,10 @@ def test_still_routing_preserves_supported_fresh_path_and_native_kwargs(
     legacy = Mock(return_value=SimpleNamespace(result="fresh"))
     monkeypatch.setattr(tonemap_libplacebo, "_independent_frame_tonemap", legacy)
     result = tonemap_libplacebo._still_frame_tonemap(
-        cast("vs.VideoNode", clip), cast("vs.Core", core), kwargs
+        cast("vs.VideoNode", clip),
+        cast("vs.Core", core),
+        kwargs,
+        verified_identity=verified_identity,
     )
     assert kwargs == original_kwargs
     if case == "admitted_rpu":
@@ -196,7 +202,10 @@ def test_native_constructor_failure_is_not_retried_as_fresh(
     monkeypatch.setattr(tonemap_libplacebo, "_independent_frame_tonemap", legacy)
     with pytest.raises(RuntimeError, match="native constructor"):
         tonemap_libplacebo._still_frame_tonemap(
-            cast("vs.VideoNode", _rgb48()), cast("vs.Core", core), {"src_csp": 1, "dst_csp": 0}
+            cast("vs.VideoNode", _rgb48()),
+            cast("vs.Core", core),
+            {"src_csp": 1, "dst_csp": 0},
+            verified_identity=tonemap_runtime.experimental_native_still_plugin(core),
         )
     assert core.placebo.Tonemap.call_count == 1
     legacy.assert_not_called()
@@ -251,6 +260,80 @@ def test_safety_cache_does_not_authorize_a_different_loaded_plugin(
     assert not tonemap_runtime.libplacebo_runtime_usable(state, probe, plugin_identity=second)
     assert tonemap_runtime.libplacebo_runtime_usable(state, probe)
     assert probe.call_count == 3
+
+
+def test_concurrent_safety_probes_publish_their_own_identity() -> None:
+    state = tonemap_runtime.LibplaceboRuntimeState()
+    first = tonemap_runtime.LibplaceboPluginIdentity("first.dll", "a" * 64)
+    second = tonemap_runtime.LibplaceboPluginIdentity("second.dll", "b" * 64)
+    first_started = Event()
+    both_started = Barrier(2)
+    second_published = Event()
+
+    def first_probe() -> bool:
+        first_started.set()
+        both_started.wait(timeout=5)
+        assert second_published.wait(timeout=5)
+        return True
+
+    def second_probe() -> bool:
+        both_started.wait(timeout=5)
+        return False
+
+    cached_probe = tonemap_runtime.cached_libplacebo_runtime_probe
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(cached_probe, state, first_probe, plugin_identity=first)
+        assert first_started.wait(timeout=5)
+        try:
+            other = pool.submit(cached_probe, state, second_probe, plugin_identity=second)
+            assert other.result(timeout=5) is False
+        finally:
+            second_published.set()
+        assert pending.result(timeout=5) is True
+
+    assert not cached_probe(state, lambda: False, plugin_identity=second)
+
+
+@pytest.mark.parametrize("receipt_case", ["matching", "wrong_hash", "wrong_path"])
+def test_runtime_override_requires_matching_receipt_for_independent_stills(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, receipt_case: str
+) -> None:
+    core = _reviewed_plugin(tmp_path, monkeypatch)
+    identity = tonemap_runtime.experimental_native_still_plugin(core)
+    assert identity is not None
+    receipt = {"path": identity.path, "sha256": identity.sha256}
+    if receipt_case == "wrong_hash":
+        receipt["sha256"] = "b" * 64
+    elif receipt_case == "wrong_path":
+        receipt["path"] = str(tmp_path / "stock.dll")
+    child = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(receipt).encode(), b""))
+    monkeypatch.setattr(tonemap_runtime, "run_subprocess", child)
+    monkeypatch.setenv("FRAME_COMPARE_EXPERIMENTAL_NATIVE_STILLS", "1")
+    monkeypatch.setenv("FRAME_COMPARE_REQUIRE_LIBPLACEBO", "1")
+    monkeypatch.setattr(vs, "core", core)
+    monkeypatch.setattr(tonemap.env, "detect_plugins", lambda _core: {"libplacebo": True})
+
+    clip = Mock(width=64, height=32, format=_rgb48().format)
+    clip.get_frame.return_value.props = {"_Transfer": 16, "_Primaries": 9}
+    clip.std.SetFrameProps.return_value = clip
+    clip.std.Expr.return_value = clip
+    clip.std.RemoveFrameProps.return_value = clip
+    clip.resize.Point.return_value = clip
+    core.placebo.Tonemap.return_value = clip
+    fresh = Mock(return_value=clip)
+    monkeypatch.setattr(tonemap_libplacebo, "_independent_frame_tonemap", fresh)
+
+    result = tonemap.apply_tonemap(clip, TonemapSettings(), still_image=True)
+
+    assert result.applied is not None
+    if receipt_case == "matching":
+        core.placebo.Tonemap.assert_called_once()
+        assert core.placebo.Tonemap.call_args.kwargs["independent"] == 1
+        fresh.assert_not_called()
+    else:
+        core.placebo.Tonemap.assert_not_called()
+        fresh.assert_called_once()
+    child.assert_called_once()
 
 
 @pytest.mark.parametrize(

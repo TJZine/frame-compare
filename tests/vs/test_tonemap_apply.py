@@ -27,7 +27,7 @@ def test_apply_tonemap_uses_libplacebo_when_available(
 
         mock_runtime_usable.assert_called_once_with()
         mock_libplacebo.assert_called_once_with(
-            mock_clip, settings, mock_core, None, still_image=False
+            mock_clip, settings, mock_core, None, still_image=False, verified_identity=None
         )
         mock_fallback.assert_not_called()
 

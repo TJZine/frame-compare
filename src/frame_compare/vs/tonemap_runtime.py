@@ -70,8 +70,7 @@ class LibplaceboPluginIdentity:
 class LibplaceboRuntimeState:
     """Process-owned safety result, keyed when an experimental plugin is selected."""
 
-    probe_result: bool | None = None
-    plugin_identity: LibplaceboPluginIdentity | None = None
+    entry: tuple[LibplaceboPluginIdentity | None, bool] | None = None
 
 
 def experimental_native_stills_enabled() -> bool:
@@ -270,14 +269,11 @@ def cached_libplacebo_runtime_probe(
     plugin_identity: LibplaceboPluginIdentity | None = None,
 ) -> bool:
     """Cache safety for the corresponding loaded plugin; never retain its nodes."""
-    if state.plugin_identity != plugin_identity:
-        state.probe_result = None
-        state.plugin_identity = plugin_identity
-    cached_result = state.probe_result
-    if cached_result is not None:
-        return cached_result
+    entry = state.entry
+    if entry is not None and entry[0] == plugin_identity:
+        return entry[1]
     probe_result = probe()
-    state.probe_result = probe_result
+    state.entry = (plugin_identity, probe_result)
     return probe_result
 
 

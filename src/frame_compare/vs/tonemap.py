@@ -20,20 +20,11 @@ if TYPE_CHECKING:
     import vapoursynth as vs
 
 _LIBPLACEBO_RUNTIME_STATE = tonemap_runtime.LibplaceboRuntimeState()
+_NATIVE_STILL_RUNTIME_STATE = tonemap_runtime.LibplaceboRuntimeState()
 
 
 def _libplacebo_runtime_usable() -> bool:
     """Return whether libplacebo is safe to call in this process."""
-    if tonemap_runtime.experimental_native_stills_enabled():
-        import vapoursynth as vs
-
-        identity = tonemap_runtime.experimental_native_still_plugin(vs.core)
-        if identity is not None:
-            return tonemap_runtime.libplacebo_runtime_usable(
-                _LIBPLACEBO_RUNTIME_STATE,
-                partial(tonemap_runtime.probe_libplacebo_runtime, plugin_identity=identity),
-                plugin_identity=identity,
-            )
     return tonemap_runtime.libplacebo_runtime_usable(
         _LIBPLACEBO_RUNTIME_STATE,
         tonemap_runtime.probe_libplacebo_runtime,
@@ -52,7 +43,7 @@ def apply_tonemap(
         return TonemapResult(clip, None)
     raise_if_cancelling()
     tonemap_conversion.validate_target_nits(settings)
-    tonemap_runtime.experimental_native_stills_enabled()
+    experimental_stills = tonemap_runtime.experimental_native_stills_enabled()
 
     import vapoursynth as vs
 
@@ -67,8 +58,23 @@ def apply_tonemap(
         cause = TonemapFallbackCause.RUNTIME_UNUSABLE
     else:
         raise_if_cancelling()
+        verified_identity = None
+        if experimental_stills and still_image and settings.dynamic_peak_detection:
+            identity = tonemap_runtime.experimental_native_still_plugin(core)
+            if identity is not None and tonemap_runtime.cached_libplacebo_runtime_probe(
+                _NATIVE_STILL_RUNTIME_STATE,
+                partial(tonemap_runtime.probe_libplacebo_runtime, plugin_identity=identity),
+                plugin_identity=identity,
+            ):
+                verified_identity = identity
+            raise_if_cancelling()
         result = tonemap_libplacebo.apply_libplacebo(
-            clip, settings, core, hdr_metadata, still_image=still_image
+            clip,
+            settings,
+            core,
+            hdr_metadata,
+            still_image=still_image,
+            verified_identity=verified_identity,
         )
         if isinstance(result, TonemapResult):
             return result
