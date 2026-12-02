@@ -1812,7 +1812,7 @@ def test_source_install_refuses_junction_aliases_into_previous_bundle(
 
 
 @pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
-@pytest.mark.parametrize("ownership", ["refuse", "borrow", "own"])
+@pytest.mark.parametrize("ownership", ["refuse", "borrow", "own", "own-pending"])
 def test_bundle_activation_coordinates_with_source_install_lock(
     tmp_path: Path, repo_root: Path, interpreter: str, ownership: str
 ) -> None:
@@ -1852,12 +1852,16 @@ def test_bundle_activation_coordinates_with_source_install_lock(
     bin_dir.mkdir()
     for name in names:
         (bin_dir / name).write_bytes(b"old shim")
+    marker = state / "source-migration.pending.json"
+    marker_bytes = b'{"folders": []}\r\n'
+    if ownership.endswith("-pending"):
+        marker.write_bytes(marker_bytes)
     before = _snapshot(bin_dir)
     result = _run(
         executable,
         r"""
 $held = $null
-if ($env:OWNERSHIP -ne 'own') {
+if ($env:OWNERSHIP -notlike 'own*') {
   $held = [IO.File]::Open($env:LOCK, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 }
 try {
@@ -1893,9 +1897,13 @@ try {
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert (
-        "owned-lock-released" if ownership == "own" else "borrowed-lock-retained"
+        "owned-lock-released" if ownership.startswith("own") else "borrowed-lock-retained"
     ) in result.stdout
-    if ownership != "refuse":
+    if ownership.endswith("-pending"):
+        assert marker.read_bytes() == marker_bytes
+        assert "A pending source migration must be repaired manually" in result.stdout
+        assert not (tmp_path / "published-pointer").exists()
+    elif ownership != "refuse":
         published = (tmp_path / "published-pointer").read_bytes()
         assert not published.startswith(b"\xef\xbb\xbf")
         assert "activation boundary reached" in result.stdout
