@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
-import httpcore
 import httpx
 import pytest
 
@@ -67,6 +67,43 @@ class UnreadableBody(httpx.AsyncByteStream):
         self.closed = True
 
 
+class LoopbackTransport(httpx.AsyncHTTPTransport):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        # Keep HTTPS URL validation in the delivery path and use plain HTTP on loopback.
+        return await super().handle_async_request(
+            httpx.Request(
+                request.method,
+                request.url.copy_with(scheme="http"),
+                headers=request.headers,
+                stream=request.stream,
+                extensions=request.extensions,
+            )
+        )
+
+
+@asynccontextmanager
+async def _serve_http(respond: Callable[[bytes], Awaitable[bytes]]) -> AsyncGenerator[str]:
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            async with asyncio.timeout(5):
+                request_line, *headers = (await reader.readuntil(b"\r\n\r\n")).split(b"\r\n")
+                for header in headers:
+                    name, _, value = header.partition(b":")
+                    if name.lower() == b"content-length":
+                        await reader.readexactly(int(value))
+                        break
+                writer.write(await respond(request_line.split()[1]))
+                await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    async with server:
+        (listener,) = server.sockets
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+
+
 async def test_success_posts_exact_payload_and_headers_without_reading_body() -> None:
     url = f"{_WEBHOOK_URL}/encoded%20space?mode=encoded%20space"
     body = UnreadableBody()
@@ -95,82 +132,96 @@ async def test_webhook_target_is_absent_from_http_logs(
     path_secret = "synthetic-path-credential"
     query_secret = "synthetic-query-credential"
     url = f"{_WEBHOOK_URL}/{path_secret}?token={query_secret}"
-    unrelated_url = "https://other.example.test/check"
     caplog.set_level(logging.DEBUG)
 
-    async def handle(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == url
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda _: httpx.Response(200))
-        ) as client:
-            await client.get(unrelated_url)
-        return httpx.Response(status)
-
-    result = await deliver_slowpics_webhook(
-        webhook_url=url,
-        slowpics_url=_SLOWPICS_URL,
-        transport=httpx.MockTransport(handle),
-    )
+    result = await WebhookProbe(httpx.Response(status)).deliver(url)
 
     assert result.success is (status == 204)
     for record in caplog.records:
         for secret in (path_secret, query_secret):
             assert secret not in record.getMessage()
             assert secret not in repr(vars(record))
-    assert any(
-        record.name == "httpx" and unrelated_url in record.getMessage() for record in caplog.records
-    )
 
 
+@pytest.mark.parametrize("relative", [True, False], ids=["relative", "absolute"])
 async def test_redirect_credentials_are_absent_from_httpcore_logs(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    relative: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
-    path = "/notify/synthetic-path-credential"
-    query = "token=synthetic-query-credential"
-    url = f"https://hooks.example.test{path}?{query}"
-    unrelated_transport = httpx.AsyncHTTPTransport()
-    monkeypatch.setattr(
-        unrelated_transport._pool,
-        "_network_backend",
-        httpcore.AsyncMockBackend([b"HTTP/1.1 204 No Content\r\nX-Test: unrelated\r\n\r\n"]),
-    )
+    path_secret = "synthetic-path-credential"
+    query_secret = "synthetic-query-credential"
+    target = f"/notify/{path_secret}?token={query_secret}"
+    location = path_secret if relative else f"https://redirect.example.test{target}"
 
-    class RedirectTransport(httpx.AsyncHTTPTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            async with httpx.AsyncClient(transport=unrelated_transport) as client:
-                unrelated = await client.get("https://other.example.test/check")
-                assert unrelated.status_code == 204
-            return await super().handle_async_request(request)
+    async def respond(request_target: bytes) -> bytes:
+        assert request_target == target.encode()
+        return f"HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n".encode()
 
-    transport = RedirectTransport()
-    # Stub only the network stream so HTTP Core parses and traces the raw headers.
-    monkeypatch.setattr(
-        transport._pool,
-        "_network_backend",
-        httpcore.AsyncMockBackend(
-            [
-                f"HTTP/1.1 302 Found\r\nLocation: {path}?{query}\r\nContent-Length: 0\r\n\r\n".encode()
-            ]
-        ),
-    )
     caplog.set_level(logging.DEBUG)
-
-    result = await deliver_slowpics_webhook(
-        webhook_url=url, slowpics_url=_SLOWPICS_URL, transport=transport
-    )
+    async with _serve_http(respond) as origin:
+        result = await deliver_slowpics_webhook(
+            webhook_url=f"{origin.replace('http:', 'https:')}{target}",
+            slowpics_url=_SLOWPICS_URL,
+            transport=LoopbackTransport(),
+        )
 
     assert result.failure_kind == WebhookFailureKind.HTTP_STATUS
     assert result.status_code == 302
-    assert any(
-        record.name == "httpcore.http11"
-        and record.levelno == logging.DEBUG
-        and "unrelated" in record.getMessage()
-        for record in caplog.records
-    )
     for record in caplog.records:
-        for secret in ("synthetic-path-credential", "synthetic-query-credential"):
+        for secret in (path_secret, query_secret):
             assert secret not in record.getMessage()
             assert secret not in repr(vars(record))
+
+
+async def test_unrelated_http_logs_during_and_after_webhook_delivery(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    webhook_received = asyncio.Event()
+    concurrent_request_finished = asyncio.Event()
+
+    async def respond(target: bytes) -> bytes:
+        if target == b"/notify?1":
+            webhook_received.set()
+            await concurrent_request_finished.wait()
+            return b"HTTP/1.1 204 No Content\r\n\r\n"
+        assert target in (b"/during", b"/after")
+        return b"HTTP/1.1 204 No Content\r\nX-Test: " + target + b"\r\n\r\n"
+
+    def assert_request_logged(url: str, marker: str) -> None:
+        assert any(
+            record.name == "httpx" and url in record.getMessage() for record in caplog.records
+        )
+        assert any(
+            record.name == "httpcore.http11"
+            and record.levelno == logging.DEBUG
+            and f"(b'X-Test', b'{marker}')" in record.getMessage()
+            for record in caplog.records
+        ), f"Missing HTTP Core response trace for {marker}"
+
+    async def request_during_delivery(client: httpx.AsyncClient, url: str) -> None:
+        await webhook_received.wait()
+        response = await client.get(url)
+        assert response.status_code == 204
+        concurrent_request_finished.set()
+
+    caplog.set_level(logging.DEBUG)
+    async with (
+        asyncio.timeout(5),
+        _serve_http(respond) as origin,
+        httpx.AsyncClient(trust_env=False) as client,
+    ):
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(request_during_delivery(client, f"{origin}/during"))
+            result = await deliver_slowpics_webhook(
+                webhook_url=f"{origin.replace('http:', 'https:')}/notify?1",
+                slowpics_url=_SLOWPICS_URL,
+                transport=LoopbackTransport(),
+            )
+        assert result.success
+        assert_request_logged(f"{origin}/during", "/during")
+
+        response = await client.get(f"{origin}/after")
+        assert response.status_code == 204
+        assert_request_logged(f"{origin}/after", "/after")
 
 
 @pytest.mark.parametrize(

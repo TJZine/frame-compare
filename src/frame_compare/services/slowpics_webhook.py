@@ -8,8 +8,10 @@ import logging
 import ssl
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
+from threading import Lock
 
 import httpx
 
@@ -30,6 +32,10 @@ WEBHOOK_VALIDATION_WARNING = RunWarning(
     "slow.pics webhook: delivery skipped",
     "because the configured webhook URL is not an HTTPS URL",
 )
+
+_WEBHOOK_DELIVERY = ContextVar[bool]("webhook_delivery", default=False)
+_TRANSPORT_LOG_FILTER_LOCK = Lock()
+_transport_log_filter_installed = False
 
 
 class WebhookFailureKind(StrEnum):
@@ -81,39 +87,38 @@ def _validate_webhook_url(webhook_url: str) -> httpx.URL | None:
         return None
 
 
+class _WebhookTransportLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _WEBHOOK_DELIVERY.get()
+
+
+def _install_transport_log_filter() -> None:
+    global _transport_log_filter_installed
+    with _TRANSPORT_LOG_FILTER_LOCK:
+        if _transport_log_filter_installed:
+            return
+        log_filter = _WebhookTransportLogFilter()
+        # Logger filters run only on the emitting logger. HTTP Core traces raw
+        # headers on these child loggers before HTTPX runs its response hooks.
+        for name in (
+            "httpx",
+            "httpcore.connection",
+            "httpcore.http11",
+            "httpcore.http2",
+            "httpcore.proxy",
+            "httpcore.socks",
+        ):
+            logging.getLogger(name).addFilter(log_filter)
+        _transport_log_filter_installed = True
+
+
 @contextmanager
-def _hide_webhook_request_log(url: httpx.URL) -> Generator[None]:
-    # HTTPX logs the URL as an argument before running response hooks.
-    httpx_logger = logging.getLogger("httpx")
-    # HTTP Core traces raw headers on these child loggers before HTTPX sees them.
-    # Logger filters only run on the logger that creates the record.
-    httpcore_loggers = [
-        logging.getLogger(f"httpcore.{name}")
-        for name in ("connection", "http11", "http2", "proxy", "socks")
-    ]
-    raw_path, _, query = url.raw_path.decode("ascii").partition("?")
-    secrets = tuple(part for part in (str(url), raw_path, url.path, query) if part not in ("", "/"))
-
-    def keep_httpx_record(record: logging.LogRecord) -> bool:
-        args = record.args
-        return not isinstance(args, tuple) or not any(
-            isinstance(arg, httpx.URL) and arg == url for arg in args
-        )
-
-    def keep_httpcore_record(record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        args = repr(record.args)
-        return not any(secret in message or secret in args for secret in secrets)
-
+def _hide_webhook_request_log() -> Generator[None]:
+    token = _WEBHOOK_DELIVERY.set(True)
     try:
-        httpx_logger.addFilter(keep_httpx_record)
-        for logger in httpcore_loggers:
-            logger.addFilter(keep_httpcore_record)
         yield
     finally:
-        httpx_logger.removeFilter(keep_httpx_record)
-        for logger in httpcore_loggers:
-            logger.removeFilter(keep_httpcore_record)
+        _WEBHOOK_DELIVERY.reset(token)
 
 
 async def _discard_redirect_location(response: httpx.Response) -> None:
@@ -165,6 +170,7 @@ async def deliver_slowpics_webhook(
         return _failure_result(WebhookFailureKind.TRANSPORT)
 
     body = json.dumps({"content": slowpics_url}, separators=(",", ":")).encode("utf-8")
+    _install_transport_log_filter()
     async with httpx.AsyncClient(
         transport=transport,
         timeout=httpx.Timeout(WEBHOOK_TIMEOUT_SECONDS),
@@ -178,7 +184,7 @@ async def deliver_slowpics_webhook(
             can_retry = attempt + 1 < WEBHOOK_ATTEMPTS
             delay = 2.0**attempt
             try:
-                with _hide_webhook_request_log(url):
+                with _hide_webhook_request_log():
                     async with client.stream("POST", url, content=body) as response:
                         status = response.status_code
                         headers = response.headers
