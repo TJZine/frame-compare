@@ -274,8 +274,10 @@ unchanged.
   `open`; it does not migrate, replay, delete, rename, search, paginate, or fuzzy
   match runs.
 - Discovery inspects immediate child directories of the configured generated-data
-  root. Folders without a `run_result.toml` are omitted. Discovery skips the
-  shared `cache` directory and names containing control characters.
+  root. Real directories without a `run_result.toml` are omitted. Rejected
+  directory redirects are listed as `unavailable` because record presence cannot
+  be verified safely. Discovery skips the shared `cache` directory and names
+  containing control characters.
 - Valid V1 `run_result.toml` entries report `completed`,
   `completed_with_warnings`, or `failed`. Malformed or unsupported records report
   `unavailable`; each warning goes to stderr and does not hide other entries.

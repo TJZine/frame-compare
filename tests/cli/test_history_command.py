@@ -115,6 +115,22 @@ def _invoke(root: Path, args: list[str]):
     )
 
 
+def _make_directory_redirect(path: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        junction = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(path), str(target)],
+            capture_output=True,
+            check=False,
+        )
+        if junction.returncode:
+            pytest.skip("Could not create a Windows directory junction")
+        return
+    try:
+        path.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Directory symlinks are unavailable")
+
+
 def test_history_list_json_is_exact_allowlisted_object_without_inputs(tmp_path: Path) -> None:
     _setup(tmp_path)
 
@@ -251,6 +267,24 @@ def test_history_list_omits_recordless_folder(tmp_path: Path) -> None:
     payload = json.loads(result.stdout)
     assert [entry["name"] for entry in payload["runs"]] == ["Exact Run"]
     assert "Recordless" not in result.stderr
+
+
+def test_history_list_marks_recordless_redirect_unavailable(tmp_path: Path) -> None:
+    report = _setup(tmp_path)
+    target = tmp_path / "empty-target"
+    target.mkdir()
+    redirected = report.parent.with_name("Redirected Recordless")
+    _make_directory_redirect(redirected, target)
+
+    result = _invoke(tmp_path, ["list", "--json"])
+
+    assert result.exit_code == 0
+    entries = json.loads(result.stdout)["runs"]
+    assert [(entry["name"], entry["status"], entry["report_available"]) for entry in entries] == [
+        (report.parent.name, "completed", True),
+        (redirected.name, "unavailable", False),
+    ]
+    assert redirected.name in result.stderr
 
 
 def test_history_list_human_exposes_local_time_counts_and_status(tmp_path: Path) -> None:
@@ -409,7 +443,7 @@ def test_history_open_uses_exact_recorded_report(
         assert result.stdout[:2] in ("✓ ", "+ ")
 
 
-@pytest.mark.parametrize("redirected", ["report.html", "run_result.toml", "run junction"])
+@pytest.mark.parametrize("redirected", ["report.html", "run_result.toml", "run directory"])
 def test_history_refuses_redirected_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, redirected: str
 ) -> None:
@@ -417,17 +451,9 @@ def test_history_refuses_redirected_paths(
     report = _setup(root)
     run_dir = report.parent
     target = tmp_path / "copied-artifact"
-    if redirected == "run junction":
-        if sys.platform != "win32":
-            pytest.skip("Windows directory junctions are unavailable")
+    if redirected == "run directory":
         run_dir.rename(target)
-        junction = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(run_dir), str(target)],
-            capture_output=True,
-            check=False,
-        )
-        if junction.returncode:
-            pytest.skip("Could not create a Windows directory junction")
+        _make_directory_redirect(run_dir, target)
     else:
         artifact = run_dir / redirected
         artifact.rename(target)
@@ -452,8 +478,11 @@ def test_history_refuses_redirected_paths(
     assert _invoke(root, ["open", run_dir.name]).exit_code != 0
     assert opened == []
 
-    if redirected == "run junction":
-        run_dir.rmdir()
+    if redirected == "run directory":
+        if sys.platform == "win32":
+            run_dir.rmdir()
+        else:
+            run_dir.unlink()
         target.rename(run_dir)
     else:
         artifact = run_dir / redirected
