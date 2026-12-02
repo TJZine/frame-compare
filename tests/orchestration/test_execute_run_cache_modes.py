@@ -14,7 +14,7 @@ import pytest
 import frame_compare.analysis.cache_io as cache_io
 import frame_compare.analysis.metrics as metrics_owner
 import frame_compare.services.alignment_reuse_cache as alignment_reuse_cache
-from frame_compare.analysis.errors import MetricsCalculationError
+from frame_compare.analysis.errors import AnalysisCacheMissError, MetricsCalculationError
 from frame_compare.analysis.metric_identity import (
     metric_algorithm_id,
     metric_backend,
@@ -242,9 +242,9 @@ def test_execute_run_cache_only_requires_valid_metrics_after_prevalidation(
     reads: list[CacheLoadResult] = []
 
     def _load_then_invalidate(
-        cache_dir: Path, fingerprint: str, request: MetricCacheRequest
+        cache_dir: Path, fingerprint: str, request: MetricCacheRequest, *, config: AnalysisConfig
     ) -> CacheLoadResult:
-        result = load_cached_metrics(cache_dir, fingerprint, request)
+        result = load_cached_metrics(cache_dir, fingerprint, request, config=config)
         reads.append(result)
         if len(reads) == 1:
             assert result.success is True
@@ -719,8 +719,11 @@ enable = false
         asyncio.run(execute_run(request, deps=deps))
 
 
-def test_execute_run_rejects_misplaced_performance_cache_sample(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "defect", ["sample", "backend", "algorithm-id", "identity-json", "wrong-mode"]
+)
+def test_execute_run_refuses_invalid_performance_cache_and_repairs_in_normal_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, defect: str
 ) -> None:
     create_config(
         tmp_path,
@@ -743,19 +746,41 @@ def test_execute_run_rejects_misplaced_performance_cache_sample(
     (cache_path,) = cache_dir.glob("*.compframes")
     payload = json.loads(cache_path.read_text(encoding="utf-8"))
     assert payload["sampled_source_frames"] == [49]
-    payload["sampled_source_frames"] = [50]
+    if defect == "sample":
+        payload["sampled_source_frames"] = [50]
+    elif defect == "backend":
+        payload["metadata"]["metric_backend"] = "other_backend"
+    elif defect == "algorithm-id":
+        payload["metadata"]["algorithm_id"] = "other_algorithm"
+    elif defect == "identity-json":
+        payload["metadata"]["algorithm_identity_json"] = "{}"
+    else:
+        quality = config.analysis.model_copy(
+            update={"performance_mode": AnalysisPerformanceMode.QUALITY}
+        )
+        payload["metadata"].update(
+            frame_count=4,
+            performance_mode=quality.performance_mode.value,
+            algorithm_id=metric_algorithm_id(quality),
+            metric_backend=metric_backend(quality),
+            algorithm_identity_json=stable_metric_algorithm_identity_json(quality),
+        )
+        payload["luminance"] = [0.1] * 4
+        payload["motion"] = [0.2] * 4
+        payload["sampled_source_frames"] = None
     cache_path.write_text(json.dumps(payload), encoding="utf-8")
     rendered = install_fake_frame_render(monkeypatch)
     deps = RunDependencies(vs_loader=FakeVSLoader())
 
-    with pytest.raises(CacheCorruptionError) as exc:
+    expected_error = CacheCorruptionError if defect == "sample" else AnalysisCacheMissError
+    with pytest.raises(expected_error) as exc:
         asyncio.run(
             execute_run(
                 make_run_request(root=tmp_path, from_cache_only=True, skip_metadata=True),
                 deps=deps,
             )
         )
-    assert exc.value.context.code == "FC-4006"
+    assert exc.value.context.code == ("FC-4006" if defect == "sample" else "FC-4002")
     assert not set(generated.iterdir()) - {generated / "cache", generated / "clip_probe.toml"}
     assert rendered == []
 
@@ -784,6 +809,14 @@ def test_execute_run_rejects_misplaced_performance_cache_sample(
     assert [frame.frame_number for frame in rendered] == [49]
     repaired = json.loads(cache_path.read_text(encoding="utf-8"))
     assert repaired["sampled_source_frames"] == [49]
+    assert repaired["metadata"] == {
+        **payload["metadata"],
+        "frame_count": 1,
+        "performance_mode": "performance",
+        "metric_backend": metric_backend(config.analysis),
+        "algorithm_id": metric_algorithm_id(config.analysis),
+        "algorithm_identity_json": stable_metric_algorithm_identity_json(config.analysis),
+    }
 
 
 def test_execute_run_from_cache_only_fails_when_metrics_cache_version_mismatch(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from fractions import Fraction
 from functools import partial
 from pathlib import Path
@@ -17,6 +18,10 @@ from frame_compare.analysis.cache_io import (
     load_cached_metrics_for_request,
 )
 from frame_compare.analysis.errors import MetricsCalculationError
+from frame_compare.analysis.metric_identity import (
+    metric_algorithm_id,
+    stable_metric_algorithm_identity_json,
+)
 from frame_compare.analysis.metric_strategies import MetricComputationResult
 from frame_compare.analysis.metrics import calculate_metrics, slice_frame_metrics
 from frame_compare.analysis.timing import AnalysisTimingRecorder
@@ -327,7 +332,11 @@ def test_calculate_metrics_repairs_out_of_range_cached_score(
     source = mock_loader_cls.return_value.load.return_value
     source.clip.num_frames = 2
     source.fps = Fraction(24)
-    mock_strategy.return_value = _quality_strategy_result(frame_count=2)
+    mock_strategy.return_value = replace(
+        _quality_strategy_result(frame_count=2),
+        algorithm_id=metric_algorithm_id(config),
+        algorithm_identity_json=stable_metric_algorithm_identity_json(config),
+    )
     acquire = partial(
         calculate_metrics, request, video_paths=[video_path], config=config, cache_dir=cache_dir
     )
@@ -345,7 +354,7 @@ def test_calculate_metrics_repairs_out_of_range_cached_score(
     payload[field][1] = invalid_score
     path.write_text(json.dumps(payload), encoding="utf-8")
 
-    invalid = load_cached_metrics_for_request(cache_dir, fingerprint, request)
+    invalid = load_cached_metrics_for_request(cache_dir, fingerprint, request, config=config)
     assert invalid.reason == "corrupted"
 
     repaired = acquire()

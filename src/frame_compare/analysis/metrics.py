@@ -60,10 +60,13 @@ def _cached_metrics(
     fingerprint: str,
     reporter: ProgressReporter | None,
     request: MetricCacheRequest,
+    config: AnalysisConfig,
     timing_recorder: AnalysisTimingRecorder | None,
 ) -> FrameMetrics | None:
     with record_span(timing_recorder, "cache_lookup"):
-        cache_result = load_cached_metrics_for_request(cache_dir, fingerprint, request)
+        cache_result = load_cached_metrics_for_request(
+            cache_dir, fingerprint, request, config=config
+        )
     if not (cache_result.success and cache_result.metrics):
         if timing_recorder is not None:
             timing_recorder.cache_state = "miss"
@@ -190,6 +193,7 @@ def calculate_metrics(
             fingerprint,
             reporter,
             request,
+            config,
             timing_recorder,
         )
         if cached:

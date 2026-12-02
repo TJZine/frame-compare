@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
 
 from frame_compare.analysis.errors import AnalysisCacheMissError
-from frame_compare.analysis.metric_identity import stable_metric_algorithm_identity_json
+from frame_compare.analysis.metric_identity import (
+    metric_algorithm_id,
+    metric_backend,
+    stable_metric_algorithm_identity_json,
+)
 from frame_compare.analysis.sampling import plan_performance_bursts
 from frame_compare.analysis.types import (
     ActiveRectAlgorithmId,
@@ -152,13 +156,9 @@ def acquire_required_metrics(
     fingerprint = compute_cache_key(
         video_paths, config, selection_domain=selection_domain, metric_request=request
     )
-    result = load_cached_metrics_for_request(cache_dir, fingerprint, request)
+    result = load_cached_metrics_for_request(cache_dir, fingerprint, request, config=config)
     if result.success and result.metrics is not None:
-        if result.metrics.metadata.algorithm_identity_json == stable_metric_algorithm_identity_json(
-            config
-        ):
-            return result.metrics
-        result = CacheLoadResult(success=False, reason="mismatched_inputs")
+        return result.metrics
     error_path = find_metrics_cache_file(cache_dir, fingerprint) or (
         cache_dir / metrics_cache_filename(video_paths, fingerprint)
     )
@@ -339,12 +339,14 @@ def load_cached_metrics_for_request(
     cache_dir: Path,
     fingerprint: str,
     request: MetricCacheRequest,
+    *,
+    config: AnalysisConfig,
 ) -> CacheLoadResult:
-    """Load metrics only when stored metadata matches the complete request identity."""
+    """Load metrics only when stored metadata matches the request and configured algorithm."""
     result = load_cached_metrics(cache_dir, fingerprint)
     if not (result.success and result.metrics is not None):
         return result
-    if not _metrics_metadata_matches_request(result.metrics.metadata, request):
+    if not _metrics_metadata_matches_request(result.metrics.metadata, request, config):
         return CacheLoadResult(success=False, reason="mismatched_inputs")
     return result
 
@@ -352,6 +354,7 @@ def load_cached_metrics_for_request(
 def _metrics_metadata_matches_request(
     metadata: MetricsMetadata,
     request: MetricCacheRequest,
+    config: AnalysisConfig,
 ) -> bool:
     expected_source = (
         "" if request.analysis_source_path is None else str(request.analysis_source_path)
@@ -374,6 +377,10 @@ def _metrics_metadata_matches_request(
         and metadata.active_rect_detection_mode == request.active_rect_detection_mode
         and metadata.active_rect_algorithm_id == request.active_rect_algorithm_id
         and (request.effective_fps is None or metadata.fps == request.effective_fps)
+        and metadata.performance_mode == config.performance_mode.value
+        and metadata.metric_backend == metric_backend(config)
+        and metadata.algorithm_id == metric_algorithm_id(config)
+        and metadata.algorithm_identity_json == stable_metric_algorithm_identity_json(config)
     )
 
 

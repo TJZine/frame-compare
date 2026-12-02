@@ -83,7 +83,7 @@ def test_request_aware_cache_load_rejects_mismatched_provenance(tmp_path: Path) 
     )
     save_metrics_cache(metrics, tmp_path)
 
-    result = load_cached_metrics_for_request(tmp_path, fingerprint, request)
+    result = load_cached_metrics_for_request(tmp_path, fingerprint, request, config=config)
 
     assert result.success is False
     assert result.reason == "mismatched_inputs"
@@ -132,7 +132,9 @@ def test_windowed_cache_request_rejects_different_range(tmp_path: Path) -> None:
         metric_frame_range=MetricFrameRange(100, 21, 24),
     )
 
-    result = load_cached_metrics_for_request(tmp_path, fingerprint, mismatched_request)
+    result = load_cached_metrics_for_request(
+        tmp_path, fingerprint, mismatched_request, config=config
+    )
 
     assert result.success is False
     assert result.reason == "mismatched_inputs"
@@ -276,7 +278,7 @@ def test_metrics_cache_roundtrip_cases(tmp_path: Path, case: str) -> None:
     result = (
         load_cached_metrics(tmp_path, fingerprint)
         if case == "basic"
-        else load_cached_metrics_for_request(tmp_path, fingerprint, request)
+        else load_cached_metrics_for_request(tmp_path, fingerprint, request, config=config)
     )
     assert result.success is True
     assert result.metrics is not None
