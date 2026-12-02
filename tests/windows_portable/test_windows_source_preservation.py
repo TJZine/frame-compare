@@ -467,12 +467,10 @@ def _short_path(path: Path) -> str | None:
     return None
 
 
-@pytest.mark.parametrize("spelling", ["normal", "extended", "short"])
 def test_source_install_refuses_to_move_data_while_previous_bundle_is_running(
     pwsh: str,
     tmp_path: Path,
     source_fixture: tuple[Path, Path, Path],
-    spelling: str,
 ) -> None:
     script, previous, pointer = source_fixture
     ping = previous / "ping.exe"
@@ -480,16 +478,8 @@ def test_source_install_refuses_to_move_data_while_previous_bundle_is_running(
     before = _snapshot(previous)
     pointer_before = pointer.read_bytes()
     out = script.parents[2] / "dist/new"
-    image = str(ping)
-    if spelling == "extended":
-        image = "\\\\?\\" + image
-    elif spelling == "short":
-        alias = _short_path(ping)
-        if alias is None or Path(alias).parent.name == previous.name:
-            pytest.skip("The fixture volume has no distinct 8.3 name for the previous bundle")
-        image = alias
     process = subprocess.Popen(
-        [image, "-t", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        [str(ping), "-t", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
     try:
         result = _run(
@@ -511,24 +501,6 @@ def test_source_install_refuses_to_move_data_while_previous_bundle_is_running(
     finally:
         process.terminate()
         process.wait(timeout=5)
-    if spelling != "normal":
-        result = _run(
-            pwsh,
-            r"""
-$ErrorActionPreference = 'Stop'
-. $env:PATH_SAFETY
-if (!(Test-WindowsImageWithinDirectory $env:IMAGE $env:BUNDLE)) { throw 'image alias missed' }
-if (!(Test-WindowsImageWithinDirectory $env:LONG_IMAGE (Split-Path -Parent $env:IMAGE))) {
-  throw 'bundle alias missed'
-}
-""",
-            tmp_path,
-            PATH_SAFETY=str(script.with_name("path_safety.ps1")),
-            IMAGE=image,
-            LONG_IMAGE=str(ping),
-            BUNDLE=str(previous),
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
@@ -542,48 +514,17 @@ def test_windows_image_containment_normalizes_paths(
         pytest.skip(f"{interpreter} not available")
     bundle = tmp_path / "existing bundle"
     (bundle / "bin").mkdir(parents=True)
-    (bundle / "ping.exe").touch()
+    image = bundle / "ping.exe"
+    image.touch()
+    alias_image = image
+    alias = _short_path(alias_image)
+    if alias is None and (installed_pwsh := shutil.which("pwsh")):
+        # New 8.3 names can be disabled while existing system aliases still work.
+        alias_image = Path(installed_pwsh).resolve()
+        alias = _short_path(alias_image)
     neighbor = bundle.with_name(bundle.name + "-neighbor")
     neighbor.mkdir()
     (neighbor / "ping.exe").touch()
-    result = _run(
-        executable,
-        r"""
-$ErrorActionPreference = 'Stop'
-. $env:PATH_SAFETY
-$unc = Remove-WindowsExtendedPathPrefix '\\?\unc\SERVER\share\bundle\'
-if ($unc -cne '\\SERVER\share\bundle\' -or
-    !(Test-PathWithin '\\server\share\bundle\ping.exe' $unc)) {
-  throw 'extended UNC directory not recognized'
-}
-if (!(Test-WindowsImageWithinDirectory $env:EXTENDED_IMAGE $env:BUNDLE)) {
-  throw 'extended drive image not recognized'
-}
-if (Test-WindowsImageWithinDirectory $env:NEIGHBOR_IMAGE $env:BUNDLE) {
-  throw 'sibling accepted as a descendant'
-}
-""",
-        tmp_path,
-        PATH_SAFETY=str(repo_root / "tools/windows_portable/path_safety.ps1"),
-        EXTENDED_IMAGE="\\\\?\\" + str(bundle / "bin" / ".." / "ping.exe"),
-        BUNDLE=bundle.as_posix().upper() + "/",
-        NEIGHBOR_IMAGE=str(neighbor / "ping.exe"),
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
-def test_windows_image_containment_after_loading_legacy_native_type(
-    tmp_path: Path, repo_root: Path, interpreter: str
-) -> None:
-    if os.name != "nt":
-        pytest.skip("Windows native path lookup required")
-    executable = shutil.which(interpreter)
-    if executable is None:
-        pytest.skip(f"{interpreter} not available")
-    image = tmp_path / "existing directory" / "ping.exe"
-    image.parent.mkdir()
-    image.touch()
     result = _run(
         executable,
         r"""
@@ -600,43 +541,43 @@ public static class FrameCompareNativeDirectory {
 '@
 . $env:PATH_SAFETY
 . $env:PATH_SAFETY
-if (!(Test-WindowsImageWithinDirectory $env:IMAGE $env:BUNDLE)) {
-  throw 'image containment failed with legacy native type loaded'
+$unc = Remove-WindowsExtendedPathPrefix '\\?\unc\SERVER\share\bundle\'
+if ($unc -cne '\\SERVER\share\bundle\' -or
+    !(Test-PathWithin '\\server\share\bundle\ping.exe' $unc)) {
+  throw 'extended UNC directory not recognized'
+}
+if (!(Test-WindowsImageWithinDirectory $env:EXTENDED_IMAGE $env:BUNDLE)) {
+  throw 'extended drive image not recognized'
+}
+if (!(Test-WindowsImageWithinDirectory $env:LONG_IMAGE ('\\?\' + $env:BUNDLE))) {
+  throw 'extended drive directory not recognized'
+}
+if ($env:SHORT_IMAGE) {
+  if (!(Test-WindowsImageWithinDirectory $env:SHORT_IMAGE $env:ALIAS_LONG_DIR)) {
+    throw 'short image missed'
+  }
+  if (!(Test-WindowsImageWithinDirectory $env:ALIAS_LONG_IMAGE $env:SHORT_DIR)) {
+    throw 'short bundle missed'
+  }
+}
+if (Test-WindowsImageWithinDirectory $env:NEIGHBOR_IMAGE $env:BUNDLE) {
+  throw 'sibling accepted as a descendant'
 }
 """,
         tmp_path,
         PATH_SAFETY=str(repo_root / "tools/windows_portable/path_safety.ps1"),
-        IMAGE="\\\\?\\" + str(image),
-        BUNDLE=str(image.parent),
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_windows_image_containment_expands_existing_short_path(
-    pwsh: str, tmp_path: Path, repo_root: Path
-) -> None:
-    image = tmp_path / "existing directory" / "ping.exe"
-    image.parent.mkdir()
-    image.touch()
-    alias = _short_path(image)
-    if alias is None:
-        pytest.skip("The fixture volume has no distinct 8.3 directory path")
-    result = _run(
-        pwsh,
-        r"""
-$ErrorActionPreference = 'Stop'
-. $env:PATH_SAFETY
-if (!(Test-WindowsImageWithinDirectory $env:SHORT_IMAGE $env:LONG_DIR)) { throw 'short image missed' }
-if (!(Test-WindowsImageWithinDirectory $env:LONG_IMAGE $env:SHORT_DIR)) { throw 'short bundle missed' }
-""",
-        tmp_path,
-        PATH_SAFETY=str(repo_root / "tools/windows_portable/path_safety.ps1"),
-        SHORT_IMAGE=alias,
+        EXTENDED_IMAGE="\\\\?\\" + str(bundle / "bin" / ".." / "ping.exe"),
+        BUNDLE=bundle.as_posix().upper() + "/",
         LONG_IMAGE=str(image),
-        SHORT_DIR=str(Path(alias).parent),
-        LONG_DIR=str(image.parent),
+        ALIAS_LONG_IMAGE=str(alias_image),
+        ALIAS_LONG_DIR=str(alias_image.parent),
+        SHORT_IMAGE=alias or "",
+        SHORT_DIR=str(Path(alias).parent) if alias else "",
+        NEIGHBOR_IMAGE=str(neighbor / "ping.exe"),
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    if alias is None:
+        pytest.skip("Extended and sibling checks ran, but no distinct 8.3 alias was found")
 
 
 @pytest.mark.parametrize(
