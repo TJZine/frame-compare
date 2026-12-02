@@ -25,6 +25,20 @@ def _writer(path: Path) -> None:
     path.write_bytes(b"complete-media")
 
 
+def _require_symlink(tmp_path: Path, *, target_is_directory: bool = False) -> None:
+    target = tmp_path / "symlink-probe-target"
+    if target_is_directory:
+        target.mkdir()
+    else:
+        target.touch()
+    link = tmp_path / "symlink-probe"
+    try:
+        link.symlink_to(target, target_is_directory=target_is_directory)
+    except OSError as error:
+        pytest.skip(f"symlink creation not permitted on this host: {error}")
+    link.unlink()
+
+
 def test_key_uses_exact_recipe_source_and_complete_ffmpeg_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -43,6 +57,7 @@ def test_key_uses_exact_recipe_source_and_complete_ffmpeg_version(
 
 
 def test_demand_dependencies_pairs_and_full_matrix(tmp_path: Path) -> None:
+    _require_symlink(tmp_path)
     created: list[str] = []
 
     def writer(name: str) -> Callable[[Path], None]:
@@ -116,6 +131,7 @@ def test_without_cache_is_lazy_and_publishes_regular_files(tmp_path: Path) -> No
 
 
 def test_pruning_is_owned_and_does_not_unlink_held_lock(tmp_path: Path) -> None:
+    _require_symlink(tmp_path)
     cache = tmp_path / "cache"
     generator = cache / GENERATOR
     generator.mkdir(parents=True)
@@ -155,6 +171,7 @@ def test_pruning_is_owned_and_does_not_unlink_held_lock(tmp_path: Path) -> None:
 def test_redirected_cache_directory_is_refused_before_pruning(
     tmp_path: Path, redirect: str
 ) -> None:
+    _require_symlink(tmp_path, target_is_directory=True)
     cache = tmp_path / "cache"
     generator = cache / GENERATOR
     redirected = generator if redirect == "generator" else generator / media_key(_version())
@@ -184,6 +201,7 @@ def test_redirected_cache_directory_is_refused_before_pruning(
 
 
 def test_writer_failure_never_publishes_partial_and_retry_succeeds(tmp_path: Path) -> None:
+    _require_symlink(tmp_path)
     attempts = 0
 
     def failing(path: Path) -> None:
@@ -211,6 +229,7 @@ def test_writer_failure_never_publishes_partial_and_retry_succeeds(tmp_path: Pat
 
 
 def test_session_lock_rejects_overlap_until_teardown(tmp_path: Path) -> None:
+    _require_symlink(tmp_path)
     cache = tmp_path / "cache"
     lock = cache / GENERATOR / ".verifier.lock"
 
