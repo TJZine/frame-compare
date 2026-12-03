@@ -34,9 +34,9 @@ terminate the installer process at selected points, rerun installation, and chec
 which manual actions it recommends. The model assumes stable observations during
 rollback and successful same-volume renames. Folder occupancy establishes location
 under that assumption. A concurrent writer can replace a populated folder's contents
-without changing its occupancy. File locks, reparse points, sharing
-violations, and external changes between an observation and a rename use the
-separate platform tests in the same module.
+without changing its occupancy. Separate platform tests exercise file locks,
+reparse points and sharing violations. A directory change after classification
+and before the rollback rename remains unverified.
 
 ## Confirm correspondence
 
