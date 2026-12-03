@@ -12,8 +12,21 @@ _MEDIA_EXTENSION = r"(?:mkv|mp4|avi|m2ts|ts)"
 
 def test_first_comparison_uses_public_capture_names(repo_root: Path) -> None:
     guide = (repo_root / "docs/getting-started/first-comparison.md").read_text(encoding="utf-8")
+    _check_first_comparison(guide)
+
+
+def _check_first_comparison(guide: str) -> None:
+    trees = re.findall(r"^```text[^\n]*\ncomparison_videos/\n(.*?)^```", guide, re.M | re.S)
+    if len(trees) != 1 or {
+        re.sub(r"^[├└]──\s+", "", line).strip().strip("'\"") for line in trees[0].splitlines()
+    } != {"pq10-reference.ts", "hlg10-comparison.ts"}:
+        pytest.fail("Use the public role names in the comparison_videos example.", pytrace=False)
+
     output = "\n".join(re.findall(r"^```[^\n]*\.fc-output\b[^\n]*\n(.*?)^```", guide, re.M | re.S))
-    filenames = set(re.findall(rf"[^\s,]+\.{_MEDIA_EXTENSION}\b", output, re.IGNORECASE))
+    filenames = {
+        filename.strip("'\"")
+        for filename in re.findall(rf"[^\s,]+\.{_MEDIA_EXTENSION}\b", output, re.IGNORECASE)
+    }
     if filenames != {OWL, HERON, EGRET}:
         pytest.fail(
             "Capture the CLI examples using the releases in tests/public_media_examples.py.",
@@ -23,6 +36,25 @@ def test_first_comparison_uses_public_capture_names(repo_root: Path) -> None:
     folders = set(re.findall(r"\bgenerated[/\\]([^/\\\n]+)[/\\]", output))
     if folders != {f"{EPISODE.replace('.', ' ')} - OwL, HERON, EGRET"}:
         pytest.fail("Capture generated paths using the same fictional releases.", pytrace=False)
+
+
+@pytest.mark.parametrize(
+    ("filename", "approved"),
+    [
+        pytest.param("pq10-reference.ts", True, id="bare"),
+        pytest.param('"pq10-reference.ts"', True, id="quoted"),
+        pytest.param("private-source.ts", False, id="unapproved"),
+    ],
+)
+def test_first_comparison_input_tree_guard(repo_root: Path, filename: str, approved: bool) -> None:
+    guide = (repo_root / "docs/getting-started/first-comparison.md").read_text(encoding="utf-8")
+    example = guide.replace("├── pq10-reference.ts", f"├── {filename}", 1)
+    if approved:
+        _check_first_comparison(example.replace(OWL, f'"{OWL}"'))
+    else:
+        with pytest.raises(pytest.fail.Exception, match="public role names") as error:
+            _check_first_comparison(example)
+        assert filename not in str(error.value)
 
 
 def test_benchmark_preparation_uses_role_named_inputs(repo_root: Path) -> None:
