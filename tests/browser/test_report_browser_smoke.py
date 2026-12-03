@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+from collections import deque
 from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
@@ -1428,24 +1429,26 @@ def _run_browser_input(
     """Own Chrome independently of Node, including helper timeout/failure cleanup."""
     from nodejs_wheel import node
 
-    chrome = subprocess.Popen(
-        [
-            browser,
-            "--headless=new",
-            "--test-type",
-            "--disable-background-networking",
-            "--disable-default-apps",
-            "--disable-gpu",
-            "--no-first-run",
-            "--remote-debugging-port=0",
-            f"--user-data-dir={profile}",
-            report_path.as_uri(),
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    stderr_path = profile.with_suffix(".stderr.log")
+    with stderr_path.open("wb") as stderr_file:
+        chrome = subprocess.Popen(
+            [
+                browser,
+                "--headless=new",
+                "--test-type",
+                "--disable-background-networking",
+                "--disable-default-apps",
+                "--disable-gpu",
+                "--no-first-run",
+                "--remote-debugging-port=0",
+                f"--user-data-dir={profile}",
+                report_path.as_uri(),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_file,
+        )
     try:
-        return cast(
+        result = cast(
             subprocess.CompletedProcess[str],
             node(
                 ["-e", script, report_path.as_uri(), str(profile)],
@@ -1457,12 +1460,22 @@ def _run_browser_input(
             ),
         )
     finally:
-        chrome.terminate()
-        try:
-            chrome.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            chrome.kill()
-            chrome.wait(timeout=5)
+        chrome_returncode = chrome.poll()
+        if chrome_returncode is None:
+            chrome.terminate()
+            try:
+                chrome.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                chrome.kill()
+                chrome.wait(timeout=5)
+
+    if result.returncode != 0:
+        if chrome_returncode is not None:
+            result.stderr += f"\nChrome exited with return code {chrome_returncode}.\n"
+        with stderr_path.open(encoding="utf-8", errors="replace") as stderr_file:
+            tail = "".join(deque(stderr_file, maxlen=40))
+        result.stderr += f"\nChrome stderr (last 40 lines):\n{tail}"
+    return result
 
 
 @pytest.mark.integration
@@ -1541,7 +1554,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const profile = process.argv[2];
 (async () => {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    const deadline = performance.now() + 30_000;
+    while (performance.now() < deadline) {
         try {
             await fs.readFile(path.join(profile, 'DevToolsActivePort'));
             console.log('Chrome ready');
@@ -1790,7 +1804,8 @@ async function evaluate(expression) {
 (async () => {
     try {
         let port;
-        for (let attempt = 0; attempt < 100; attempt += 1) {
+        const deadline = performance.now() + 30_000;
+        while (performance.now() < deadline) {
             try {
                 port = (await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0];
                 break;
