@@ -740,10 +740,10 @@ The attempt retains resolved pathless stream
 facts, per-chunk columnar evidence, contiguous chunk runs, the global lag, start
 compensation, the sub-frame estimate, the A4b authority recount, the video
 observation, and the final decision. Under the shipped
-`whole-track-chunked-phat-video-check-score-floor-20261107` policy, the audio-only decision is an
-internal `audio_only` seam. When a global lag exists, `alignment_video`
-checks the run's own L-SMASH sources in the same worker thread and
-`alignment_decision` combines the result. Only `trusted_automatic` with reason
+`whole-track-chunked-phat-video-check-periodic-alias-20261203` policy, the
+audio-only decision is an internal `audio_only` seam. When a global lag exists,
+`alignment_video` checks the run's own L-SMASH sources in the same worker thread
+and `alignment_decision` combines the result. Only `trusted_automatic` with reason
 `audio_video_confirmed` is applied, trimmed, or written to the computed cache;
 provisional and unavailable results are evidence only.
 Manual confirmation replaces authority without replacing that
@@ -861,8 +861,10 @@ review check-point construction. Base and examined-target positions are motion-s
 from the reference alone, selecting the highest-motion measurable candidate in each
 slot and omitting slots without a measurable candidate. Both checks require an
 absolute rank-difference score gap of at least 0.0001 before a position can vote.
-It never falls back to FFMS2. A missing or failing loader becomes
-`video_check_unavailable`, not a run failure.
+Base voting also uses up to six comparisons outside the scored window to detect
+picture periods up to 12 frames and withholds votes when a probe matches within
+the informative margin. It never falls back to FFMS2. A missing or failing
+loader becomes `video_check_unavailable`, not a run failure.
 ### Alignment evidence, reuse, and native review
 
 `frame_compare.services.alignment_evidence` defines the frozen records for a full

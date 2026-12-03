@@ -31,9 +31,11 @@ from frame_compare.services.alignment_evidence import (
 )
 from frame_compare.services.alignment_policy import (
     CONFIRMATION_MARGIN,
+    INFORMATIVE_MARGIN,
     MIN_VIDEO_SCORE_SEPARATION,
     compensated_lag_to_frame,
     sample_to_reference_frame,
+    score_margin,
     selected_start_compensation_seconds,
 )
 from frame_compare.services.alignment_policy import (
@@ -458,26 +460,32 @@ def _score_base_positions(
             )
             # Larger offsets read earlier comparison frames; decode forward locally.
             scores_by_offset = {
-                offset: float(
-                    np.mean(
-                        np.abs(
-                            reference_ranks
-                            - _average_ranks(
-                                _read_frame(
-                                    comparison_node,
-                                    reference_frame - offset,
-                                    cancellation=cancellation,
-                                )
-                            )
-                        )
-                    )
+                offset: _frame_score(
+                    reference_ranks, comparison_node, reference_frame - offset, cancellation
                 )
                 for offset in sorted(offsets, reverse=True)
             }
             scores = tuple(scores_by_offset[offset] for offset in offsets)
+            winner, margin = _position_winner(scores, offsets)
+            if winner is not None:
+                matched_frame = reference_frame - winner
+                frame_count = _frame_count(comparison_node)
+                # Six extra reads at most. Each period from 1 to 12 divides at least
+                # one distance in 7..12, all outside the five scored offsets.
+                for distance in range(7, 13):
+                    probe = matched_frame + distance
+                    if probe >= frame_count:
+                        probe = matched_frame - distance
+                    if probe < 0:
+                        continue
+                    probe_score = _frame_score(
+                        reference_ranks, comparison_node, probe, cancellation
+                    )
+                    if score_margin(scores_by_offset[winner], probe_score) < INFORMATIVE_MARGIN:
+                        winner, margin = None, 0.0
+                        break
         except RuntimeError:
             return None
-        winner, margin = _position_winner(scores, offsets)
         evidence.append(
             VideoPositionDifference(
                 position_index=position_index,
@@ -494,12 +502,22 @@ class _VideoCancelled(RuntimeError):
     """No further native frame reads may be admitted."""
 
 
-def _read_frame(node: vs.VideoNode, frame: int, *, cancellation: Event | None = None) -> FloatFrame:
+def _frame_score(
+    reference_ranks: FloatFrame, node: vs.VideoNode, frame: int, cancellation: Event | None
+) -> float:
+    ranks = _average_ranks(_read_frame(node, frame, cancellation=cancellation))
+    return float(np.mean(np.abs(reference_ranks - ranks)))
+
+
+def _frame_count(node: vs.VideoNode) -> int:
     try:
-        frame_count = node.num_frames
+        return node.num_frames
     except Exception as exc:
         raise RuntimeError("video frame count access failed") from exc
-    if frame < 0 or frame >= frame_count:
+
+
+def _read_frame(node: vs.VideoNode, frame: int, *, cancellation: Event | None = None) -> FloatFrame:
+    if frame < 0 or frame >= _frame_count(node):
         raise IndexError("video frame is outside the source")
     if _is_cancelled(cancellation):
         raise _VideoCancelled("video frame read cancelled")

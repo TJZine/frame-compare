@@ -1996,10 +1996,12 @@ Video confirmation runs whenever audio produces a global lag and uses the run's
 L-SMASH loader; there is no FFMS2 fallback. It scores up to 12 distinct base
 positions across the middle 90% of the raw-frame overlap at offsets `r-2`
 through `r+2`. A strict local minimum must be at least 0.0001 below the runner-up
-in mean absolute rank difference, with a runner-up/best margin of at least 1.1. The exact frame is
-confirmed only within `r-1..r+1`, with at least 6 informative positions, at least
-75% wins, and a median winning margin of at least 1.5. Static, tied, repeated, or
-aliased frames are uninformative rather than false confirmation.
+in mean absolute rank difference, with a runner-up/best margin of at least 1.1.
+Before a base position can vote, up to six frames outside the scored window
+are probed for picture repeats with periods up to 12 frames. A probe that fails
+to clear the same score gap or margin makes the position uninformative. The exact
+frame is confirmed only within `r-1..r+1`, with at least 6 informative positions,
+at least 75% wins, and a median winning margin of at least 1.5.
 
 After global confirmation, V5a checks frame-distinct disagreement regions at up
 to 12 targeted positions in total, taking up to four per competing run first,
@@ -2038,7 +2040,7 @@ flag, configuration field, signal-handler framework, or successful JSON field.
 Every fresh completed attempt retains immutable selected-stream facts, per-chunk
 columnar evidence, chunk runs, the global lag, start compensation, sub-frame
 estimate, A4b authority recount, bounded video evidence, and one of three final
-states under `whole-track-chunked-phat-video-check-score-floor-20261107`:
+states under `whole-track-chunked-phat-video-check-periodic-alias-20261203`:
 
 - `trusted_automatic` / `audio_video_confirmed`: the A4b authority gate passes,
   V5 confirms the exact frame, every frame-distinct credible disagreement/run is

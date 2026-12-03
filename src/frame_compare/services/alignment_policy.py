@@ -105,14 +105,18 @@ def sample_to_reference_frame(
     )
 
 
-def _margin(scores: Sequence[float], best_index: int) -> float:
-    best = scores[best_index]
-    runner_up = min(score for index, score in enumerate(scores) if index != best_index)
+def score_margin(best: float, runner_up: float) -> float:
+    """Return the relative margin after enforcing the absolute separation floor."""
     if runner_up - best < MIN_VIDEO_SCORE_SEPARATION:
         return 0.0
     if best == 0.0:
         return math.inf
     return runner_up / best
+
+
+def _margin(scores: Sequence[float], best_index: int) -> float:
+    runner_up = min(score for index, score in enumerate(scores) if index != best_index)
+    return score_margin(scores[best_index], runner_up)
 
 
 def position_winner(scores: Sequence[float], offsets: Sequence[int]) -> tuple[int | None, float]:
@@ -178,12 +182,14 @@ def confirmed_offset(
 
 __all__ = [
     "CONFIRMATION_MARGIN",
+    "INFORMATIVE_MARGIN",
     "compensated_lag_to_frame",
     "compensated_offset_seconds",
     "confirmed_offset",
     "edge_consensus_offset",
     "position_winner",
     "rounded_frame",
+    "score_margin",
     "selected_start_compensation_seconds",
     "start_compensation_seconds",
     "sample_to_reference_frame",

@@ -35,6 +35,7 @@ from frame_compare.services.alignment_evidence import (
     VideoCheckObservation,
     VideoTargetResolution,
 )
+from frame_compare.services.alignment_reuse_cache import CACHE_FILE_NAME
 from frame_compare.services.alignment_video import VideoClipRequest
 from frame_compare.services.types import AlignmentConfig
 from frame_compare.utils.subproc import run_subprocess
@@ -80,8 +81,13 @@ def _moving_clip(
         rows.append(core.std.StackHorizontal(tiles))
     pattern = core.std.StackVertical(rows)
     wide = core.std.StackHorizontal([pattern, pattern])
+    tiled = core.std.StackVertical([wide, wide])
+    # Change the vertical crop on each sweep so consecutive sweeps have distinct pictures.
     return core.std.Splice(
-        [wide.std.Crop(left=index % 7, right=64 - index % 7) for index in range(frames)]
+        [
+            tiled.std.Crop(left=x, right=64 - x, top=y, bottom=36 - y)
+            for y, x in (divmod(index, 7) for index in range(frames))
+        ]
     )
 
 
@@ -907,16 +913,15 @@ def test_real_scoring_run_with_one_winning_position_stays_unresolved(
     )
     assert target.resolution == "unresolved"
 
-    # Both sources use the same fixture: held frames are phase 0, moving
-    # frames cycle through seven crops. Pin the scored luma, not a selector count.
-    def phase(frame: int) -> int:
-        return frame % 7 if frame in range(60, 70) or frame in range(96, 180) else 0
+    # Held frames use picture 0 and every moving frame has a distinct picture.
+    def picture(frame: int) -> int:
+        return frame if frame in range(60, 70) or frame in range(96, 180) else 0
 
     assert len(result.positions) == 12
     for position in result.positions:
         for offset, score in zip(result.scored_offsets, position.score_by_offset, strict=True):
             assert (score == 0.0) is (
-                phase(position.reference_frame) == phase(position.reference_frame - offset)
+                picture(position.reference_frame) == picture(position.reference_frame - offset)
             )
     decided = _decide_video(attempt, result)
     assert decided.decision.state == "provisional"
@@ -956,14 +961,15 @@ def test_real_cadence_aliases_do_not_confirm_a_wrong_offset(tmp_path: Path, cade
 
 
 @pytest.mark.parametrize(
-    ("duration", "truth", "audio_candidate"),
+    ("duration", "truth", "audio_candidate", "patch_pixels"),
     [
-        pytest.param(30, 0, 6, id="advanced-audio"),
-        pytest.param(4, -6, 0, id="delayed-slate"),
+        pytest.param(30, 0, 6, 1, id="advanced-audio-1-pixel"),
+        pytest.param(30, 0, 6, 8, id="advanced-audio-8-pixels"),
+        pytest.param(4, -6, 0, 1, id="delayed-slate"),
     ],
 )
 def test_real_six_frame_cadence_aliases_do_not_confirm_a_wrong_offset(
-    tmp_path: Path, duration: int, truth: int, audio_candidate: int
+    tmp_path: Path, duration: int, truth: int, audio_candidate: int, patch_pixels: int
 ) -> None:
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         pytest.skip("FFmpeg and FFprobe are required for real cadence aliases")
@@ -973,10 +979,11 @@ def test_real_six_frame_cadence_aliases_do_not_confirm_a_wrong_offset(
 
     width, height, sample_rate = 320, 180, 48_000
     frame_count = duration * 24
-    # One luma code moves through six positions on black. Hold neutral chroma.
+    # A patch one luma code above black moves through six positions. Hold neutral chroma.
     frames = np.full((frame_count, height * 3 // 2, width), 128, dtype=np.uint8)
     frames[:, :height] = 16
-    frames[np.arange(frame_count), 80, 100 + np.arange(frame_count) % 6] = 17
+    for column in range(6):
+        frames[column::6, 80 : 80 + patch_pixels, 100 + column] = 17
     audio = np.full(duration * sample_rate, 12_000, dtype="<i2")
     if truth < 0:
         # The visible slate, followed by the repeating picture, arrives six frames late.
@@ -1052,9 +1059,7 @@ def test_real_six_frame_cadence_aliases_do_not_confirm_a_wrong_offset(
         reference=replace(request.reference, source_frame_count=frame_count),
         comparisons=[replace(request.comparisons[0], source_frame_count=frame_count)],
     )
-    outcome = asyncio.run(
-        align_clips_from_request(request, AlignmentConfig(cache_results=False), vs_loader=loader)
-    )
+    outcome = asyncio.run(align_clips_from_request(request, AlignmentConfig(), vs_loader=loader))
 
     (result,) = outcome.results
     attempt = result.audio_attempt
@@ -1069,6 +1074,22 @@ def test_real_six_frame_cadence_aliases_do_not_confirm_a_wrong_offset(
     assert attempt.video_check.confirmed_offset is None
     assert result.applied is False
     assert result.frame_offset is None
+    assert not (request.shared_alignment_cache_dir / CACHE_FILE_NAME).exists()
+
+
+def test_twelve_frame_alias_makes_a_local_winner_uninformative_near_clip_end() -> None:
+    moving = _moving_clip(frames=30)
+    periodic = _remapped_clip(moving, lambda frame: frame % 12)
+    offsets = (-2, -1, 0, 1, 2)
+    result = alignment_video._score_base_positions(
+        periodic, periodic, (26,), offsets, cancellation=None
+    )
+
+    assert result is not None
+    (position,), winners, margins = result
+    assert alignment_video._position_winner(position.score_by_offset, offsets)[0] == 0
+    assert winners == [None]
+    assert margins == [0.0]
 
 
 def test_real_minority_position_edit_does_not_confirm_the_edit_offset(
@@ -1090,9 +1111,7 @@ def test_real_minority_position_edit_does_not_confirm_the_edit_offset(
         for offset, score in zip(result.scored_offsets, position.score_by_offset, strict=True):
             comparison_frame = position.reference_frame - offset
             source_frame = comparison_frame + 1 if 5 <= comparison_frame <= 27 else comparison_frame
-            # The generated pattern repeats every seven frames; exact matches
-            # follow the remapping used to construct the comparison above.
-            assert (score == 0.0) is (position.reference_frame % 7 == source_frame % 7)
+            assert (score == 0.0) is (position.reference_frame == source_frame)
     assert result.confirmed_offset == 0
     decided = _decide_video(_attempt_with_lags((0,) * 10), result)
     assert decided.decision.state == "trusted_automatic"
