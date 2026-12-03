@@ -351,7 +351,7 @@ def test_windows_portable_manifest_pins_exact_vsview_windows_graph(repo_root: Pa
     artifacts = {artifact["id"]: artifact for artifact in manifest["artifacts"]}
     expected = {
         "vsview-0.14.0-wheel": ("0.14.0", 2377037),
-        "cyclopts-5.6.0-wheel": ("5.6.0", 302752),
+        "cyclopts-5.7.2-wheel": ("5.7.2", 304244),
         "pyside6-6.12.0-win-amd64-wheel": ("6.12.0", 578958),
         "pyside6-addons-6.12.0-win-amd64-wheel": ("6.12.0", 40522402),
         "pyside6-essentials-6.12.0-win-amd64-wheel": ("6.12.0", 82153795),
@@ -394,7 +394,7 @@ def test_windows_portable_vsview_artifacts_match_uv_lock(repo_root: Path) -> Non
     packages = {package["name"]: package for package in lock["package"]}
     artifact_ids = {
         "vsview": "vsview-0.14.0-wheel",
-        "cyclopts": "cyclopts-5.6.0-wheel",
+        "cyclopts": "cyclopts-5.7.2-wheel",
         "pyside6": "pyside6-6.12.0-win-amd64-wheel",
         "pyside6-addons": "pyside6-addons-6.12.0-win-amd64-wheel",
         "pyside6-essentials": "pyside6-essentials-6.12.0-win-amd64-wheel",
@@ -1325,7 +1325,7 @@ def _write_fake_inventory_bundle(*, tmp_path: Path, repo_root: Path) -> Path:
         "vs-placebo": ("2.0.5", "LGPL-2.1-only"),
         "vspackrgb": ("2.0.0", "MIT"),
         "VSView": ("0.14.0", "EUPL-1.2"),
-        "cyclopts": ("5.6.0", "Apache-2.0"),
+        "cyclopts": ("5.7.2", "Apache-2.0"),
         "vsjetengine": ("2.2.0", "EUPL-1.2"),
     }
     for index, (name, (version, license_expression)) in enumerate(distributions.items()):

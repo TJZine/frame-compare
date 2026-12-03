@@ -39,7 +39,7 @@ The expected candidate profile is:
 | FFMS2 | Absent from the Windows baseline |
 | vs-placebo | 2.0.5 |
 | BestSource (VSView/UI only) | 23 |
-| VSView / CLI parser | 0.14.0 / Cyclopts 5.4.2 |
+| VSView / CLI parser | 0.14.0 / Cyclopts 5.7.2 |
 | vspackrgb | 2.0.0 (Rust extension) |
 | PySide6 family | 6.12.0; WebEngine/PDF distribution metadata 6.12.0.140 |
 | Qt Multimedia | Qt's native Windows backend, with the Qt FFmpeg plugin and DLLs excluded |

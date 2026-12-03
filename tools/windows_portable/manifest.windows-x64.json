@@ -254,23 +254,23 @@
       "source_bytes": 2319033
     },
     {
-      "id": "cyclopts-5.6.0-wheel",
+      "id": "cyclopts-5.7.2-wheel",
       "name": "Cyclopts",
-      "version": "5.6.0",
-      "url": "https://files.pythonhosted.org/packages/34/a1/c8d1c921bed7c24ef60e3fb9b8afddce6f287272ba88fda7d08fd117f06d/cyclopts-5.6.0-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/a8/9b/3eb75d526ad34f6abf14cad84cf463e9e2f08616157ba9987976e676cb73/cyclopts-5.6.0.tar.gz",
-      "sha256": "e70be41b658adc09d382c07e7d869548e6655115985afdc220d6a825c8523243",
-      "bytes": 302752,
+      "version": "5.7.2",
+      "url": "https://files.pythonhosted.org/packages/25/17/2c820ebc51c2322ea115d3f371d59c32ed07b361286eb6e90d033ac54de8/cyclopts-5.7.2-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/ce/6e/2e033b492a6cbb9fd7620b527cb9f0f15f99bcc3e013ec723ef84aa4d6ce/cyclopts-5.7.2.tar.gz",
+      "sha256": "f3718b62aea7d4fd51eaad4381ccc3e8d927a9688f7fcd1b31e4e16b1cc347cb",
+      "bytes": 304244,
       "license": {
         "spdx": "Apache-2.0",
-        "url": "https://github.com/BrianPugh/cyclopts/blob/v5.6.0/LICENSE"
+        "url": "https://github.com/BrianPugh/cyclopts/blob/v5.7.2/LICENSE"
       },
       "install": { "type": "python_wheel" },
       "source_kind": "release",
-      "source_ref": "5.6.0",
-      "source_sha256": "9d1ce85d1f7d6e16e2090a23915e0b3a8a0172a86a08f805de3c14af50802a62",
-      "source_bytes": 259863,
-      "release_date": "2026-12-01"
+      "source_ref": "5.7.2",
+      "source_sha256": "0713fd18e59e34b2d7fb550a42ab9f663a72ebf2a5d1fa5426d561aa80f055f1",
+      "source_bytes": 261292,
+      "release_date": "2026-12-03"
     },
     {
       "id": "pyside6-6.12.0-win-amd64-wheel",
