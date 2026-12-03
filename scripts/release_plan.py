@@ -401,7 +401,11 @@ def plan_rc(github: GitHub, history: GitHistory, event_sha: str) -> Plan:
             raise ReleaseContractError(
                 f"Published RC {tag} is missing from the fetched Git tags. Re-run all jobs."
             )
-        if commit != _recorded_commit(release) or not _matches_recorded_tag(github, release, tag):
+        recorded = _recorded_commit(release)
+        if commit != sha and recorded != sha and _workflow_commit(release) is None:
+            # Historical manual releases reserve their tag serials.
+            continue
+        if commit != recorded or (commit != sha and github.tag_commit(tag) != recorded):
             raise ReleaseContractError(f"{tag} does not match its recorded release commit.")
         if commit == sha:
             matching_rcs.append(release)

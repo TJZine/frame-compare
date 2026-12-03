@@ -300,17 +300,31 @@ def test_rc_rejects_pre_release_without_main_ancestry() -> None:
     assert not github.mutations
 
 
-@pytest.mark.parametrize("complete", [True, False])
-def test_rc_uses_existing_published_release_for_exact_head(complete: bool) -> None:
+@pytest.mark.parametrize("defect", [None, "assets", "remote-tag"])
+def test_rc_uses_existing_published_release_for_exact_head(
+    monkeypatch: pytest.MonkeyPatch, defect: str | None
+) -> None:
     github = GitHub()
     candidate = github.add_release(RC)
     github.add_release(f"{STABLE}-rc.1", draft=True)
-    if complete:
+    remote_lookups = []
+    resolve = github.tag_commit
+
+    def tag_commit(tag: str) -> str | None:
+        remote_lookups.append(tag)
+        return resolve(tag)
+
+    monkeypatch.setattr(github, "tag_commit", tag_commit)
+    if defect == "remote-tag":
+        github.tag_targets[RC]["sha"] = OTHER_COMMIT
+    if defect == "assets":
+        candidate["assets"].clear()
+    if defect is None:
         assert release.plan_rc(github, History(), PRE_RELEASE).status == "skip"
     else:
-        candidate["assets"].clear()
         with pytest.raises(ReleaseContractError, match="published but incomplete"):
             release.plan_rc(github, History(), PRE_RELEASE)
+    assert remote_lookups == [RC]
     assert not github.mutations
 
 
@@ -347,6 +361,31 @@ def test_rc_discards_only_own_stale_drafts_then_allocates_next_existing_tag_seri
     assert earlier in github.releases
     assert preview in github.releases
     assert history.heads == [release.PRE_RELEASE, release.MAIN]
+
+
+def test_rc_allocates_next_serial_after_historical_manual_release() -> None:
+    github, history = GitHub(), History()
+    github.add_release(RC)["target_commitish"] = "pre-release"
+    history.tag_commits[RC] = OTHER_COMMIT
+    github.tag_targets[RC]["sha"] = OTHER_COMMIT
+
+    assert release.plan_rc(github, history, PRE_RELEASE) == release.Plan(
+        PRE_RELEASE, VERSION, f"{STABLE}-rc.11"
+    )
+    assert not github.mutations
+    assert not github.downloads
+
+
+def test_rc_refuses_historical_workflow_release_whose_remote_tag_moved() -> None:
+    github, history = GitHub(), History()
+    published = github.add_release(RC, workflow_owned=True)
+    published["body"] = published["body"].replace(PRE_RELEASE, OTHER_COMMIT)
+    history.tag_commits[RC] = OTHER_COMMIT
+    github.tag_targets[RC]["sha"] = MAIN
+
+    with pytest.raises(ReleaseContractError, match="recorded release commit"):
+        release.plan_rc(github, history, PRE_RELEASE)
+    assert not github.mutations
 
 
 @pytest.mark.parametrize("defect", ["draft", "tree mismatch", "incomplete", "wrong version"])
