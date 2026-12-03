@@ -1270,6 +1270,7 @@ if ($env:HOLD_ACTIVATION -eq '1') {
     [
         "after-commit",
         "after-pointer",
+        "before-pointer",
         "before-first-move",
         "before-first-move-shim-mismatch",
         "partial-move",
@@ -1290,7 +1291,17 @@ def test_source_install_refusal_reports_interrupted_migration_state(
     second_out = script.parents[2] / "dist/second"
     candidate_states = {"after-commit", "after-pointer", "unrelated-pointer", "unreadable-pointer"}
     injected_script = _activation_helper(script)
-    if boundary == "after-pointer":
+    installed_shim = pointer.parent.parent / "bin/frame-compare.ps1"
+    if boundary == "before-pointer":
+        # The installed legacy shim can differ from the copy in the former bundle.
+        installed_shim.write_text(
+            "if (($args -join ' ') -ne 'doctor --json') { exit 1 }\n"
+            'Write-Output \'{"version":"0.6.1"}\'\n'
+        )
+    legacy_shim = installed_shim.read_bytes()
+    if boundary == "before-pointer":
+        anchor = _POINTER_WRITE
+    elif boundary == "after-pointer":
         anchor = (
             "Add-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'activation-events')"
             " -Value 'new-pointer-written'"
@@ -1360,14 +1371,17 @@ if (HOLD_CONDITION) {
                 assert not (previous / name).exists()
         else:
             assert pointer.read_bytes() == pointer_before
-            if boundary == "partial-move":
+            if boundary == "before-pointer":
+                assert installed_shim.read_bytes() != legacy_shim
+                assert not (previous / "comparison_videos").exists()
+            elif boundary == "partial-move":
                 # Its empty target was removed just before the paused rename.
                 assert not (first_out / "comparison_videos").exists()
             else:
                 assert (first_out / "comparison_videos").is_dir()
                 assert not list((first_out / "comparison_videos").iterdir())
         for relative, payload in sentinels.items():
-            moved = boundary in candidate_states or (
+            moved = boundary in candidate_states | {"before-pointer"} or (
                 boundary == "partial-move" and relative.startswith("config/")
             )
             assert ((first_out if moved else previous) / relative).read_text() == payload
@@ -1409,7 +1423,7 @@ finally { $held.Dispose() }
         assert retry.returncode != 0
         output = (retry.stdout + retry.stderr).lower()
         assert "migration completed" not in output
-        if boundary != "partial-move":
+        if boundary not in {"partial-move", "before-pointer"}:
             assert "move back" not in output
         if boundary == "unreadable-pointer":
             assert "readallbytes" in output
@@ -1455,6 +1469,26 @@ finally { $held.Dispose() }
         assert not second_out.exists()
         assert marker.exists()
         assert _snapshot(tmp_path) == before
+        if boundary == "before-pointer":
+            assert "saved bytes" in output
+            assert "safe to delete" not in output
+            command = next(
+                line.removeprefix("WARNING: ")
+                for line in retry.stdout.splitlines()
+                if "; Restore-PortablePreviousShims" in line
+            )
+            restore = _run(pwsh, "$ErrorActionPreference = 'Stop'; " + command, tmp_path)
+            assert restore.returncode == 0, restore.stdout + restore.stderr
+            assert installed_shim.read_bytes() == legacy_shim
+            doctor = _run(pwsh, "& $env:SHIM doctor --json", tmp_path, SHIM=str(installed_shim))
+            assert doctor.returncode == 0, doctor.stdout + doctor.stderr
+            assert json.loads(doctor.stdout) == {"version": "0.6.1"}
+            assert marker.exists()
+            assert pointer.read_bytes() == pointer_before
+            for name in ("config", "comparison_videos", "generated"):
+                (first_out / name).rename(previous / name)
+            verified = _run(pwsh, retry_command, tmp_path, INSTALL=str(script), OUT=str(second_out))
+            assert "It is safe to delete" in verified.stdout
     finally:
         if first.poll() is None:
             first.kill()

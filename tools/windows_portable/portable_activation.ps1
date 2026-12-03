@@ -143,6 +143,64 @@ function Get-PortableMigrationLocation($Folder) {
   }
 }
 
+function Get-PendingPortableShimSnapshots($Pending, [string]$StateDirectory) {
+  $bin = Join-Path (Split-Path -Parent $StateDirectory) "bin"
+  foreach ($name in Get-PortableShimNames) {
+    $entry = $Pending.previous_shims.PSObject.Properties[$name].Value
+    if ($entry.read_only -isnot [bool] -or
+        ($null -ne $entry.bytes_base64 -and $entry.bytes_base64 -isnot [string])) {
+      throw "Invalid pending shim snapshot: $name"
+    }
+    $bytes = $null
+    if ($null -ne $entry.bytes_base64) { $bytes = [Convert]::FromBase64String($entry.bytes_base64) }
+    [pscustomobject]@{
+      Path = Join-Path $bin $name
+      OriginalBytes = $bytes
+      OriginalReadOnly = $entry.read_only
+    }
+  }
+}
+
+function Test-PortableShimSnapshot($Shim) {
+  $installed = Get-OptionalPortableRegularFile $Shim.Path
+  return ((Test-PortableBytesEqual (Read-OptionalPortableFile $Shim.Path) $Shim.OriginalBytes) -and
+    ($null -eq $installed -or $installed.IsReadOnly -eq $Shim.OriginalReadOnly))
+}
+
+function Restore-PortablePreviousShims([string]$StateDirectory = (Get-PortableStateDirectory)) {
+  $lock = Open-PortableActivationLock $StateDirectory
+  try {
+    $marker = Join-Path $StateDirectory "source-migration.pending.json"
+    $pointer = Join-Path $StateDirectory "config.json"
+    $null = Get-OptionalPortableRegularFile $marker
+    $null = Get-OptionalPortableRegularFile $pointer
+    $pending = (ConvertFrom-PortableUtf8 ([IO.File]::ReadAllBytes($marker))) | ConvertFrom-Json
+    $activeBytes = Read-OptionalPortableFile $pointer
+    if (!(Test-PortableBytesEqual $activeBytes ([Convert]::FromBase64String($pending.pointer_bytes_base64))) -or
+        (Get-PortablePointerBundle $activeBytes) -ne (ConvertTo-PortableBundlePath $pending.previous_bundle)) {
+      throw "The pointer no longer matches the previous installation: $pointer. Inspect the migration before restoring shims."
+    }
+    $snapshots = @(Get-PendingPortableShimSnapshots $pending $StateDirectory)
+    foreach ($shim in $snapshots) { $null = Get-OptionalPortableRegularFile $shim.Path }
+    foreach ($shim in $snapshots) {
+      if (Test-PortableShimSnapshot $shim) { continue }
+      $installed = Get-OptionalPortableRegularFile $shim.Path
+      if ($null -ne $installed) { Clear-PortableReadOnly $installed }
+      Restore-PortableFile -Path $shim.Path -Bytes $shim.OriginalBytes
+      if ($null -ne $shim.OriginalBytes) {
+        $installed = Get-OptionalPortableRegularFile $shim.Path
+        $installed.IsReadOnly = $shim.OriginalReadOnly
+      }
+    }
+    foreach ($shim in $snapshots) {
+      if (!(Test-PortableShimSnapshot $shim)) { throw "Could not verify restored shim: $($shim.Path)" }
+    }
+    Write-Host "Restored and verified the previous installed shims. Re-run the installer to check folder recovery before removing $marker."
+  } finally {
+    $lock.Dispose()
+  }
+}
+
 function Test-PreviousPortableShims([string]$BundleRoot, [string]$StateDirectory) {
   $source = Join-Path $BundleRoot "shim"
   $bin = Join-Path (Split-Path -Parent $StateDirectory) "bin"
@@ -171,7 +229,8 @@ function Write-PendingMigrationRefusal([string]$MarkerPath, [string]$PointerPath
     $locations = @(foreach ($folder in @($pending.folders)) {
       Get-PortableMigrationLocation $folder
     })
-    if ($locations.Count -eq 0) { throw "Marker contains no user folders" }
+    $hasShimSnapshots = $null -ne $pending.PSObject.Properties["previous_shims"]
+    if ($locations.Count -eq 0 -and !$hasShimSnapshots) { throw "Marker contains no user folders or shims" }
     Write-Warning "Previous bundle: $previous"
     Write-Warning "Candidate bundle: $candidate"
     foreach ($folder in $locations) {
@@ -193,8 +252,24 @@ function Write-PendingMigrationRefusal([string]$MarkerPath, [string]$PointerPath
           Write-Warning "Already in place: $($folder.Source)"
         }
       }
-      if (!(Test-PreviousPortableShims $previous (Split-Path -Parent $MarkerPath))) {
-        Write-Warning "Recovery must be retried. Restore and verify the installed launcher shims from the previous bundle before removing the pending migration marker: $MarkerPath"
+      $state = Split-Path -Parent $MarkerPath
+      if ($hasShimSnapshots) {
+        $shimsMatch = $true
+        foreach ($shim in @(Get-PendingPortableShimSnapshots $pending $state)) {
+          if (!(Test-PortableShimSnapshot $shim)) { $shimsMatch = $false; break }
+        }
+      } else {
+        $shimsMatch = Test-PreviousPortableShims $previous $state
+      }
+      if (!$shimsMatch) {
+        if ($hasShimSnapshots) {
+          $helper = (Join-Path $PSScriptRoot "portable_activation.ps1").Replace("'", "''")
+          Write-Warning "Restore and verify the installed launcher shims from the saved bytes in $MarkerPath. In PowerShell run:"
+          Write-Warning ". '$helper'; Restore-PortablePreviousShims"
+          Write-Warning "Retain the marker until the listed folders are restored and a retry confirms recovery."
+        } else {
+          Write-Warning "Recovery must be retried. Restore and verify the installed launcher shims from the previous bundle before removing the pending migration marker: $MarkerPath"
+        }
       } elseif ($movedFolders.Count -eq 0) {
         Write-Warning "User folders are in place and the installed launcher shims match the previous bundle. It is safe to delete the pending migration marker: $MarkerPath"
       } else {
@@ -237,9 +312,17 @@ function Write-PortableFile([string]$Path, [byte[]]$Bytes, [switch]$NewOnly) {
 }
 
 function Write-PendingMigrationMarker(
-  [string]$Path, [string]$PreviousBundle, [string]$BundleRoot, [object[]]$Folders, [byte[]]$PointerBytes
+  [string]$Path, [string]$PreviousBundle, [string]$BundleRoot, [object[]]$Folders,
+  [byte[]]$PointerBytes, [object[]]$Shims
 ) {
+  $savedShims = @{}
+  foreach ($shim in $Shims) {
+    $bytes = $null
+    if ($null -ne $shim.OriginalBytes) { $bytes = [Convert]::ToBase64String($shim.OriginalBytes) }
+    $savedShims[(Split-Path -Leaf $shim.Path)] = @{ bytes_base64 = $bytes; read_only = $shim.OriginalReadOnly }
+  }
   $record = @{
+    previous_shims = $savedShims
     previous_bundle = $PreviousBundle
     candidate_bundle = $BundleRoot
     folders = @($Folders | ForEach-Object {
@@ -417,14 +500,11 @@ function Update-PortableUserPath([string]$BinDir, [switch]$Remove, [hashtable]$C
   Set-PortableUserPath $updated
 }
 
-function Set-PortableRegistration(
-  [string]$BundleRoot, [string]$StateDirectory, [string]$PointerPath, [byte[]]$CandidatePointer,
-  [hashtable]$Changes
-) {
+function Get-PortableRegistrationShims([string]$BundleRoot, [string]$StateDirectory) {
   $binDir = Join-Path (Split-Path -Parent $StateDirectory) "bin"
   Assert-NoReparsePointAncestor -Path $binDir -Label "Installed shims"
   $shimSource = Join-Path $BundleRoot "shim"
-  $shims = @(foreach ($name in Get-PortableShimNames) {
+  foreach ($name in Get-PortableShimNames) {
     $source = Join-Path $shimSource $name
     $target = Join-Path $binDir $name
     Assert-NoReparsePointAncestor -Path $source -Label "Bundle shim"
@@ -439,8 +519,15 @@ function Set-PortableRegistration(
       OriginalReadOnly = ($null -ne $installed -and $installed.IsReadOnly)
       WrittenBytes = [IO.File]::ReadAllBytes($source)
     }
-  })
+  }
+}
 
+function Set-PortableRegistration(
+  [string]$BundleRoot, [string]$StateDirectory, [string]$PointerPath, [byte[]]$CandidatePointer,
+  [hashtable]$Changes, [object[]]$Shims
+) {
+  $binDir = Join-Path (Split-Path -Parent $StateDirectory) "bin"
+  Assert-NoReparsePointAncestor -Path $binDir -Label "Installed shims"
   [IO.Directory]::CreateDirectory($binDir) | Out-Null
   foreach ($shim in $shims) {
     $Changes.Files.Add($shim)
@@ -627,6 +714,7 @@ function Invoke-PortableActivation(
       })
     }
 
+    $shims = @(Get-PortableRegistrationShims $BundleRoot $StateDirectory)
     $changes = @{
       Files = [Collections.Generic.List[object]]::new()
       PointerWriteStarted = $false
@@ -649,8 +737,12 @@ function Invoke-PortableActivation(
             throw "Cannot move user data while a process is running from the previous bundle (PID $($process.Id), $imagePath). Close it and retry, or use -UserData Leave."
           }
         }
-        Write-PendingMigrationMarker -Path $pendingMigrationPath -PreviousBundle $previousBundle -BundleRoot $BundleRoot -Folders $folders -PointerBytes $originalPointer
+      }
+      if ($null -ne $previousBundle) {
+        Write-PendingMigrationMarker -Path $pendingMigrationPath -PreviousBundle $previousBundle -BundleRoot $BundleRoot -Folders $folders -PointerBytes $originalPointer -Shims $shims
         $markerWritten = $true
+      }
+      if ($folders.Count -gt 0) {
         foreach ($folder in $folders) {
           if ((Get-PortableUserFolderState $folder.Source) -ne "populated") { throw "User folder changed: $($folder.Source)" }
           $targetState = Get-PortableUserFolderState $folder.Target
@@ -671,7 +763,7 @@ function Invoke-PortableActivation(
       if (!(Test-PortableBytesEqual (Read-OptionalPortableFile $pointerPath) $originalPointer)) {
         throw "Pointer changed unexpectedly before registration."
       }
-      Set-PortableRegistration -BundleRoot $BundleRoot -StateDirectory $StateDirectory -PointerPath $pointerPath -CandidatePointer $candidatePointer -Changes $changes
+      Set-PortableRegistration -BundleRoot $BundleRoot -StateDirectory $StateDirectory -PointerPath $pointerPath -CandidatePointer $candidatePointer -Changes $changes -Shims $shims
       $committed = $true
     } catch {
       $failure = $_
@@ -698,13 +790,9 @@ function Invoke-PortableActivation(
             if ($unreconciled.Count -gt 0) {
               throw "Could not reconcile user folders: $($unreconciled -join ', ')"
             }
-            foreach ($file in $changes.Files) {
-              if ((Split-Path -Leaf $file.Path) -notin (Get-PortableShimNames)) { continue }
-              Assert-NoReparsePointAncestor -Path $file.Path -Label "Installed shim recovery"
-              $installed = Get-OptionalPortableRegularFile $file.Path
-              if (!(Test-PortableBytesEqual (Read-OptionalPortableFile $file.Path) $file.OriginalBytes) -or
-                  ($null -ne $installed -and $installed.IsReadOnly -ne $file.OriginalReadOnly)) {
-                throw "Recovery is required. Restore and verify the original installed shim: $($file.Path)"
+            foreach ($shim in $shims) {
+              if (!(Test-PortableShimSnapshot $shim)) {
+                throw "Recovery is required. Restore and verify the original installed shim: $($shim.Path)"
               }
             }
             Remove-Item -LiteralPath $pendingMigrationPath -Force

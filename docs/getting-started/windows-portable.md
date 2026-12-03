@@ -186,8 +186,13 @@ and retain the marker while checking the candidate's configuration, installed sh
 and user PATH. In a new terminal, confirm `frame-compare` launches the candidate;
 only after those checks succeed may you remove the marker before retrying.
 When the pointer still names the previous bundle, follow the listed folder-restoration
-steps. Conflicting or unreadable pointer state requires a manual check before moving
-anything or deleting the marker. If activation succeeds but marker cleanup fails,
+steps. If the installed shims differ from the copies saved in the marker, run
+the PowerShell command printed by the installer to restore their exact bytes and
+read-only attributes. Re-run the installer and keep the marker until it confirms
+the folders are in place and the shims match. For markers from older installers
+that lack shim snapshots, restore the shims from the previous bundle and verify
+them before removing the marker. Conflicting or unreadable pointer state requires
+a manual check before moving anything or deleting the marker. If activation succeeds but marker cleanup fails,
 the installer reports a cleanup error without reversing data or the pointer.
 
 ## Uninstall
