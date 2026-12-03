@@ -90,6 +90,7 @@ class GitHub(release.GitHub):
         self.annotations: dict[str, dict[str, str]] = {}
         self.published_target: dict[str, str] | None = {"type": "commit", "sha": MAIN}
         self.corrupt_download = False
+        self.main_heads = iter([MAIN, MAIN])
 
     def api(self, path: str, *, method: str = "GET", body: Any = None) -> Any:
         if method != "GET":
@@ -107,6 +108,8 @@ class GitHub(release.GitHub):
                 if existing is not None:
                     return existing
                 raise HTTPError(path, self.missing_status, "fixture response", Message(), None)
+            case "GET", ["git", "ref", "heads", "main"]:
+                return {"object": {"type": "commit", "sha": next(self.main_heads)}}
             case "GET", ["git", "ref", "tags", tag]:
                 if tag in self.tag_targets:
                     return {"ref": f"refs/tags/{tag}", "object": self.tag_targets[tag]}
@@ -678,6 +681,21 @@ def test_rc_publisher_requires_secret_before_release_writes(
         _publish_from_cli(monkeypatch, RC, raw)
     assert not github.mutations
     assert raw.read_bytes() == ZIP_BYTES
+
+
+@pytest.mark.usefixtures("portable_checksum")
+@pytest.mark.parametrize("heads", [(OTHER_COMMIT,), (MAIN, OTHER_COMMIT)])
+def test_stable_publisher_stops_when_main_advances(tmp_path: Path, heads: tuple[str, ...]) -> None:
+    github = GitHub()
+    github.main_heads = iter(heads)
+    raw = tmp_path / "raw.zip"
+    raw.write_bytes(ZIP_BYTES)
+
+    with pytest.raises(ReleaseContractError, match="Main advanced"):
+        release.publish(github, History(), MAIN, STABLE, raw, ZIP_DIGEST)
+
+    assert ("PATCH", "releases/99") not in github.mutations
+    assert github.releases[0]["draft"] is True
 
 
 @pytest.mark.usefixtures("portable_checksum")

@@ -177,6 +177,13 @@ class GitHub:
     def _tag_ref(self, tag: str) -> dict[str, Any] | None:
         return self._optional(f"git/ref/tags/{quote(tag, safe='')}")
 
+    def branch_head(self, ref: str) -> str:
+        response = self.api(f"git/ref/{quote(ref.removeprefix('refs/'), safe='/')}")
+        target = response["object"]
+        if target["type"] != "commit" or not SHA_RE.fullmatch(target["sha"]):
+            raise ReleaseContractError(f"GitHub did not return a commit for {ref}.")
+        return target["sha"]
+
     def tag_exists(self, tag: str) -> bool:
         return self._tag_ref(tag) is not None
 
@@ -421,6 +428,14 @@ def _require_unpublished(github: GitHub, tag: str) -> None:
         )
 
 
+def _require_current_main(github: GitHub, sha: str) -> None:
+    current = github.branch_head(MAIN)
+    if current != sha:
+        raise ReleaseContractError(
+            f"Main advanced to {current}; planned {sha}. Re-run release planning."
+        )
+
+
 def publish(
     github: GitHub,
     history: GitHistory,
@@ -490,7 +505,11 @@ def publish(
         or not _assets_match(github, remote, tag, expected_digest=digest)
     ):
         raise ReleaseContractError(f"GitHub draft assets did not verify for {tag}.")
+    if tag == f"v{version}":
+        _require_current_main(github, sha)
     _require_unpublished(github, tag)
+    if tag == f"v{version}":
+        _require_current_main(github, sha)
     result = writer.api(endpoint, method="PATCH", body={"draft": False})
     if result["draft"] is not False or not _right_channel(result, tag):
         raise ReleaseContractError(f"GitHub did not publish {tag} on the requested channel.")
