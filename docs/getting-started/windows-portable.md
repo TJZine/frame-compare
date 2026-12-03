@@ -148,6 +148,8 @@ Run `install.cmd` from the fresh extraction. It moves the previous active bundle
 non-empty `config/`, `comparison_videos/`, and `generated/` folders into the new
 bundle. Application code and runtime files stay in the old bundle.
 
+For bundles older than 0.6.1, install 0.7.0 in a fresh folder with `install.cmd -UserData Leave` and copy your configuration and data manually. Automatic migration starts with 0.6.1.
+
 Keep both bundles on the same volume. For each non-empty folder the installer
 moves, the matching folder in the new bundle must be empty or absent. If either
 condition fails, run `install.cmd -UserData Leave` and copy the files you need

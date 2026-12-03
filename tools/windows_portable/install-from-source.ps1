@@ -179,7 +179,7 @@ $activationLock = Open-PortableActivationLock -StateDirectory $stateDirectory
 try {
   Assert-NoPendingPortableMigration -StateDirectory $stateDirectory
   Assert-NoReparsePointAncestor -Path $pointerPath -Label "Install state"
-  $null = Get-PortableMoveSource -PointerBytes (Read-OptionalPortableFile $pointerPath) -BundleRoot $outDirFullPath -PointerPath $pointerPath
+  $null = Get-PreviousPortableBundle -PointerBytes (Read-OptionalPortableFile $pointerPath) -BundleRoot $outDirFullPath -PointerPath $pointerPath -UserData $UserData
   Push-Location -LiteralPath $repoRoot
   try {
     Update-ProcessPathFromRegistry

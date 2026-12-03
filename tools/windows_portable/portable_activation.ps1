@@ -81,19 +81,14 @@ function Assert-PreviousPortableBundle([string]$BundleRoot) {
     $json = ConvertFrom-PortableUtf8 ([IO.File]::ReadAllBytes($infoPath))
     if (!$json.TrimStart().StartsWith("{")) { throw "Expected a bundle metadata object." }
     $info = $json | ConvertFrom-Json -ErrorAction Stop
-    if (3 -cne $info.schema_version -or $info.schema_version -isnot [ValueType] -or
-        $info.bundle_kind -cne "full" -or $info.platform -cne "windows-x64" -or
-        $info.manifest_version -isnot [ValueType] -or $info.manifest_version -notin @(2, 3) -or
-        $info.app_version -isnot [string] -or [string]::IsNullOrWhiteSpace($info.app_version) -or
-        $info.requirements_lock_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
-        $info.media_runtime_fingerprint -cnotmatch '^[a-f0-9]{64}$' -or
-        $info.media_runtime_fingerprint -cne $info.media_runtime_fingerprints.full) {
+    # v0.6.1 and v0.7.0 both write schema 3. Runtime manifests and fingerprints
+    # can evolve independently of the bundle identity and application layout.
+    if (($info.schema_version -isnot [int] -and $info.schema_version -isnot [long]) -or
+        $info.schema_version -lt 3 -or
+        $info.bundle_kind -isnot [string] -or $info.bundle_kind -cne "full" -or
+        $info.platform -isnot [string] -or $info.platform -cne "windows-x64" -or
+        $info.app_version -isnot [string] -or [string]::IsNullOrWhiteSpace($info.app_version)) {
       throw "Unrecognized Frame Compare bundle metadata."
-    }
-    foreach ($scope in @("analysis", "probe", "alignment", "index", "full")) {
-      if ($info.media_runtime_fingerprints.$scope -cnotmatch '^[a-f0-9]{64}$') {
-        throw "Unrecognized Frame Compare runtime fingerprint: $scope"
-      }
     }
     foreach ($leaf in @("frame-compare.ps1", "python\python.exe", "app\src\frame_compare\__init__.py")) {
       if ($null -eq (Get-OptionalPortableRegularFile (Join-Path $BundleRoot $leaf))) {
@@ -105,7 +100,10 @@ function Assert-PreviousPortableBundle([string]$BundleRoot) {
   }
 }
 
-function Get-PortableMoveSource([byte[]]$PointerBytes, [string]$BundleRoot, [string]$PointerPath) {
+function Get-PreviousPortableBundle(
+  [byte[]]$PointerBytes, [string]$BundleRoot, [string]$PointerPath,
+  [ValidateSet("Move", "Leave")][string]$UserData = "Move"
+) {
   try { $previous = Get-PortablePointerBundle $PointerBytes }
   catch { throw "Cannot safely read the previous registration at $($PointerPath): $($_.Exception.Message)" }
   if ($null -eq $previous -or $previous -eq $BundleRoot) { return $null }
@@ -117,7 +115,7 @@ function Get-PortableMoveSource([byte[]]$PointerBytes, [string]$BundleRoot, [str
   }
   Assert-NoReparsePointAncestor -Path $previous -Label "Previous bundle"
   if (!(Test-Path -LiteralPath $previous)) { return $null }
-  Assert-PreviousPortableBundle $previous
+  if ($UserData -eq "Move") { Assert-PreviousPortableBundle $previous }
   if ((Test-PathWithin $BundleRoot $previous) -or (Test-PathWithin $previous $BundleRoot)) {
     throw "New bundle $BundleRoot must not nest with previous bundle $previous"
   }
@@ -706,7 +704,7 @@ function Invoke-PortableActivation(
     $pendingMigrationPath = Join-Path $StateDirectory "source-migration.pending.json"
     Assert-NoReparsePointAncestor -Path $pointerPath -Label "Install state"
     $originalPointer = Read-OptionalPortableFile $pointerPath
-    $previousBundle = Get-PortableMoveSource -PointerBytes $originalPointer -BundleRoot $BundleRoot -PointerPath $pointerPath
+    $previousBundle = Get-PreviousPortableBundle -PointerBytes $originalPointer -BundleRoot $BundleRoot -PointerPath $pointerPath -UserData $UserData
     $candidatePointer = [Text.Encoding]::UTF8.GetBytes((@{
       schema_version = 1
       install_type = "portable_bundle"

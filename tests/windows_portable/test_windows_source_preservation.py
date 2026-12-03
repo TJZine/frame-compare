@@ -471,11 +471,17 @@ function uv {
     assert not (tmp_path / "appdata/activation-events").exists()
 
 
-@pytest.mark.parametrize("policy", ["Move", "Leave"])
+@pytest.mark.parametrize(
+    ("policy", "owned"),
+    [("Move", True), ("Leave", True), ("Leave", False)],
+    ids=["move", "leave", "leave-unrelated"],
+)
 def test_source_install_moves_only_documented_data(
-    pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path], policy: str
+    pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path], policy: str, owned: bool
 ) -> None:
     script, previous, pointer = source_fixture
+    if not owned:
+        (previous / "bundle_info.json").write_text('{"product": "unrelated"}')
     before = _snapshot(previous)
     result = _run(
         pwsh,
@@ -497,6 +503,9 @@ def test_source_install_moves_only_documented_data(
         assert not (previous / "config").exists()
     else:
         assert _snapshot(previous) == before
+        assert not any(
+            _snapshot(new / name) for name in ("config", "comparison_videos", "generated")
+        )
         assert "older AppData state config" in result.stdout + result.stderr
 
 
@@ -711,6 +720,7 @@ def test_source_install_failure_restores_data_and_pointer(
         "stale",
         "no-info",
         "unrelated-info",
+        "old-schema",
         "wrong-layout",
         "self",
         "nested-child",
@@ -735,6 +745,11 @@ def test_source_install_pointer_edges(
         (previous / "bundle_info.json").unlink()
     elif pointer_kind == "unrelated-info":
         (previous / "bundle_info.json").write_text('{"product": "unrelated"}')
+    elif pointer_kind == "old-schema":
+        info = previous / "bundle_info.json"
+        metadata = json.loads(info.read_bytes())
+        metadata["schema_version"] = 2
+        info.write_text(json.dumps(metadata), encoding="utf-8")
     elif pointer_kind == "wrong-layout":
         (previous / "app/src/frame_compare/__init__.py").unlink()
     elif pointer_kind == "self":
@@ -769,7 +784,7 @@ def test_source_install_pointer_edges(
         assert pointer.read_bytes() == original
         assert not out.exists()
         assert _snapshot(previous) == before
-    elif pointer_kind in {"no-info", "unrelated-info", "wrong-layout"}:
+    elif pointer_kind in {"no-info", "unrelated-info", "old-schema", "wrong-layout"}:
         assert result.returncode != 0
         error = normalized_powershell_output(result.stderr)
         assert "Ambiguous Frame Compare bundle ownership" in error
@@ -1103,6 +1118,103 @@ def test_source_install_refuses_unsafe_pointer_paths(
     assert _snapshot(previous) == before
     assert json.loads(pointer.read_text())["bundle_path"] == malformed
     assert not (script.parents[2] / "dist").exists()
+
+
+@pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
+@pytest.mark.parametrize("identity", ["current", "newer", "unrelated"])
+def test_zip_install_from_builder_identity(
+    pwsh: str,
+    tmp_path: Path,
+    repo_root: Path,
+    source_fixture: tuple[Path, Path, Path],
+    interpreter: str,
+    identity: str,
+) -> None:
+    shell = pwsh if interpreter == "pwsh" else shutil.which("powershell")
+    assert shell is not None
+    script, previous, pointer = source_fixture
+    tooling = repo_root / "tools/windows_portable"
+    shutil.copyfile(
+        repo_root / "src/frame_compare/__init__.py", previous / "app/src/frame_compare/__init__.py"
+    )
+    (previous / "requirements.lock.txt").write_text("fixture requirements", encoding="utf-8")
+    # Run the actual writer and launcher generator without provisioning the runtime.
+    build = _run(
+        pwsh,
+        r"""
+$ErrorActionPreference = 'Stop'
+$builder = Join-Path $env:TOOLING 'build_portable.ps1'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+  $builder, [ref]$tokens, [ref]$errors
+)
+if ($errors.Count -ne 0) { throw "Build script failed to parse: $errors" }
+foreach ($definition in $ast.FindAll({
+  param($node)
+  $node -is [System.Management.Automation.Language.FunctionDefinitionAst]
+}, $false)) {
+  Invoke-Expression $definition.Extent.Text
+}
+. (Join-Path $env:TOOLING 'version_utils.ps1')
+. (Join-Path $env:TOOLING 'portable_launchers.ps1')
+$manifest = Get-Content -LiteralPath (Join-Path $env:TOOLING 'manifest.windows-x64.json') -Raw |
+  ConvertFrom-Json
+$version = Get-AppVersionFromSource (Join-Path $env:PREVIOUS 'app')
+Write-BundleInfo -BundleRoot $env:PREVIOUS -AppVersion $version -Manifest $manifest
+Write-LauncherFiles -BundleRoot $env:PREVIOUS
+""",
+        tmp_path,
+        TOOLING=str(tooling),
+        PREVIOUS=str(previous),
+    )
+    assert build.returncode == 0, build.stdout + build.stderr
+
+    out = tmp_path / "candidate"
+    out.mkdir()
+    info = previous / "bundle_info.json"
+    shutil.copyfile(info, out / info.name)
+    (out / "frame-compare.ps1").write_text(_VERSION_LAUNCHER)
+    shutil.copytree(tooling / "shim", out / "shim")
+    shutil.copyfile(tooling / "install.ps1", out / "install.ps1")
+    for name in ("portable_activation.ps1", "path_safety.ps1"):
+        shutil.copyfile(script.with_name(name), out / name)
+
+    policy = "Move"
+    if identity == "newer":
+        metadata = json.loads(info.read_bytes())
+        metadata["schema_version"] += 1
+        metadata["manifest_version"] += 1
+        info.write_text(json.dumps(metadata), encoding="utf-8")
+    elif identity == "unrelated":
+        info.write_text('{"product": "unrelated"}', encoding="utf-8")
+        policy = "Leave"
+
+    before = _snapshot(previous)
+    folders = ("config", "comparison_videos", "generated")
+    data = {name: _snapshot(previous / name) for name in folders}
+    result = _run(
+        shell,
+        "& $env:INSTALL -UserData $env:POLICY",
+        tmp_path,
+        INSTALL=str(out / "install.ps1"),
+        POLICY=policy,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert Path(json.loads(pointer.read_bytes())["bundle_path"]) == out
+    assert not pointer.with_name("source-migration.pending.json").exists()
+    if policy == "Move":
+        assert {name: _snapshot(out / name) for name in folders} == data
+        assert all(not (previous / name).exists() for name in folders)
+        assert _snapshot(previous) == {
+            name: payload
+            for name, payload in before.items()
+            if name.split("/", 1)[0] not in folders
+        }
+    else:
+        assert _snapshot(previous) == before
+        assert not any((out / name).exists() for name in folders)
 
 
 @pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
