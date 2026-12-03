@@ -59,10 +59,20 @@ def test_first_comparison_input_tree_guard(repo_root: Path, filename: str, appro
 
 def test_benchmark_preparation_uses_role_named_inputs(repo_root: Path) -> None:
     guide = (repo_root / "docs/analysis-performance-validation.md").read_text(encoding="utf-8")
+    _check_benchmark_inputs(guide)
+
+
+def _check_benchmark_inputs(guide: str) -> None:
     commands = "\n".join(re.findall(r"^```powershell\b[^\n]*\n(.*?)^```", guide, re.M | re.S))
+    arguments = re.finditer(
+        rf"'(?P<single>[^'\n]+\.{_MEDIA_EXTENSION})'"
+        rf'|"(?P<double>[^"\n]+\.{_MEDIA_EXTENSION})"'
+        rf"""|(?<![^\s(=,;])(?P<bare>[^\s'"(),;]+\.{_MEDIA_EXTENSION})(?=$|[\s),;])""",
+        commands,
+        re.I,
+    )
     inputs = {
-        PureWindowsPath(path)
-        for _, path in re.findall(rf"""(['"])([^'"\n]+\.{_MEDIA_EXTENSION})\1""", commands, re.I)
+        PureWindowsPath(match["single"] or match["double"] or match["bare"]) for match in arguments
     }
     expected = {
         PureWindowsPath("comparison_videos", f"{case}-{role}.mkv")
@@ -74,3 +84,30 @@ def test_benchmark_preparation_uses_role_named_inputs(repo_root: Path) -> None:
             "Use the hdr-film and animation reference/comparison input aliases in benchmark commands.",
             pytrace=False,
         )
+
+
+def test_benchmark_path_guard_accepts_bare_role_paths(repo_root: Path) -> None:
+    guide = (repo_root / "docs/analysis-performance-validation.md").read_text(encoding="utf-8")
+    approved = r"comparison_videos\hdr-film-reference.mkv"
+    quoted = f"'{approved}'"
+    assert quoted in guide
+    _check_benchmark_inputs(guide.replace(quoted, approved, 1))
+
+
+@pytest.mark.parametrize(
+    "unapproved",
+    [
+        pytest.param(r"C:\private\local-source.mkv", id="bare"),
+        pytest.param('"C:\\private\'s files\\local-source.mkv"', id="quoted"),
+    ],
+)
+def test_benchmark_path_guard_rejects_extra_positional_path(
+    repo_root: Path, unapproved: str
+) -> None:
+    guide = (repo_root / "docs/analysis-performance-validation.md").read_text(encoding="utf-8")
+    example = guide.replace(
+        "$FilmReference $FilmComparison", f"$FilmReference $FilmComparison {unapproved}", 1
+    )
+    with pytest.raises(pytest.fail.Exception, match="input aliases") as error:
+        _check_benchmark_inputs(example)
+    assert unapproved not in str(error.value)
