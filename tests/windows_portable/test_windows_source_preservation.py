@@ -1505,14 +1505,38 @@ finally { $held.Dispose() }
         if boundary == "before-pointer":
             assert "saved bytes" in output
             assert "safe to delete" not in output
-            command = next(
-                line.removeprefix("WARNING: ")
-                for line in retry.stdout.splitlines()
-                if "; Restore-PortablePreviousShims" in line
-            )
-            restore = _run(pwsh, "$ErrorActionPreference = 'Stop'; " + command, tmp_path)
-            assert restore.returncode == 0, restore.stdout + restore.stderr
-            assert installed_shim.read_bytes() == legacy_shim
+            damaged_shim = installed_shim.read_bytes()
+            assert damaged_shim != legacy_shim
+            for executable in (pwsh, shutil.which("powershell")):
+                if executable is None:
+                    continue
+                installed_shim.write_bytes(damaged_shim)
+                refusal = retry
+                if executable != pwsh:
+                    refusal = _run(
+                        executable,
+                        "$ErrorActionPreference = 'Stop'; . $env:HELPER; "
+                        "Assert-NoPendingPortableMigration (Get-PortableStateDirectory)",
+                        tmp_path,
+                        HELPER=str(injected_script),
+                    )
+                    assert refusal.returncode != 0
+                lines = refusal.stdout.splitlines()
+                command_index = next(
+                    i + 1 for i, line in enumerate(lines) if line.endswith("In PowerShell run:")
+                )
+                command = lines[command_index].removeprefix("WARNING: ")
+                restore = _run(
+                    executable,
+                    "$ErrorActionPreference = 'Stop'; "
+                    "Set-ExecutionPolicy Restricted -Scope Process -Force; "
+                    "if ((Get-ExecutionPolicy) -ne 'Restricted') { throw 'Expected Restricted' }; "
+                    + command,
+                    tmp_path,
+                )
+                assert restore.returncode == 0, (executable, restore.stdout, restore.stderr)
+                assert "Restored and verified the previous installed shims" in restore.stdout
+                assert installed_shim.read_bytes() == legacy_shim
             doctor = _run(pwsh, "& $env:SHIM doctor --json", tmp_path, SHIM=str(installed_shim))
             assert doctor.returncode == 0, doctor.stdout + doctor.stderr
             assert json.loads(doctor.stdout) == {"version": "0.6.1"}

@@ -1,3 +1,5 @@
+param([switch]$RestorePreviousShims)
+
 . (Join-Path $PSScriptRoot "path_safety.ps1")
 
 function Get-PortableStateDirectory() {
@@ -264,8 +266,11 @@ function Write-PendingMigrationRefusal([string]$MarkerPath, [string]$PointerPath
       if (!$shimsMatch) {
         if ($hasShimSnapshots) {
           $helper = (Join-Path $PSScriptRoot "portable_activation.ps1").Replace("'", "''")
+          $engine = if ($PSVersionTable.PSEdition -eq "Desktop") { "powershell.exe" } else { "pwsh.exe" }
+          $enginePath = (Join-Path $PSHOME $engine).Replace("'", "''")
           Write-Warning "Restore and verify the installed launcher shims from the saved bytes in $MarkerPath. In PowerShell run:"
-          Write-Warning ". '$helper'; Restore-PortablePreviousShims"
+          # Windows PowerShell wraps warning text even when the output is redirected.
+          Write-Host "& '$enginePath' -NoProfile -ExecutionPolicy Bypass -File '$helper' -RestorePreviousShims"
           Write-Warning "Retain the marker until the listed folders are restored and a retry confirms recovery."
         } else {
           Write-Warning "Recovery must be retried. Restore and verify the installed launcher shims from the previous bundle before removing the pending migration marker: $MarkerPath"
@@ -509,7 +514,6 @@ function Get-PortableRegistrationShims([string]$BundleRoot, [string]$StateDirect
     $source = Join-Path $shimSource $name
     $target = Join-Path $binDir $name
     Assert-NoReparsePointAncestor -Path $source -Label "Bundle shim"
-    Assert-NoReparsePointAncestor -Path $target -Label "Installed shim"
     if (!(Test-Path -LiteralPath $source -PathType Leaf)) {
       throw "Shim file is missing: $source"
     }
@@ -828,4 +832,10 @@ function Invoke-PortableActivation(
   } finally {
     if ($ownsLock) { $ActivationLock.Dispose() }
   }
+}
+
+if ($RestorePreviousShims) {
+  $ErrorActionPreference = "Stop"
+  Set-StrictMode -Version Latest
+  Restore-PortablePreviousShims
 }
