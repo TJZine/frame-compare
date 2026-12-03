@@ -40,16 +40,30 @@ def terminal_traces(state: Action = "body", prefix: Trace = ()) -> Iterator[tupl
 
 
 @pytest.mark.parametrize(
-    ("trace", "status"),
+    ("trace", "status", "write_error_type"),
     [
-        pytest.param(trace, status, id="-".join(f"{action}.{outcome}" for action, outcome in trace))
+        pytest.param(
+            trace,
+            status,
+            write_error_type,
+            id="-".join(
+                [
+                    write_error_type.__name__ if write_error_type else "written",
+                    *(f"{action}.{outcome}" for action, outcome in trace),
+                ]
+            ),
+        )
         for trace, status in terminal_traces()
+        for write_error_type in (
+            (None, OSError, KeyboardInterrupt, asyncio.CancelledError)
+            if trace[-1] in {("advance", "error"), ("body", "cleanup-error")}
+            else (None, OSError)
+        )
     ],
 )
-@pytest.mark.parametrize("write_fails", [False, True], ids=["written", "write-failed"])
 @pytest.mark.parametrize("handling_error", [False, True], ids=["normal-caller", "caller-in-except"])
 async def test_completion_model(
-    trace: Trace, status: Status, write_fails: bool, handling_error: bool
+    trace: Trace, status: Status, write_error_type: type[BaseException] | None, handling_error: bool
 ) -> None:
     faults = dict(trace)
     step_error: BaseException = RuntimeError("step failure")
@@ -57,9 +71,12 @@ async def test_completion_model(
         step_error = AudioAlignmentCleanupError("resource not released")
     elif faults["body"] == "cancel":
         step_error = asyncio.CancelledError()
-    write_error = OSError("stderr closed")
-    expected_error = write_error if write_fails else None
-    if status in (Status.FAILED, Status.INTERRUPTED):
+    write_error = write_error_type("completion failed") if write_error_type else None
+    expected_error = write_error
+    if status in (Status.FAILED, Status.INTERRUPTED) and (
+        not isinstance(write_error, (KeyboardInterrupt, asyncio.CancelledError))
+        or isinstance(step_error, AudioAlignmentCleanupError)
+    ):
         expected_error = step_error
 
     observed_actions: list[Action | Status] = []
@@ -75,7 +92,7 @@ async def test_completion_model(
 
         def complete_phase(self, status: Status = Status.COMPLETED, **_details: object) -> None:
             observed_actions.append(status)
-            if write_fails:
+            if write_error is not None:
                 raise write_error
 
     def body() -> str:

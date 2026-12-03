@@ -247,7 +247,9 @@ class RunSteps:
                 status = ProgressPhaseStatus.COMPLETED
         except BaseException as error:
             status = self._raised_status(name, error)
-            with suppress(Exception):
+            # An alignment cleanup failure must survive even a second interruption.
+            ignored = BaseException if isinstance(error, AudioAlignmentCleanupError) else Exception
+            with suppress(ignored):
                 completion.write(reporter, name, status, retain)
             raise
         completion.write(reporter, name, status, retain)
