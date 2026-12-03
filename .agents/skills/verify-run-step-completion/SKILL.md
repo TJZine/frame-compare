@@ -12,17 +12,19 @@ regular CI pytest job collects this file on every PR.
 uv run --no-sync pytest -q tests/orchestration/test_run_step_completion_model.py
 ```
 
-A failed step must keep its exception and terminal status when writing its last
-progress line also fails. Otherwise a closed stderr can change the CLI exit code
-for an alignment cleanup failure. A completion write that fails after success
+When a failed step also encounters an ordinary progress-write error, keep its
+exception and terminal status. A completion interrupt takes precedence over an
+ordinary step failure. An alignment cleanup failure survives either kind of
+completion error. A completion write that fails after success
 or a handled warning must itself surface, even inside a caller's exception handler.
 
 The executable transition table in
 `tests/orchestration/test_run_step_completion_model.py` models one admitted,
 warn-only alignment step. Its paths start at the body, pass through the success
 description and progress advance when reachable, and end with one completion
-write. Pytest replays all six terminal paths with both write outcomes and both
-caller contexts on production code. The fixture controls the callbacks and
+write. Pytest replays all six terminal paths with both ordinary write outcomes
+and both caller contexts on production code. Interrupting completion is also
+tested after a failed advance or failed alignment cleanup. The fixture controls the callbacks and
 compares the exception object, progress events, and return value. The scope
 includes a body raising cancellation. Timing of incoming task cancellation,
 native cleanup, persisted run records and terminal rendering have separate
@@ -37,14 +39,14 @@ for alignment.
 
 A failing case name gives the caller context, completion write result and
 ordered callback outcomes. For example, on the parent of the fix in PR #187,
-`a9b82f13`, `normal-caller-write-failed-body.cleanup-error` observed an
+`a9b82f13`, `normal-caller-OSError-body.cleanup-error` observed an
 `OSError` in place of `AudioAlignmentCleanupError`. The later `e692e4ae`
 implementation still lost errors from the description and progress advance.
 Fetch the historical controls with
 `git fetch origin refs/pull/187/head refs/pull/188/head`.
 To replay either version, create a disposable worktree at that commit, copy the
-current model file into its corresponding tests directory, and run the command
-there.
+current model file into its corresponding tests directory, run
+`uv sync --group dev --frozen` there, then run the model command.
 
 For a changed contract, compare the shortest failing trace with the production
 callback order and the outcome the caller should receive. Update the transition
