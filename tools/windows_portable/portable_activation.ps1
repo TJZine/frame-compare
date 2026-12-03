@@ -506,7 +506,6 @@ function Update-PortableUserPath([string]$BinDir, [switch]$Remove, [hashtable]$C
 
 function Get-PortableRegistrationShims([string]$BundleRoot, [string]$StateDirectory) {
   $binDir = Join-Path (Split-Path -Parent $StateDirectory) "bin"
-  Assert-NoReparsePointAncestor -Path $binDir -Label "Installed shims"
   $shimSource = Join-Path $BundleRoot "shim"
   foreach ($name in Get-PortableShimNames) {
     $source = Join-Path $shimSource $name
