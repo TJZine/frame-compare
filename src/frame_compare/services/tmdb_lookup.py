@@ -9,6 +9,7 @@ import httpx
 from frame_compare.services.errors import TmdbError, TmdbRateLimitedError
 from frame_compare.services.tmdb_cache import TmdbCache
 from frame_compare.services.types import MetadataConfig, ParsedMetadata, TmdbMetadata
+from frame_compare.utils.http_logging import hide_transport_logs
 
 type _TmdbMediaType = Literal["movie", "tv"]
 
@@ -45,11 +46,12 @@ async def _request_tmdb_search(
     config: MetadataConfig,
     client: httpx.AsyncClient,
 ) -> httpx.Response:
-    return await client.get(
-        url,
-        params=params,
-        timeout=config.timeout_seconds,
-    )
+    with hide_transport_logs():
+        return await client.get(
+            url,
+            params=params,
+            timeout=config.timeout_seconds,
+        )
 
 
 def _raise_for_tmdb_response(response: httpx.Response) -> None:

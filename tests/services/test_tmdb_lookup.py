@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 from pathlib import Path
 from typing import Literal
 
@@ -14,6 +15,36 @@ from frame_compare.services.errors import TmdbError, TmdbRateLimitedError
 from frame_compare.services.tmdb_cache import TmdbCache
 from frame_compare.services.types import MetadataConfig, ParsedMetadata, TmdbMetadata
 from frame_compare.utils.logging import configure_logging
+
+
+@pytest.mark.anyio
+async def test_tmdb_api_key_is_hidden_from_httpx_logs(caplog: pytest.LogCaptureFixture) -> None:
+    api_key = "a" * 32
+    config = MetadataConfig(api_key=api_key)
+    unrelated_url = "https://example.com/health"
+    tmdb_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url == unrelated_url:
+            return httpx.Response(204)
+        assert request.url.host == "api.themoviedb.org"
+        assert request.url.params["api_key"] == api_key
+        tmdb_paths.append(request.url.path)
+        if request.url.path == "/3/search/multi":
+            return httpx.Response(200, json={"results": []})
+        assert request.url.path == "/3/movie/42/alternative_titles"
+        return httpx.Response(200, json={"titles": []})
+
+    caplog.set_level(logging.INFO, logger="httpx")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await tmdb_lookup.search_tmdb(ParsedMetadata(title="Arrival"), config, client)
+        await tmdb_lookup.fetch_tmdb_alternative_titles(42, "movie", config, client)
+        await client.get(unrelated_url)
+
+    assert tmdb_paths == ["/3/search/multi", "/3/movie/42/alternative_titles"]
+    messages = [record.getMessage() for record in caplog.records if record.name == "httpx"]
+    assert all(api_key not in message for message in messages)
+    assert any(unrelated_url in message for message in messages)
 
 
 @pytest.mark.anyio

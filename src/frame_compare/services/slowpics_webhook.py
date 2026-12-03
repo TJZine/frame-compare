@@ -4,17 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import ssl
-from collections.abc import Awaitable, Callable, Generator
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
 import httpx
 
 from frame_compare import __version__
+from frame_compare.utils.http_logging import hide_transport_logs
 from frame_compare.utils.run_warnings import RunWarning
 
 WEBHOOK_TIMEOUT_SECONDS = 10.0
@@ -31,8 +29,6 @@ WEBHOOK_VALIDATION_WARNING = RunWarning(
     "slow.pics webhook: delivery skipped",
     "because the configured webhook URL is not an HTTPS URL",
 )
-
-_WEBHOOK_DELIVERY = ContextVar[bool]("webhook_delivery", default=False)
 
 
 class WebhookFailureKind(StrEnum):
@@ -87,33 +83,6 @@ def _validate_webhook_url(webhook_url: str) -> httpx.URL | None:
         return None
 
 
-def _allow_transport_log(_record: logging.LogRecord) -> bool:
-    return not _WEBHOOK_DELIVERY.get()
-
-
-def _install_transport_log_filter() -> None:
-    # Logger filters run only on the emitting logger. HTTP Core traces raw
-    # headers on these child loggers before HTTPX runs its response hooks.
-    for name in (
-        "httpx",
-        "httpcore.connection",
-        "httpcore.http11",
-        "httpcore.http2",
-        "httpcore.proxy",
-        "httpcore.socks",
-    ):
-        logging.getLogger(name).addFilter(_allow_transport_log)
-
-
-@contextmanager
-def _hide_webhook_request_log() -> Generator[None]:
-    token = _WEBHOOK_DELIVERY.set(True)
-    try:
-        yield
-    finally:
-        _WEBHOOK_DELIVERY.reset(token)
-
-
 async def _discard_redirect_location(response: httpx.Response) -> None:
     # HTTPX builds a redirect request even when following redirects is disabled.
     if response.is_redirect:
@@ -163,7 +132,6 @@ async def deliver_slowpics_webhook(
         return _failure_result(WebhookFailureKind.TRANSPORT)
 
     body = json.dumps({"content": slowpics_url}, separators=(",", ":")).encode("utf-8")
-    _install_transport_log_filter()
     async with httpx.AsyncClient(
         transport=transport,
         timeout=httpx.Timeout(WEBHOOK_TIMEOUT_SECONDS),
@@ -177,7 +145,7 @@ async def deliver_slowpics_webhook(
             can_retry = attempt + 1 < WEBHOOK_ATTEMPTS
             delay = 2.0**attempt
             try:
-                with _hide_webhook_request_log():
+                with hide_transport_logs():
                     async with client.stream("POST", url, content=body) as response:
                         status = response.status_code
                         headers = response.headers
