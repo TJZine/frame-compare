@@ -175,15 +175,13 @@ def test_run_renders_multiline_warning_detail_literally(
 
 
 @pytest.mark.parametrize("broken", [False, True], ids=["summary-written", "broken-pipe"])
-def test_run_restores_interruption_console_hook(
+def test_run_preserves_interruption_exit_when_writing_summary(
     broken: bool, monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     stream = StringIO()
     write = Mock(wraps=stream.write, side_effect=BrokenPipeError if broken else None)
     monkeypatch.setattr(stream, "write", write)
-    summary_console = Console(file=stream, no_color=True)
-    original_handler = Mock()
-    summary_console.on_broken_pipe = original_handler
+    summary_console = human_console(file=stream, stderr=True, no_color=True)
 
     def console_factory(*, stderr: bool = False, no_color: bool = False) -> Console:
         return summary_console if stderr else human_console(no_color=no_color)
@@ -199,8 +197,7 @@ def test_run_restores_interruption_console_hook(
     assert result.exit_code == int(ExitCode.INTERRUPTED)
     write.assert_called()
     assert stream.getvalue().strip() == ("" if broken else "! Interrupted")
-    original_handler.assert_not_called()
-    assert summary_console.on_broken_pipe is original_handler
+    assert summary_console.quiet is broken
 
 
 def test_run_non_tty_routes_fps_diagnostics_through_logging(

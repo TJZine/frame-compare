@@ -1,8 +1,10 @@
 """Tests for the shared terminal style tokens (S3)."""
 
 import io
+import os
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from rich.console import Console
@@ -56,6 +58,27 @@ def test_human_console_disables_highlight(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(stream, "isatty", lambda: True)
     human_console(file=stream, width=100).print("seed 20202020")
     assert stream.getvalue() == "seed 20202020\n"
+
+
+@pytest.mark.parametrize("explicit_file", [False, True], ids=["stderr-flag", "stderr-file"])
+@pytest.mark.parametrize("operation", ["write", "flush"])
+def test_stderr_human_console_quiets_on_broken_pipe(
+    monkeypatch: pytest.MonkeyPatch, explicit_file: bool, operation: str
+) -> None:
+    stderr = io.StringIO()
+    broken = Mock(side_effect=BrokenPipeError)
+    redirect = Mock()
+    monkeypatch.setattr(stderr, operation, broken)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    monkeypatch.setattr(os, "dup2", redirect)
+    console = human_console(file=stderr) if explicit_file else human_console(stderr=True)
+
+    console.print("a warning")
+    assert console.quiet
+    console.print("another warning")
+
+    broken.assert_called_once()
+    redirect.assert_not_called()
 
 
 @pytest.mark.parametrize(

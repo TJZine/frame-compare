@@ -89,11 +89,6 @@ class ConsoleFactory(Protocol):
     def __call__(self, *, stderr: bool, no_color: bool) -> Console: ...
 
 
-def _raise_broken_pipe() -> None:
-    # Rich's default hook redirects process stdout even for a stderr console.
-    raise BrokenPipeError
-
-
 class ConfigureLoggingFn(Protocol):
     def __call__(
         self, *, level: str, log_format: str, rich_output: bool, no_color: bool
@@ -368,16 +363,7 @@ def handle_run(args: RunCliRawArgs, deps: RunCommandDeps) -> None:
                 interruption_console = deps.console_factory(
                     stderr=True, no_color=effective_no_color
                 )
-                original_handler = interruption_console.on_broken_pipe
-                had_instance_handler = "on_broken_pipe" in vars(interruption_console)
-                interruption_console.on_broken_pipe = _raise_broken_pipe
-                try:
-                    print_interruption(interruption_console, interrupted, root=args.resolved_root)
-                finally:
-                    if had_instance_handler:
-                        interruption_console.on_broken_pipe = original_handler
-                    else:
-                        del interruption_console.on_broken_pipe
+                print_interruption(interruption_console, interrupted, root=args.resolved_root)
         raise typer.Exit(code=int(ExitCode.INTERRUPTED)) from None
     except Exception as error:
         if failure_diagnostics is None:

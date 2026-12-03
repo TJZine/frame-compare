@@ -91,6 +91,13 @@ def human_console(
         highlight=False,
     )
 
+    if stderr or file is sys.stderr:
+        # Rich's default hook redirects process stdout and exits even for stderr.
+        def quiet_stderr() -> None:
+            console.quiet = True
+
+        console.on_broken_pipe = quiet_stderr
+
     # Rich assigns dumb terminals a fixed size even when the stream is a PTY.
     if width is None and console.is_dumb_terminal:
         with suppress(OSError, ValueError):
