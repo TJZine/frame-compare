@@ -50,10 +50,11 @@ class History(release.GitHistory):
         self.tag_commits = {RC: PRE_RELEASE, STABLE: MAIN}
         self.trees = {MAIN: "same-tree", PRE_RELEASE: "same-tree", OTHER_COMMIT: "different-tree"}
         self.heads: list[str] = []
+        self.main_sha = MAIN
 
     def head(self, ref: str) -> str:
         self.heads.append(ref)
-        return {release.MAIN: MAIN, release.PRE_RELEASE: PRE_RELEASE}[ref]
+        return {release.MAIN: self.main_sha, release.PRE_RELEASE: PRE_RELEASE}[ref]
 
     def tag_commit(self, tag: str) -> str | None:
         return self.tag_commits.get(tag)
@@ -161,7 +162,11 @@ class GitHub(release.GitHub):
         asset_id = 10 * identifier
         name = release.zip_name(tag)
         self.binary.update({asset_id: ZIP_BYTES, asset_id + 1: f"{ZIP_DIGEST}  {name}\n".encode()})
+        sha = PRE_RELEASE if "-rc." in tag else MAIN
+        if not draft:
+            self.tag_targets[tag] = {"type": "commit", "sha": sha}
         value = {
+            "target_commitish": sha,
             "id": identifier,
             "tag_name": tag,
             "draft": draft,
@@ -322,6 +327,8 @@ def test_rc_discards_only_own_stale_drafts_then_allocates_next_existing_tag_seri
     github, history = GitHub(), History()
     github.add_release(RC)
     history.tag_commits[RC] = OTHER_COMMIT
+    github.releases[0]["target_commitish"] = OTHER_COMMIT
+    github.tag_targets[RC]["sha"] = OTHER_COMMIT
     stale = github.add_release(f"{STABLE}-rc.11", draft=True)
     earlier = github.add_release("v0.7.0-rc.9", draft=True)
     preview = github.add_release(f"{STABLE}-rc.preview", draft=True)
@@ -373,6 +380,44 @@ def test_stable_skips_rc_missing_from_snapshot_and_uses_complete_equal_tree_rc()
 
     assert release.plan_stable(github, history, MAIN) == release.Plan(MAIN, VERSION, STABLE)
     assert github.downloads == [candidate["assets"][1]["id"]]
+    assert not github.mutations
+
+
+def test_moved_rc_cannot_be_reused_even_with_matching_tree() -> None:
+    github, history = GitHub(), History()
+    github.add_release(RC)
+    history.tag_commits[RC] = MAIN
+    github.tag_targets[RC]["sha"] = MAIN
+
+    with pytest.raises(ReleaseContractError, match="recorded release commit"):
+        release.plan_rc(github, history, PRE_RELEASE)
+    with pytest.raises(ReleaseContractError, match="no complete RC"):
+        release.plan_stable(github, history, MAIN)
+    assert not github.mutations
+
+
+def test_stable_with_wrong_tag_after_failed_publication_requires_repair() -> None:
+    github, history = GitHub(), History()
+    github.add_release(RC)
+    draft = github.add_release(STABLE, draft=True)
+    github.tag_targets[STABLE] = {"type": "commit", "sha": OTHER_COMMIT}
+
+    with pytest.raises(ReleaseContractError, match="resolves to"):
+        release.plan_stable(github, history, MAIN)
+    assert draft in github.releases
+    assert not github.mutations
+
+
+def test_historical_stable_is_complete_after_main_advances_until_tag_moves() -> None:
+    github, history = GitHub(), History()
+    github.add_release(STABLE)
+    history.main_sha = OTHER_COMMIT
+    history.versions[OTHER_COMMIT] = VERSION
+
+    assert release.plan_stable(github, history, OTHER_COMMIT).status == "complete"
+    github.tag_targets[STABLE]["sha"] = OTHER_COMMIT
+    with pytest.raises(ReleaseContractError, match="published but incomplete"):
+        release.plan_stable(github, history, OTHER_COMMIT)
     assert not github.mutations
 
 

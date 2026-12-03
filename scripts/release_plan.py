@@ -277,10 +277,21 @@ def _right_channel(release: Mapping[str, Any], tag: str) -> bool:
     return release["tag_name"] == tag and release["prerelease"] is ("-rc." in tag)
 
 
+def _recorded_commit(release: Mapping[str, Any]) -> str | None:
+    target = release.get("target_commitish")
+    return target if isinstance(target, str) and SHA_RE.fullmatch(target) else None
+
+
+def _matches_recorded_tag(github: GitHub, release: Mapping[str, Any], tag: str) -> bool:
+    target = _recorded_commit(release)
+    return target is not None and github.tag_commit(tag) == target
+
+
 def complete(github: GitHub, release: Mapping[str, Any], tag: str) -> bool:
     return (
         release["draft"] is False
         and _right_channel(release, tag)
+        and _matches_recorded_tag(github, release, tag)
         and _assets_match(github, release, tag)
     )
 
@@ -315,7 +326,12 @@ def tested_rc(
         ):
             continue
         commit = history.tag_commit(tag)
-        if commit is not None and history.tree(commit) == tree and complete(github, release, tag):
+        if (
+            commit is not None
+            and commit == _recorded_commit(release)
+            and history.tree(commit) == tree
+            and complete(github, release, tag)
+        ):
             return tag
     return None
 
@@ -336,6 +352,8 @@ def plan_rc(github: GitHub, history: GitHistory, event_sha: str) -> Plan:
     stable_tag = f"v{version}"
     stable = github.release(stable_tag)
     if stable is not None and stable["draft"] is False and _right_channel(stable, stable_tag):
+        if not _matches_recorded_tag(github, stable, stable_tag):
+            raise ReleaseContractError(f"{stable_tag} does not match its recorded release commit.")
         return Plan(
             sha,
             version,
@@ -363,6 +381,8 @@ def plan_rc(github: GitHub, history: GitHistory, event_sha: str) -> Plan:
             raise ReleaseContractError(
                 f"Published RC {tag} is missing from the fetched Git tags. Re-run all jobs."
             )
+        if commit != _recorded_commit(release) or not _matches_recorded_tag(github, release, tag):
+            raise ReleaseContractError(f"{tag} does not match its recorded release commit.")
         if commit == sha:
             matching_rcs.append(release)
     if matching_rcs:
@@ -395,6 +415,8 @@ def plan_stable(github: GitHub, history: GitHistory, event_sha: str) -> Plan:
         if not complete(github, stable, tag):
             raise ReleaseContractError(f"{tag} is published but incomplete; repair it by hand.")
         return Plan(sha, version, tag, "complete", f"{tag} is already published.")
+    if github.tag_exists(tag):
+        _require_exact_tag(github, tag, sha)
     # The by-tag endpoint does not expose unpublished drafts.
     releases = list(github.pages("releases"))
     for release in releases:
@@ -415,7 +437,12 @@ def release_please_enabled(github: GitHub, history: GitHistory) -> bool:
     if stable is None or stable["draft"] is not False or not _right_channel(stable, tag):
         return False
     commit = history.tag_commit(tag)
-    return commit is not None and history.is_ancestor(commit, sha)
+    return (
+        commit is not None
+        and commit == _recorded_commit(stable)
+        and _matches_recorded_tag(github, stable, tag)
+        and history.is_ancestor(commit, sha)
+    )
 
 
 def _require_unpublished(github: GitHub, tag: str) -> None:
