@@ -51,7 +51,7 @@ def prove_vsview_distribution_contract() -> None:
         "vapoursynth-lsmas": "1310.0.0.0",
         "vspackrgb": "2.0.0",
         "vsview": "0.14.0",
-        "cyclopts": "5.4.2",
+        "cyclopts": "5.6.0",
         "vsjetengine": "2.0.0",
     }
     observed = {name: importlib.metadata.version(name) for name in expected}
