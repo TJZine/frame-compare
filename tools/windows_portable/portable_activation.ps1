@@ -650,13 +650,7 @@ function Assert-PortableLauncherVersion([string]$Launcher) {
   }
 }
 
-function Invoke-PortableActivation(
-  [string]$BundleRoot, [string]$StateDirectory,
-  [ValidateSet("Move", "Leave")][string]$UserData = "Move",
-  [IO.FileStream]$ActivationLock = $null
-) {
-  $BundleRoot = ConvertTo-PortableBundlePath $BundleRoot
-  Assert-NoReparsePointAncestor -Path $BundleRoot -Label "New bundle"
+function Assert-PortableBundleOutsideRegistration([string]$BundleRoot, [string]$StateDirectory) {
   $installRoot = ConvertTo-PortableBundlePath (Split-Path -Parent $StateDirectory)
   $managedPaths = @((Join-Path $installRoot "bin"), (ConvertTo-PortableBundlePath $StateDirectory))
   foreach ($managedPath in $managedPaths) {
@@ -665,6 +659,16 @@ function Invoke-PortableActivation(
       throw "Bundle must not overlap the Frame Compare install root: $BundleRoot (install root: $installRoot)"
     }
   }
+}
+
+function Invoke-PortableActivation(
+  [string]$BundleRoot, [string]$StateDirectory,
+  [ValidateSet("Move", "Leave")][string]$UserData = "Move",
+  [IO.FileStream]$ActivationLock = $null
+) {
+  $BundleRoot = ConvertTo-PortableBundlePath $BundleRoot
+  Assert-NoReparsePointAncestor -Path $BundleRoot -Label "New bundle"
+  Assert-PortableBundleOutsideRegistration -BundleRoot $BundleRoot -StateDirectory $StateDirectory
 
   $launcher = Join-Path $BundleRoot "frame-compare.ps1"
   Assert-NoReparsePointAncestor -Path $launcher -Label "Bundle launcher"

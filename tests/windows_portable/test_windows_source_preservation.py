@@ -333,6 +333,32 @@ $global:LASTEXITCODE = 0
     return owner / "install-from-source.ps1", previous, pointer
 
 
+@pytest.mark.parametrize("managed", ["bin", "state"])
+@pytest.mark.parametrize("extended", [False, True], ids=["drive", "extended-drive"])
+def test_source_install_refuses_managed_output_before_provisioning(
+    pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path], managed: str, extended: bool
+) -> None:
+    script, previous, pointer = source_fixture
+    out = pointer.parent.parent / managed / "fresh-child"
+    requested_out = ("\\\\?\\" if extended else "") + str(out)
+    old_pointer = pointer.read_bytes()
+    before = _snapshot(previous)
+
+    result = _run(
+        pwsh,
+        "function uv { throw 'Unexpected Python provisioning' }; & $env:INSTALL -OutDir $env:OUT",
+        tmp_path,
+        INSTALL=str(script),
+        OUT=requested_out,
+    )
+
+    assert result.returncode != 0
+    assert "Bundle must not overlap the Frame Compare install root" in result.stderr
+    assert not out.exists()
+    assert pointer.read_bytes() == old_pointer
+    assert _snapshot(previous) == before
+
+
 @pytest.mark.parametrize("entrypoint", ["root", "direct"])
 @pytest.mark.parametrize("mode", ["provision", "failure", "SkipPythonInstall", "SkipSync"])
 def test_source_install_provisions_only_python_before_build(
@@ -716,7 +742,14 @@ def test_source_install_pointer_edges(
     elif pointer_kind == "nested-child":
         out = previous / "new"
     elif pointer_kind == "nested-parent":
-        out = tmp_path
+        out = tmp_path / "legacy"
+        out.mkdir()
+        relocated = out / previous.name
+        previous.rename(relocated)
+        previous = relocated
+        registration = json.loads(pointer.read_text())
+        registration["bundle_path"] = str(previous)
+        pointer.write_text(json.dumps(registration))
     elif pointer_kind == "empty-data":
         for name in ("config", "comparison_videos", "generated"):
             shutil.rmtree(previous / name)

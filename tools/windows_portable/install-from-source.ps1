@@ -172,7 +172,9 @@ if (!(Test-Path -LiteralPath $manifestFullPath)) {
 . (Join-Path $PSScriptRoot "portable_activation.ps1")
 $stateDirectory = Get-PortableStateDirectory
 $pointerPath = Join-Path $stateDirectory "config.json"
+$outDirFullPath = ConvertTo-PortableBundlePath $outDirFullPath
 Assert-NoReparsePointAncestor -Path $outDirFullPath -Label "New bundle"
+Assert-PortableBundleOutsideRegistration -BundleRoot $outDirFullPath -StateDirectory $stateDirectory
 $activationLock = Open-PortableActivationLock -StateDirectory $stateDirectory
 try {
   Assert-NoPendingPortableMigration -StateDirectory $stateDirectory
