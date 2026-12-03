@@ -1326,7 +1326,7 @@ def _write_fake_inventory_bundle(*, tmp_path: Path, repo_root: Path) -> Path:
         "vspackrgb": ("2.0.0", "MIT"),
         "VSView": ("0.14.0", "EUPL-1.2"),
         "cyclopts": ("5.6.0", "Apache-2.0"),
-        "vsjetengine": ("2.0.0", "EUPL-1.2"),
+        "vsjetengine": ("2.2.0", "EUPL-1.2"),
     }
     for index, (name, (version, license_expression)) in enumerate(distributions.items()):
         dist_info = site_packages / f"package_{index}-{version}.dist-info"

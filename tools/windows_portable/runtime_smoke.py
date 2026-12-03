@@ -52,7 +52,7 @@ def prove_vsview_distribution_contract() -> None:
         "vspackrgb": "2.0.0",
         "vsview": "0.14.0",
         "cyclopts": "5.6.0",
-        "vsjetengine": "2.0.0",
+        "vsjetengine": "2.2.0",
     }
     observed = {name: importlib.metadata.version(name) for name in expected}
     assert_true(observed == expected, f"VSView distribution mismatch: {observed}")
