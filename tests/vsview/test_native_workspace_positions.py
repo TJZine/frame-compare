@@ -115,7 +115,14 @@ f = w.load_content(script)
 until(f.done)
 print("load", f.result(), flush=True)
 assert f.result() == 0
-until(lambda: w.playback.can_reload and not w.tab_manager.disable_switch)
+from vsview.app.workspace.lifecycle import Phase
+
+
+def content_ready(workspace):
+    return workspace.lifecycle.phase is Phase.LOADED and workspace.playback.is_idle
+
+
+until(lambda: content_ready(w))
 from frame_compare.vsview.alignment_review_panel import AlignmentReviewPanel
 
 panel = next(p for p in w.plugins if isinstance(p, AlignmentReviewPanel))
@@ -187,8 +194,8 @@ until(lambda: not buffer._bundles)
 assert play_task.running() and not held.done()
 w.playback.stop()
 assert not w.playback.state.is_playing
-assert w.playback.can_reload and not w.playback.has_pending_frame
-assert not w.playback._timeline_rendering and not w.tab_manager.disable_switch
+# Every VSView readiness signal reports idle; only pool quiescence sees the commit.
+assert content_ready(w) and not w.playback.has_pending_frame and not w.playback.is_rendering
 assert output.last_frame == 20
 try:
     assert panel._positions.snapshot() is None, "paused in-flight frame was accepted"
@@ -230,7 +237,7 @@ print("PAUSE_DRAIN_OK held-native-frame queued-task no-early-sidecar")
 
 # Queued/active rendering is blocked even after the pending queue is cleared.
 w.playback.seek_to_frame_coalesced(21)
-assert w.playback._timeline_rendering and not w.playback.has_pending_frame
+assert w.playback.is_rendering and not w.playback.has_pending_frame
 assert panel._positions.snapshot() is None
 panel._save_positions()
 assert not result_path.exists()
@@ -407,13 +414,13 @@ assert frames() == (27, 0, 7)
 assert not panel._position_timer.isActive()
 # Fresh rebind after reload uses the same panel and one destruction callback.
 result_path.unlink()
-callback_count = len(w.cbs_on_destroy)
+callback_count = len(w._release_callbacks.snapshot())
 reload = w.reload_content()
 until(reload.done)
 assert reload.result() == 0
 until(idle)
 until(lambda: panel._position_timer.isActive())
-assert len(w.cbs_on_destroy) == callback_count
+assert len(w._release_callbacks.snapshot()) == callback_count
 assert w.tab_manager.sync_playhead_btn.state == 0
 assert all(d.following for d in panel._source_drafts)
 # The shared action also activates in known-offset mode, and Keep saves once.
@@ -446,9 +453,7 @@ other_workspace = PythonScriptWorkspace()
 loaded = other_workspace.load_content(ordinary)
 until(loaded.done)
 assert loaded.result() == 0
-until(
-    lambda: other_workspace.playback.can_reload and not other_workspace.tab_manager.disable_switch
-)
+until(lambda: content_ready(other_workspace))
 ordinary_panel = next(p for p in other_workspace.plugins if isinstance(p, AlignmentReviewPanel))
 assert ordinary_panel._positions is None and not ordinary_panel._position_timer.isActive()
 assert other_workspace.tab_manager.sync_playhead_btn.state == 1

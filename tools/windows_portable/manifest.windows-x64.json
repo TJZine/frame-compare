@@ -234,24 +234,24 @@
       "source_commit": "e965afc70167b27924585737477fcd587942824d"
     },
     {
-      "id": "vsview-0.14.0-wheel",
+      "id": "vsview-0.16.1-wheel",
       "name": "VSView",
-      "version": "0.14.0",
-      "url": "https://files.pythonhosted.org/packages/dc/f2/cebb61ec85f6331579f8d44cc1eeaf6b905037f06e4a5ebcc530eac7992a/vsview-0.14.0-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/20/16/7c51c29133cba6d01f9aae9708b1e9055ad8c94d32747620a4300828a96a/vsview-0.14.0.tar.gz",
-      "sha256": "b2486856c8f5047428b97e95c948f283b0b44b88e5be146fcfb56888e5d8ae57",
-      "bytes": 2377037,
+      "version": "0.16.1",
+      "url": "https://files.pythonhosted.org/packages/df/2b/f653b2020433e9b43310e3c27070b7aaa7119051a505813d683252a965ed/vsview-0.16.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/09/0a/2f02fc86ae7a154155ef50ead3e720f6d756f15268be8df5e8af2b83d600/vsview-0.16.1.tar.gz",
+      "sha256": "7f6d52fb09b884ad9660e3e81f331d6f80d4e5b6540efad1d6fad225db6a4d85",
+      "bytes": 2467930,
       "license": {
         "spdx": "EUPL-1.2 AND (MIT AND Apache-2.0 AND ISC AND OFL-1.1)",
-        "url": "https://github.com/Jaded-Encoding-Thaumaturgy/vs-view/blob/vsview/v0.14.0/LICENSE",
+        "url": "https://github.com/Jaded-Encoding-Thaumaturgy/vs-view/blob/vsview/v0.16.1/LICENSE",
         "notes": "The wheel carries the application and bundled font/icon license texts under dist-info/licenses."
       },
       "install": { "type": "python_wheel" },
-      "release_date": "2026-10-26",
+      "release_date": "2026-12-01",
       "source_kind": "release",
-      "source_ref": "vsview/v0.14.0",
-      "source_sha256": "c1f5c8a5d6d71e77460eda52c043081cce793f4911bf1dac613b82e56c1603e6",
-      "source_bytes": 2319033
+      "source_ref": "vsview/v0.16.1",
+      "source_sha256": "37baea5989755d1eff009f7b768b93da96c0bed41f6839104b657b7692a25196",
+      "source_bytes": 2422300
     },
     {
       "id": "cyclopts-5.7.2-wheel",

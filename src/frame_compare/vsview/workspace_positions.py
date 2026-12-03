@@ -1,8 +1,10 @@
-"""Contained bridge for retained positions in the pinned VSView 0.14 workspace.
+"""Contained bridge for retained positions in the pinned VSView 0.16.1 workspace.
 
 The public API exposes only the active frame and hides navigation callbacks when
 the tool panel is closed. Read the workspace's existing per-output authority;
 never reconstruct it by sampling the active output. No dependency hooks are patched.
+Readiness uses the public content generation and the workspace's own loader
+lifecycle phase and playback work tracker.
 """
 
 from __future__ import annotations
@@ -21,15 +23,20 @@ class WorkspacePositions:
     def __init__(
         self, api: PluginAPI, script: Path, metadata: AlignmentReviewWorkspaceMetadata
     ) -> None:
-        if version("vsview") != "0.14.0":
-            raise RuntimeError("Automatic frame tracking requires VSView 0.14.0")
+        if version("vsview") != "0.16.1":
+            raise RuntimeError("Automatic frame tracking requires VSView 0.16.1")
         # This is the only private VSView access in Frame Compare. Keep the
         # version gate until a public retained-position API replaces it.
         from vsview.app.plugins._controller import get_controller
+        from vsview.app.workspace.lifecycle import Phase
 
         controller = cast(Any, get_controller(api))
         self._workspace: Any = controller._PluginWorkspaceController__workspace
+        self._loaded_phase: object = Phase.LOADED
         self._api = api
+        # A load, reload or close starts a new public generation; positions
+        # retained under this one never describe another generation's outputs.
+        self._generation = api.generation
         self._script = script
         self._metadata = metadata
         self._identities: dict[int, dict[str, Any]] = {
@@ -46,7 +53,7 @@ class WorkspacePositions:
 
     def snapshot(self, *, require_idle: bool = True) -> tuple[int, ...] | None:
         workspace = self._workspace
-        if self._api.file_path != self._script:
+        if self._api.file_path != self._script or self._api.generation != self._generation:
             return None
         playback = workspace.playback
         # VSView stops playback before an already dequeued frame necessarily
@@ -56,13 +63,15 @@ class WorkspacePositions:
         # This intentionally also waits for other VSView background jobs.
         if require_idle and QThreadPool.globalInstance().activeThreadCount() != 0:
             return None
+        # Only LOADED content is shown and switchable: loading, rendering the
+        # first frame, replacing, failed and closing workspaces are not ready.
+        # The playback work tracker covers seeks and playback starts in flight.
         if require_idle and (
-            playback.state.is_playing
+            workspace.lifecycle.phase is not self._loaded_phase
+            or playback.state.is_playing
             or playback.has_pending_frame
             or playback.is_rendering
-            or not playback.can_reload
-            or workspace.tab_manager.disable_switch
-            or workspace._is_failed
+            or not playback.is_idle
         ):
             return None
         sources = (self._metadata.reference, *self._metadata.comparisons)

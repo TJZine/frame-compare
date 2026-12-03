@@ -41,7 +41,7 @@ vsview = [
     "vapoursynth==82",
     "vapoursynth-lsmas==1310.0.0.0; sys_platform == 'win32'",
     "vs-placebo==2.0.5; sys_platform == 'win32'",
-    "vsview==0.14.0",
+    "vsview==0.16.1",
     # Keep installed viewer environments aligned with the selected Qt runtime.
     "pyside6==6.12.0",
 ]

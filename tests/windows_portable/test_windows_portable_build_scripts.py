@@ -356,7 +356,7 @@ def test_windows_portable_manifest_pins_exact_vsview_windows_graph(repo_root: Pa
     )
     artifacts = {artifact["id"]: artifact for artifact in manifest["artifacts"]}
     expected = {
-        "vsview-0.14.0-wheel": ("0.14.0", 2377037),
+        "vsview-0.16.1-wheel": ("0.16.1", 2467930),
         "cyclopts-5.7.2-wheel": ("5.7.2", 304244),
         "pyside6-6.12.0-win-amd64-wheel": ("6.12.0", 578958),
         "pyside6-addons-6.12.0-win-amd64-wheel": ("6.12.0", 40522402),
@@ -399,7 +399,7 @@ def test_windows_portable_vsview_artifacts_match_uv_lock(repo_root: Path) -> Non
     lock = tomllib.loads(_read_text_or_fail(repo_root / "uv.lock"))
     packages = {package["name"]: package for package in lock["package"]}
     artifact_ids = {
-        "vsview": "vsview-0.14.0-wheel",
+        "vsview": "vsview-0.16.1-wheel",
         "cyclopts": "cyclopts-5.7.2-wheel",
         "pyside6": "pyside6-6.12.0-win-amd64-wheel",
         "pyside6-addons": "pyside6-addons-6.12.0-win-amd64-wheel",
@@ -1330,7 +1330,7 @@ def _write_fake_inventory_bundle(*, tmp_path: Path, repo_root: Path) -> Path:
         "vapoursynth-lsmas": ("1310.0.0.0", "ISC AND LGPL-2.1-or-later"),
         "vs-placebo": ("2.0.5", "LGPL-2.1-only"),
         "vspackrgb": ("2.0.0", "MIT"),
-        "VSView": ("0.14.0", "EUPL-1.2"),
+        "VSView": ("0.16.1", "EUPL-1.2"),
         "cyclopts": ("5.7.2", "Apache-2.0"),
         "vsjetengine": ("2.2.0", "EUPL-1.2"),
     }
@@ -2119,7 +2119,7 @@ def test_windows_portable_requirements_export_uses_the_captured_commit(
     # Exporting from the live checkout would now fail to parse the lock.
     (source / "uv.lock").write_text("corrupt live lock", encoding="utf-8")
 
-    assert b"vsview==0.14.0" in expected
+    assert b"vsview==0.16.1" in expected
     second_output = tmp_path / "another-output" / output.name
     second_output.parent.mkdir()
     for destination in (output, second_output):

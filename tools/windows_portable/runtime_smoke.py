@@ -50,7 +50,7 @@ def prove_vsview_distribution_contract() -> None:
         "vapoursynth-bestsource": "23",
         "vapoursynth-lsmas": "1310.0.0.0",
         "vspackrgb": "2.0.0",
-        "vsview": "0.14.0",
+        "vsview": "0.16.1",
         "cyclopts": "5.7.2",
         "vsjetengine": "2.2.0",
     }

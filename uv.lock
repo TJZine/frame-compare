@@ -474,7 +474,7 @@ requires-dist = [
     { name = "vapoursynth", marker = "extra == 'vsview'", specifier = "==82" },
     { name = "vapoursynth-lsmas", marker = "sys_platform == 'win32' and extra == 'vsview'", specifier = "==1310.0.0.0" },
     { name = "vs-placebo", marker = "sys_platform == 'win32' and extra == 'vsview'", specifier = "==2.0.5" },
-    { name = "vsview", marker = "extra == 'vsview'", specifier = "==0.14.0" },
+    { name = "vsview", marker = "extra == 'vsview'", specifier = "==0.16.1" },
 ]
 provides-extras = ["vsview"]
 
@@ -1890,7 +1890,7 @@ wheels = [
 
 [[package]]
 name = "vsview"
-version = "0.14.0"
+version = "0.16.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cyclopts" },
@@ -1907,9 +1907,9 @@ dependencies = [
     { name = "vsjetengine" },
     { name = "vspackrgb" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/20/16/7c51c29133cba6d01f9aae9708b1e9055ad8c94d32747620a4300828a96a/vsview-0.14.0.tar.gz", hash = "sha256:c1f5c8a5d6d71e77460eda52c043081cce793f4911bf1dac613b82e56c1603e6", size = 2319033, upload-time = "2026-10-26T18:59:50.464Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/09/0a/2f02fc86ae7a154155ef50ead3e720f6d756f15268be8df5e8af2b83d600/vsview-0.16.1.tar.gz", hash = "sha256:37baea5989755d1eff009f7b768b93da96c0bed41f6839104b657b7692a25196", size = 2422300, upload-time = "2026-12-01T20:19:33.942Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dc/f2/cebb61ec85f6331579f8d44cc1eeaf6b905037f06e4a5ebcc530eac7992a/vsview-0.14.0-py3-none-any.whl", hash = "sha256:b2486856c8f5047428b97e95c948f283b0b44b88e5be146fcfb56888e5d8ae57", size = 2377037, upload-time = "2026-10-26T18:59:48.586Z" },
+    { url = "https://files.pythonhosted.org/packages/df/2b/f653b2020433e9b43310e3c27070b7aaa7119051a505813d683252a965ed/vsview-0.16.1-py3-none-any.whl", hash = "sha256:7f6d52fb09b884ad9660e3e81f331d6f80d4e5b6540efad1d6fad225db6a4d85", size = 2467930, upload-time = "2026-12-01T20:19:32.423Z" },
 ]
 
 [[package]]

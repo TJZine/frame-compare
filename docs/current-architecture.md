@@ -933,13 +933,14 @@ sessions, reports contract rejections without exposing local paths or activating
 review, and presents entry authority/evidence separately from original frame drafts
 and saved outcomes.
 `vsview.workspace_positions` is the sole private integration with explicitly
-version-gated VSView 0.14.0: it reads the owning workspace’s retained
+version-gated VSView 0.16.1: it reads the owning workspace’s retained
 `VideoOutput.last_frame` values by validated output identity and sets that generated
 workspace’s own playhead control to Unlink. It never changes global preferences or
 patches dependency hooks. The panel exists and receives workspace-load hooks even
 while hidden. Its owned 50 ms timer snapshots all sources from initial workspace
 binding, including when closed or another tool is selected. Snapshots fail closed
-for playback, queued/in-flight seeks, startup/reload, identity mismatch, invalid
+for playback, queued/in-flight seeks, startup/reload (any loader lifecycle phase
+other than loaded, or a changed public content generation), identity mismatch, invalid
 bounds and inconsistent active state. Reload/destruction stops tracking and rebinds
 fresh state without adding callbacks. Unsupported integration exposes manual entry.
 Confirmation also requires VSView's shared Qt worker pool to be idle: a paused
