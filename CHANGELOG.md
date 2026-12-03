@@ -81,6 +81,8 @@ notes used by the release workflows.
   interpreter.
 - Refresh Python dependencies and build and release tools. GuessIt 4.5.5 improves
   title parsing for some filenames, which can change labels and TMDB searches.
+- Update VSView's locked dependencies to Cyclopts 5.7.2 and VSJetEngine 2.2.0,
+  including in the Windows portable bundle.
 
 ### Removed
 
@@ -130,6 +132,8 @@ notes used by the release workflows.
   cleanup failures keep their own error.
 - Show a duration just under a minute as `1m 00s` instead of `60.0 s`.
 - Render multiline warnings without turning a completed run into exit 1.
+- Keep the selected exit code when a piped stderr closes during progress or
+  warning output.
 - Print a failure summary for unsuccessful comparisons and exit with code 5.
 - Use the selected configuration for the `doctor` TMDB check and name it in
   override validation errors and in the check's failure hint if the file is unreadable.
@@ -156,6 +160,8 @@ notes used by the release workflows.
 - Reject screenshot names that address the same physical file before rendering,
   including filesystem case and Unicode aliases, without overwriting existing files.
 - Stop admitting new video-alignment frame requests after cancellation.
+- Withhold automatic alignment when a repeating picture makes an offset outside
+  the checked video window equally plausible.
 - Fail cache-only runs before rendering when required analysis-cache acquisition
   becomes unavailable or invalid after prevalidation.
 - Let report notes use the full 1000-Unicode-scalar limit, including supplementary
@@ -165,7 +171,7 @@ notes used by the release workflows.
 ### Security
 
 - Refuse redirected run folders, records, and reports in `history open`.
-- Keep webhook credentials out of HTTPX and HTTP Core logs.
+- Keep webhook credentials and the TMDB API key out of HTTPX and HTTP Core logs.
 - Redact credentials even when diagnostic truncation splits them.
 
 ### Upgrade notes
