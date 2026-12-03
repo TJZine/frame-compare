@@ -131,6 +131,8 @@ class GitHub(release.GitHub):
                 self.releases = [r for r in self.releases if r["id"] != int(identifier)]
             case "POST", ["releases"]:
                 draft = {"id": 99, "assets": [], **body}
+                if draft["tag_name"] in self.tag_targets:
+                    draft["target_commitish"] = "main"
                 self.releases.append(draft)
                 return draft
             case "GET", ["releases", identifier]:
@@ -157,7 +159,9 @@ class GitHub(release.GitHub):
         data = b"damaged" if self.corrupt_download else self.binary[asset_id]
         return hashlib.sha256(data).hexdigest()
 
-    def add_release(self, tag: str, *, draft: bool = False) -> dict[str, Any]:
+    def add_release(
+        self, tag: str, *, draft: bool = False, workflow_owned: bool = False
+    ) -> dict[str, Any]:
         identifier = len(self.releases) + 1
         asset_id = 10 * identifier
         name = release.zip_name(tag)
@@ -166,6 +170,9 @@ class GitHub(release.GitHub):
         if not draft:
             self.tag_targets[tag] = {"type": "commit", "sha": sha}
         value = {
+            "body": f"Fixture notes\n\n{release.RELEASE_MARKER} {sha} -->"
+            if workflow_owned
+            else "Fixture notes",
             "target_commitish": sha,
             "id": identifier,
             "tag_name": tag,
@@ -329,7 +336,7 @@ def test_rc_discards_only_own_stale_drafts_then_allocates_next_existing_tag_seri
     history.tag_commits[RC] = OTHER_COMMIT
     github.releases[0]["target_commitish"] = OTHER_COMMIT
     github.tag_targets[RC]["sha"] = OTHER_COMMIT
-    stale = github.add_release(f"{STABLE}-rc.11", draft=True)
+    stale = github.add_release(f"{STABLE}-rc.11", draft=True, workflow_owned=True)
     earlier = github.add_release("v0.7.0-rc.9", draft=True)
     preview = github.add_release(f"{STABLE}-rc.preview", draft=True)
     github.add_release(STABLE, draft=True)
@@ -356,21 +363,41 @@ def test_stable_refuses_rc_without_complete_equal_tree(defect: str) -> None:
         candidate["assets"].clear()
     assert release.tested_rc(github, history, VERSION, github.releases, history.tree(MAIN)) is None
 
-    stale = github.add_release(STABLE, draft=True)
+    stale = github.add_release(STABLE, draft=True, workflow_owned=True)
     with pytest.raises(ReleaseContractError, match="no complete RC of .* matches main's tree"):
         release.plan_stable(github, history, MAIN)
-    assert github.mutations == [("DELETE", f"releases/{stale['id']}")]
+    assert stale in github.releases
+    assert not github.mutations
 
 
 def test_stable_plans_publication_from_equal_tree_at_different_commit() -> None:
     github, history = GitHub(), History()
     legacy = github.add_release("v0.6.1")
     legacy["assets"].clear()
-    stale = github.add_release(STABLE, draft=True)
+    stale = github.add_release(STABLE, draft=True, workflow_owned=True)
     github.add_release(RC)
     assert release.plan_stable(github, history, MAIN) == release.Plan(MAIN, VERSION, STABLE)
     assert history.heads == [release.MAIN]
     assert github.mutations == [("DELETE", f"releases/{stale['id']}")]
+
+
+@pytest.mark.parametrize("channel", ["rc", "stable"])
+def test_planning_preserves_maintainer_draft_and_other_drafts(channel: str) -> None:
+    github, history = GitHub(), History()
+    if channel == "stable":
+        github.add_release(RC)
+        tag = STABLE
+        plan, sha = release.plan_stable, MAIN
+    else:
+        tag = RC
+        plan, sha = release.plan_rc, PRE_RELEASE
+        github.add_release(f"{STABLE}-rc.9", draft=True, workflow_owned=True)
+    manual = github.add_release(tag, draft=True)
+
+    with pytest.raises(ReleaseContractError, match="resolve it manually"):
+        plan(github, history, sha)
+    assert manual in github.releases
+    assert not github.mutations
 
 
 def test_stable_skips_rc_missing_from_snapshot_and_uses_complete_equal_tree_rc() -> None:
@@ -711,7 +738,9 @@ def test_publisher_creates_draft_uploads_pair_verifies_remote_then_publishes(
     assert github.downloads == [1001, 1000]
     result = github.releases[0]
     assert result["target_commitish"] == MAIN
-    assert result["body"] == "### Fixes\n\n- Adjusted output\n"
+    assert (
+        result["body"] == f"### Fixes\n\n- Adjusted output\n\n{release.RELEASE_MARKER} {MAIN} -->"
+    )
     assert result["prerelease"] is ("-rc." in tag)
     assert result["draft"] is False
     assert github.binary[1001] == f"{ZIP_DIGEST}  {name}\n".encode()
@@ -800,7 +829,16 @@ def test_publisher_retries_with_exact_existing_tag(tmp_path: Path) -> None:
     release.publish(github, History(), MAIN, STABLE, raw, ZIP_DIGEST)
 
     assert ("POST", "git/refs") not in github.mutations
-    assert github.releases[0]["draft"] is False
+    published = github.releases[0]
+    assert published["draft"] is False
+    assert published["target_commitish"] == "main"
+    history = History()
+    history.main_sha = OTHER_COMMIT
+    history.versions[OTHER_COMMIT] = VERSION
+    assert release.plan_stable(github, history, OTHER_COMMIT).status == "complete"
+    github.tag_targets[STABLE]["sha"] = OTHER_COMMIT
+    with pytest.raises(ReleaseContractError, match="published but incomplete"):
+        release.plan_stable(github, history, OTHER_COMMIT)
 
 
 @pytest.mark.usefixtures("portable_checksum")

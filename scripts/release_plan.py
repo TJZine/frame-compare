@@ -29,6 +29,8 @@ MAIN = "refs/heads/main"
 ZIP_STEM = "frame-compare-portable-win-x64"
 DIGEST = re.compile(r"[0-9a-f]{64}")
 FIRST_RELEASE = "0.7.0"
+RELEASE_MARKER = "<!-- frame-compare: release workflow commit"
+_RELEASE_MARKER_PATTERN = re.compile(rf"\n\n{re.escape(RELEASE_MARKER)} ([a-f0-9]{{40}}) -->\Z")
 
 
 class GitHistory:
@@ -277,8 +279,15 @@ def _right_channel(release: Mapping[str, Any], tag: str) -> bool:
     return release["tag_name"] == tag and release["prerelease"] is ("-rc." in tag)
 
 
+def _workflow_commit(release: Mapping[str, Any]) -> str | None:
+    body = release.get("body")
+    marker = _RELEASE_MARKER_PATTERN.search(body) if isinstance(body, str) else None
+    return marker[1] if marker else None
+
+
 def _recorded_commit(release: Mapping[str, Any]) -> str | None:
-    target = release.get("target_commitish")
+    # GitHub can ignore target_commitish when the tag already exists.
+    target = _workflow_commit(release) or release.get("target_commitish")
     return target if isinstance(target, str) and SHA_RE.fullmatch(target) else None
 
 
@@ -345,6 +354,17 @@ class Plan:
     message: str = ""
 
 
+def _remove_workflow_drafts(github: GitHub, drafts: list[dict[str, Any]]) -> None:
+    for draft in drafts:
+        if _workflow_commit(draft) is None:
+            raise ReleaseContractError(
+                f"Unrecognized draft for {draft['tag_name']} (release {draft['id']}); "
+                "resolve it manually before retrying."
+            )
+    for draft in drafts:
+        github.api(f"releases/{draft['id']}", method="DELETE")
+
+
 def plan_rc(github: GitHub, history: GitHistory, event_sha: str) -> Plan:
     sha = history.head(PRE_RELEASE)
     history.require_matching_definitions(event_sha, sha)
@@ -399,10 +419,9 @@ def plan_rc(github: GitHub, history: GitHistory, event_sha: str) -> Plan:
             "This head already has a complete RC.",
         )
 
-    for release in releases:
-        if release["draft"] is True:
-            github.api(f"releases/{release['id']}", method="DELETE")
-    return Plan(sha, version, f"{stable_tag}-rc.{next_rc(version, history.tags())}")
+    tag = f"{stable_tag}-rc.{next_rc(version, history.tags())}"
+    _remove_workflow_drafts(github, [release for release in releases if release["draft"] is True])
+    return Plan(sha, version, tag)
 
 
 def plan_stable(github: GitHub, history: GitHistory, event_sha: str) -> Plan:
@@ -419,13 +438,18 @@ def plan_stable(github: GitHub, history: GitHistory, event_sha: str) -> Plan:
         _require_exact_tag(github, tag, sha)
     # The by-tag endpoint does not expose unpublished drafts.
     releases = list(github.pages("releases"))
-    for release in releases:
-        if release["tag_name"] == tag and release["draft"] is True:
-            github.api(f"releases/{release['id']}", method="DELETE")
     if tested_rc(github, history, version, releases, history.tree(sha)) is None:
         raise ReleaseContractError(
             f"Promote a tested RC: no complete RC of {version} matches main's tree."
         )
+    _remove_workflow_drafts(
+        github,
+        [
+            release
+            for release in releases
+            if release["tag_name"] == tag and release["draft"] is True
+        ],
+    )
     return Plan(sha, version, tag)
 
 
@@ -522,6 +546,7 @@ def publish(
     tag_already_claimed = github.tag_exists(tag)
     if tag_already_claimed:
         _require_exact_tag(github, tag, sha)
+    body = f"{notes.rstrip()}\n\n{RELEASE_MARKER} {sha} -->"
     draft = writer.api(
         "releases",
         method="POST",
@@ -529,7 +554,7 @@ def publish(
             "tag_name": tag,
             "target_commitish": sha,
             "name": f"Frame Compare {tag}",
-            "body": notes,
+            "body": body,
             "draft": True,
             "prerelease": "-rc." in tag,
         },
@@ -538,7 +563,7 @@ def publish(
     if (
         draft["draft"] is not True
         or not _right_channel(draft, tag)
-        or draft["target_commitish"] != sha
+        or _workflow_commit(draft) != sha
     ):
         raise ReleaseContractError(f"GitHub did not create the requested draft for {tag} at {sha}.")
     github.upload(draft["id"], target)
@@ -547,8 +572,7 @@ def publish(
     if (
         remote["draft"] is not True
         or not _right_channel(remote, tag)
-        or remote["target_commitish"] != sha
-        or remote["body"] != notes
+        or remote["body"] != body
         or not _assets_match(github, remote, tag, expected_digest=digest)
     ):
         raise ReleaseContractError(f"GitHub draft assets did not verify for {tag}.")
@@ -561,7 +585,11 @@ def publish(
     if tag == f"v{version}":
         _require_current_main(github, sha)
     result = writer.api(endpoint, method="PATCH", body={"draft": False})
-    if result["draft"] is not False or not _right_channel(result, tag):
+    if (
+        result["draft"] is not False
+        or not _right_channel(result, tag)
+        or _workflow_commit(result) != sha
+    ):
         raise ReleaseContractError(f"GitHub did not publish {tag} on the requested channel.")
     _require_exact_tag(github, tag, sha)
 

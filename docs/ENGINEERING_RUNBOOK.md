@@ -657,7 +657,8 @@ distribution, and record the evidence for the candidate.
 3. For a new candidate, the workflow chooses the next numeric `vX.Y.Z-rc.N` tag.
    The source audit and Windows workflow use the planned commit SHA. The publisher
    verifies the scanned ZIP by artifact ID and digest, creates a draft at that SHA,
-   and verifies the uploaded files before publishing it as a GitHub pre-release.
+   verifies the uploaded files, then claims and checks the exact tag before
+   publishing it as a GitHub pre-release.
 4. Download `frame-compare-portable-win-x64-vX.Y.Z-rc.N.zip` and its matching
    `.zip.sha256` file. Run `sha256sum --check <zip-name>.sha256` beside the ZIP.
    The tag, ZIP name, and `bundle_inventory.json` field `bundle.commit_sha`
@@ -677,7 +678,9 @@ distribution, and record the evidence for the candidate.
    publication, it requires a complete published RC of the same version with
    a tree identical to that head. If the tree differs, return to RC acceptance.
 3. The workflow audits the planned `main` commit, builds and scans its stable
-   ZIP, and publishes `vX.Y.Z` as a full release. Verify the two assets
+   ZIP, then rechecks live main before claiming the tag and again before making
+   the draft public. A moved head leaves the draft unpublished. The workflow
+   publishes `vX.Y.Z` as a full release. Verify the two assets
    (`frame-compare-portable-win-x64-vX.Y.Z.zip` and its `.zip.sha256`) and the
    release notes. Both channels extract the matching `CHANGELOG.md` section.
    The version must agree across the Release Please manifest, `pyproject.toml`,
@@ -688,10 +691,12 @@ distribution, and record the evidence for the candidate.
 
 Use **Re-run all jobs** on the applicable push run after a failure. If the release
 definitions changed, rerun the push run for the current head. Only a full replan
-checks the live head, clears stale drafts for a new attempt, and recognizes a
-completed publication. Rerunning only failed jobs bypasses that recovery.
-A published release with missing or mismatched assets or a missing or incorrect
-tag target requires manual repair. A stable rerun that finds a complete release
+checks the live head and eligibility before clearing drafts marked as belonging
+to the release workflow. Resolve unmarked drafts manually. Rerunning only failed
+jobs bypasses that recovery. A stable attempt can reuse an existing tag at the
+exact planned commit. A conflicting tag requires manual repair. A published
+release is complete only when its assets verify and its tag resolves to the
+original commit recorded in the workflow marker, even after main advances. A stable rerun that finds a complete release
 can still repair the Release Please label.
 
 #### Start the next release cycle
