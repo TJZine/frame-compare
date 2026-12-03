@@ -432,9 +432,11 @@ function Set-PortableRegistration(
     if (!(Test-Path -LiteralPath $source -PathType Leaf)) {
       throw "Shim file is missing: $source"
     }
+    $installed = Get-OptionalPortableRegularFile $target
     [pscustomobject]@{
       Path = $target
       OriginalBytes = (Read-OptionalPortableFile $target)
+      OriginalReadOnly = ($null -ne $installed -and $installed.IsReadOnly)
       WrittenBytes = [IO.File]::ReadAllBytes($source)
     }
   })
@@ -466,7 +468,7 @@ config_dir = "config"
     }
     Assert-NoReparsePointAncestor -Path $portableConfigToml -Label "Fallback config"
     $originalFallback = Read-OptionalPortableFile $portableConfigToml
-    $Changes.Files.Add([pscustomobject]@{ Path = $portableConfigToml; OriginalBytes = $originalFallback; WrittenBytes = $fallback })
+    $Changes.Files.Add([pscustomobject]@{ Path = $portableConfigToml; OriginalBytes = $originalFallback; OriginalReadOnly = $null; WrittenBytes = $fallback })
     if (!(Test-PortableBytesEqual $originalFallback $fallback)) {
       Write-PortableFile -Path $portableConfigToml -Bytes $fallback -NewOnly
     }
@@ -509,11 +511,16 @@ function Restore-PortableRegistration(
       Write-Warning "Registration rollback conflict: could not verify $($file.Path): $($_.Exception.Message)"
       continue
     }
-    if (Test-PortableBytesEqual $currentBytes $file.OriginalBytes) { continue }
-    if (Test-PortableBytesEqual $currentBytes $file.WrittenBytes) {
+    if (!(Test-PortableBytesEqual $currentBytes $file.OriginalBytes)) {
+      if (!(Test-PortableBytesEqual $currentBytes $file.WrittenBytes)) {
+        Write-Warning "Registration rollback conflict: preserving changed file $($file.Path)"
+        continue
+      }
       Restore-PortableFile -Path $file.Path -Bytes $file.OriginalBytes
-    } else {
-      Write-Warning "Registration rollback conflict: preserving changed file $($file.Path)"
+    }
+    if ($null -ne $file.OriginalBytes -and $null -ne $file.OriginalReadOnly) {
+      $installed = Get-OptionalPortableRegularFile $file.Path
+      $installed.IsReadOnly = $file.OriginalReadOnly
     }
   }
   if ($null -ne $Changes.CandidatePath -and (Test-PortableUserPathEqual (Get-PortableUserPath) $Changes.CandidatePath)) {
@@ -694,7 +701,9 @@ function Invoke-PortableActivation(
             foreach ($file in $changes.Files) {
               if ((Split-Path -Leaf $file.Path) -notin (Get-PortableShimNames)) { continue }
               Assert-NoReparsePointAncestor -Path $file.Path -Label "Installed shim recovery"
-              if (!(Test-PortableBytesEqual (Read-OptionalPortableFile $file.Path) $file.OriginalBytes)) {
+              $installed = Get-OptionalPortableRegularFile $file.Path
+              if (!(Test-PortableBytesEqual (Read-OptionalPortableFile $file.Path) $file.OriginalBytes) -or
+                  ($null -ne $installed -and $installed.IsReadOnly -ne $file.OriginalReadOnly)) {
                 throw "Recovery is required. Restore and verify the original installed shim: $($file.Path)"
               }
             }

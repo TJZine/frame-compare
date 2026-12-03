@@ -1745,6 +1745,7 @@ def test_source_install_over_read_only_shim(
             assert _snapshot(previous) == previous_before
             assert pointer.read_bytes() == pointer_before
             assert _snapshot(bin_dir) == bin_before
+            assert not shim.stat().st_mode & stat.S_IWRITE
             for name in ("config", "comparison_videos"):
                 assert (candidate / name).is_dir()
                 assert not list((candidate / name).iterdir())
