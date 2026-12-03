@@ -63,6 +63,9 @@ outcome = "not_uploaded"
 
 
 def _cmd(env: dict[str, str], cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    driver = env.get("FC_TEST_WINDOWS_POWERSHELL_DRIVER")
+    if driver is not None:
+        args = ("call", driver, *args)
     result = subprocess.run(
         [env["COMSPEC"], "/d", "/c", *args],
         cwd=cwd,
@@ -82,33 +85,10 @@ def _install(
     *,
     interpreter: str,
     env: dict[str, str],
-    outside: Path,
     user_data_args: tuple[str, ...] = (),
 ) -> str:
-    if interpreter == "pwsh":
-        result = _cmd(env, bundle, "install.cmd", *user_data_args)
-        version_prefix = "7."
-    else:
-        driver = outside / "windows-powershell-install.cmd"
-        driver.write_text(
-            "@echo off\n"
-            "setlocal\n"
-            'set "ProgramFiles=%~dp0no-powershell"\n'
-            'set "PATH=%SystemRoot%\\System32;%SystemRoot%\\System32\\WindowsPowerShell\\v1.0"\n'
-            "where.exe pwsh.exe >nul 2>nul\n"
-            "if not errorlevel 1 exit /b 91\n"
-            "where.exe powershell.exe || exit /b 92\n"
-            'call "%FC_TEST_INSTALL_CMD%" %*\n'
-            "exit /b %ERRORLEVEL%\n",
-            encoding="ascii",
-        )
-        result = _cmd(
-            env | {"FC_TEST_INSTALL_CMD": str(bundle / "install.cmd")},
-            outside,
-            driver.name,
-            *user_data_args,
-        )
-        version_prefix = "5.1."
+    result = _cmd(env, bundle, r".\install.cmd", *user_data_args)
+    version_prefix = "7." if interpreter == "pwsh" else "5.1."
     print(result.stdout, end="", flush=True)
     versions = re.findall(r"^Portable installer PowerShell version: (.+)$", result.stdout, re.M)
     assert len(versions) == 1 and versions[0].startswith(version_prefix), result.stdout
@@ -183,6 +163,23 @@ def test_packed_zip_succession(tmp_path: Path, interpreter: str, case: str) -> N
     outside.mkdir()
     appdata = tmp_path / "appdata"
     env = os.environ | {"LOCALAPPDATA": str(appdata), "NO_COLOR": "1"}
+    if interpreter == "powershell":
+        driver = outside / "windows-powershell.cmd"
+        driver.write_text(
+            "@echo off\n"
+            "setlocal\n"
+            'set "ProgramFiles=%~dp0no-powershell"\n'
+            "where.exe pwsh.exe >nul 2>nul\n"
+            "if not errorlevel 1 exit /b 91\n"
+            "where.exe powershell.exe >nul 2>nul || exit /b 92\n"
+            "call %*\n"
+            "exit /b %ERRORLEVEL%\n",
+            encoding="ascii",
+        )
+        env |= {
+            "FC_TEST_WINDOWS_POWERSHELL_DRIVER": str(driver),
+            "PATH": os.pathsep.join((str(powershell.parents[2]), str(powershell.parent))),
+        }
     install_root = appdata / "Programs/FrameCompare"
     bin_dir = install_root / "bin"
     pointer = install_root / "state/config.json"
@@ -255,7 +252,7 @@ def test_packed_zip_succession(tmp_path: Path, interpreter: str, case: str) -> N
         original_user_path = get_user_path()
         try:
             set_user_path((controlled_user_path, winreg.REG_SZ))
-            _install(first, interpreter=interpreter, env=env, outside=outside)
+            _install(first, interpreter=interpreter, env=env)
             _assert_active(pointer, first, expected_user_path)
             fallback_before = fallback.read_bytes()
             external_root = tmp_path / "external-generated" if case == "external" else None
@@ -288,7 +285,6 @@ def test_packed_zip_succession(tmp_path: Path, interpreter: str, case: str) -> N
                     second,
                     interpreter=interpreter,
                     env=env,
-                    outside=outside,
                     user_data_args=("-UserData", "Leave") if case == "leave" else (),
                 )
                 for path in legacy.values():
@@ -314,7 +310,7 @@ def test_packed_zip_succession(tmp_path: Path, interpreter: str, case: str) -> N
                     not (other / name).exists() for name, files in data_before.items() if files
                 )
             if case == "reactivate":
-                _install(first, interpreter=interpreter, env=env, outside=outside)
+                _install(first, interpreter=interpreter, env=env)
                 _assert_active(pointer, first, expected_user_path)
                 owner, other = first, second
                 _assert_data_owner(owner, other, data_before)
@@ -343,5 +339,16 @@ def test_packed_zip_succession(tmp_path: Path, interpreter: str, case: str) -> N
                 assert runs[0]["name"] == _RUN
                 assert runs[0]["status"] == "completed"
                 assert runs[0]["report_available"] is True
+            if case == "external":
+                _cmd(env, owner, r".\\uninstall.cmd")
+                assert not pointer.exists()
+                assert not (bin_dir / "frame-compare.cmd").exists()
+                assert not (bin_dir / "frame-compare.ps1").exists()
+                assert get_user_path() == (controlled_user_path, winreg.REG_SZ)
+                assert fallback.read_bytes() == fallback_before
+                assert unknown.read_bytes() == b"keep unknown sibling"
+                _assert_data_owner(owner, other, data_before)
+                assert external_root is not None
+                assert snapshot_bytes(external_root) == external_before
         finally:
             set_user_path(original_user_path)
