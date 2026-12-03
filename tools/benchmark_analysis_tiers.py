@@ -150,8 +150,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     root = args.root.resolve()
     config_path = args.config if args.config.is_absolute() else root / args.config
     output_path = args.output if args.output.is_absolute() else root / args.output
+    # Production discovers file entries under a resolved directory. Keep the
+    # entry name even when an individual clip is a symlink to a different file.
     input_paths = tuple(
-        path if path.is_absolute() else root / path for path in cast(Sequence[Path], args.inputs)
+        (root / path).parent.resolve() / path.name for path in cast(Sequence[Path], args.inputs)
     )
     _reject_output_collisions(
         output_path=output_path,

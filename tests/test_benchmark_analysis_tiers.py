@@ -438,8 +438,9 @@ def test_main_reports_preparation_hint_when_probe_cache_is_unusable(
         live_fingerprint.assert_called_once_with(video.resolve())
 
 
+@pytest.mark.parametrize("aliased_root", [False, True], ids=["direct", "aliased-input-root"])
 def test_main_reaches_trials_with_production_probe_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, aliased_root: bool
 ) -> None:
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None or shutil.which("ffprobe") is None:
@@ -447,6 +448,15 @@ def test_main_reaches_trials_with_production_probe_cache(
 
     script = _load_script()
     video = tmp_path / "reference.mkv"
+    config = '[screenshots]\nactive_rect_detection = "aspect_ratio"\n'
+    if aliased_root:
+        (tmp_path / "staging").mkdir()
+        video = tmp_path / "media/episode/reference.mkv"
+        video.parent.mkdir(parents=True)
+        config += (
+            '[paths]\ninput_dir = "staging/../media"\n'
+            '[sources]\nanalysis_source = "episode/reference.mkv"\n'
+        )
     subprocess.run(
         [
             ffmpeg,
@@ -476,9 +486,8 @@ def test_main_reaches_trials_with_production_probe_cache(
         tmp_path / "generated" / "clip_probe.toml",
         {compute_probe_cache_key(fingerprint): snapshot},
     )
-    (tmp_path / "config.toml").write_text(
-        '[screenshots]\nactive_rect_detection = "aspect_ratio"\n', encoding="utf-8"
-    )
+    (tmp_path / "config.toml").write_text(config, encoding="utf-8")
+    positional = Path("staging/../media/episode/reference.mkv") if aliased_root else video
 
     class TrialsReached(Exception):
         pass
@@ -496,10 +505,11 @@ def test_main_reaches_trials_with_production_probe_cache(
                 "report.json",
                 "--window-end-exclusive",
                 "4",
-                str(video),
+                str(positional),
             ]
         )
     trials.assert_called_once()
+    assert trials.call_args.kwargs["analysis_source_path"] == video
     assert trials.call_args.kwargs["metric_frame_range"] == MetricFrameRange(4, 0, 4)
     assert trials.call_args.kwargs["effective_fps"] == Fraction(24)
 
