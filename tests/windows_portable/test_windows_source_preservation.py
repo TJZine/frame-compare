@@ -2291,6 +2291,7 @@ def test_source_install_refuses_junction_aliases_into_previous_bundle(
     assert _snapshot(previous) == before and pointer.read_bytes() == pointer_before
 
 
+@pytest.mark.mutates_user_path
 @pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
 @pytest.mark.parametrize("ownership", ["refuse", "borrow", "borrow-pending", "own", "own-pending"])
 def test_bundle_activation_coordinates_with_source_install_lock(
@@ -2580,6 +2581,7 @@ catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
             assert str(previous / name) in output and str(candidate / name) in output
 
 
+@pytest.mark.mutates_user_path
 @pytest.mark.xdist_group("windows-install-lifecycle")
 def test_uninstall_refuses_before_any_registration_mutation_with_pending_marker(
     pwsh: str, tmp_path: Path, repo_root: Path, source_fixture: tuple[Path, Path, Path]
@@ -2631,6 +2633,7 @@ def test_uninstall_refuses_before_any_registration_mutation_with_pending_marker(
         set_user_path(original_path)
 
 
+@pytest.mark.mutates_user_path
 @pytest.mark.xdist_group("windows-install-lifecycle")
 def test_uninstall_refuses_managed_file_path_that_is_a_directory(
     pwsh: str, tmp_path: Path, repo_root: Path, source_fixture: tuple[Path, Path, Path]
@@ -2712,6 +2715,7 @@ def test_uninstall_retries_legacy_updater_cleanup_after_activation(
     assert (directory / "sentinel").read_bytes() == b"directory payload"
 
 
+@pytest.mark.mutates_user_path
 def test_uninstall_removes_read_only_managed_config(
     pwsh: str, tmp_path: Path, repo_root: Path, source_fixture: tuple[Path, Path, Path]
 ) -> None:

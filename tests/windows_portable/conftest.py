@@ -8,6 +8,21 @@ import shutil
 import pytest
 
 
+def pytest_itemcollected(item: pytest.Item) -> None:
+    if (
+        item.get_closest_marker("mutates_user_path") is not None
+        and os.environ.get("CI") != "true"
+        and os.environ.get("FRAME_COMPARE_ALLOW_USER_PATH_MUTATION") != "1"
+    ):
+        item.add_marker(
+            pytest.mark.skipif(
+                True,
+                reason="Modifies the Windows user PATH. Set FRAME_COMPARE_ALLOW_USER_PATH_MUTATION=1 to opt in.",
+            ),
+            append=False,
+        )
+
+
 @pytest.fixture(autouse=True)
 def native_powershell_module_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     if os.name == "nt":

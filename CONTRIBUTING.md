@@ -182,6 +182,9 @@ New tests must be parallel-safe: use `tmp_path` and `monkeypatch`, avoid fixed p
 or ports, and use `xdist_group` only with a stated concrete reason. The local full
 native count is four; focused runs may stay serial. Native CI uses
 `-n auto --dist loadgroup`; Windows portable CI stays serial.
+To include tests that modify the Windows user PATH locally, set
+`FRAME_COMPARE_ALLOW_USER_PATH_MUTATION=1` and run them serially without any
+overlapping test runs that modify the same user PATH.
 
 These examples do not replace the runbook. Changes to CLI/config contracts, runtime
 owners, Docker, Windows portable packaging, release workflows, or architectural

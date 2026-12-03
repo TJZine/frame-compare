@@ -36,6 +36,7 @@ _PNG = base64.b64decode(
 
 pytestmark = [
     pytest.mark.integration,
+    pytest.mark.mutates_user_path,
     pytest.mark.xdist_group("windows-install-lifecycle"),
     pytest.mark.skipif(_ZIP is None, reason="Requires the post-pack portable ZIP environment"),
 ]

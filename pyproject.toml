@@ -158,6 +158,7 @@ markers = [
     "slow: Long-running tests",
     "network: Requires network access",
     "tier_a: Contract/security tests (no VS, no network)",
+    "mutates_user_path: Modifies the Windows user PATH outside the test process",
 ]
 filterwarnings = [
     "error",

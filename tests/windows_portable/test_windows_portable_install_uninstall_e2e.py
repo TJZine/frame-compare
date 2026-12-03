@@ -30,6 +30,7 @@ def _run_script(*, exe: str, script: Path, env: dict[str, str]) -> subprocess.Co
 
 
 @pytest.mark.integration
+@pytest.mark.mutates_user_path
 @windows_install_uninstall_e2e
 @pytest.mark.parametrize("interpreter", ["powershell", "pwsh"])
 @pytest.mark.parametrize("path_case", ["literal", "expanded", "empty", "absent"])

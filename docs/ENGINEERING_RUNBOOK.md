@@ -445,6 +445,9 @@ BOM-less UTF-8 install state from a non-ASCII bundle path under that interpreter
 Windows portable pytest fixtures clear inherited `PSModulePath` for each test so
 Python-launched PS5.1 and PS7 initialize their own compatible module paths. The
 fixture restores the parent process environment after each test.
+To include tests that modify the Windows user PATH locally, set
+`FRAME_COMPARE_ALLOW_USER_PATH_MUTATION=1` and run them serially without any
+overlapping test runs that modify the same user PATH.
 
 For source-install changes, run `tests/windows_portable` on Windows with PowerShell
 7. Verify the default path provisions Python 3.13 before the builder and that
