@@ -207,7 +207,7 @@ def test_benchmark_reads_prepared_probe_cache(
     )
     assert completed.exit_code == 0, completed.stderr
     report = json.loads((root.root / "benchmark.json").read_text())
-    assert report["config"]["analysis_source_path"] == str(sources[1])
+    assert report["config"]["analysis_source_path"] == sources[1].as_posix()
     assert report["config"]["effective_fps"] == "5"
     assert report["config"]["selection_window"] == {"start_frame": 2, "end_frame_exclusive": 11}
     assert report["quality"]["metadata"]["source_frame_count"] == 12
