@@ -88,7 +88,8 @@ class GitHub(release.GitHub):
         self.missing_status = 404
         self.tag_targets: dict[str, dict[str, str]] = {}
         self.annotations: dict[str, dict[str, str]] = {}
-        self.published_target: dict[str, str] | None = {"type": "commit", "sha": MAIN}
+        self.claimed_target: dict[str, str] | None = {"type": "commit", "sha": MAIN}
+        self.competing_claim = False
         self.corrupt_download = False
         self.main_heads = iter([MAIN, MAIN])
 
@@ -114,6 +115,15 @@ class GitHub(release.GitHub):
                 if tag in self.tag_targets:
                     return {"ref": f"refs/tags/{tag}", "object": self.tag_targets[tag]}
                 raise HTTPError(path, self.missing_status, "fixture response", Message(), None)
+            case "POST", ["git", "refs"]:
+                tag = body["ref"].removeprefix("refs/tags/")
+                assert body["sha"] == MAIN
+                if self.competing_claim:
+                    self.tag_targets[tag] = {"type": "commit", "sha": OTHER_COMMIT}
+                    raise HTTPError(path, 422, "already claimed", Message(), None)
+                if self.claimed_target is not None:
+                    self.tag_targets[tag] = self.claimed_target
+                return {"ref": body["ref"], "object": self.claimed_target}
             case "GET", ["git", "tags", sha]:
                 return {"object": self.annotations[sha]}
             case "DELETE", ["releases", identifier]:
@@ -127,8 +137,6 @@ class GitHub(release.GitHub):
             case "PATCH", ["releases", identifier]:
                 result = next(r for r in self.releases if r["id"] == int(identifier))
                 result.update(body)
-                if self.published_target is not None:
-                    self.tag_targets[result["tag_name"]] = self.published_target
                 return result
             case "POST", ["issues", _number, "labels"]:
                 assert body == {"labels": ["autorelease: tagged"]}
@@ -400,6 +408,7 @@ def test_non_404_release_lookup_is_fatal(operation, args: tuple[str, ...], statu
     with pytest.raises(HTTPError) as error:
         operation(github, History(), *args)
     assert error.value.code == status
+    error.value.close()
     assert not github.mutations
 
 
@@ -622,7 +631,7 @@ def test_publisher_creates_draft_uploads_pair_verifies_remote_then_publishes(
     github, history = GitHub(), History()
     writer = Mock(wraps=github)
     if tag == RC:
-        github.published_target = {"type": "tag", "sha": ANNOTATION}
+        github.claimed_target = {"type": "tag", "sha": ANNOTATION}
         github.annotations[ANNOTATION] = {"type": "commit", "sha": MAIN}
 
     def client(repository: str, token: str):
@@ -643,14 +652,15 @@ def test_publisher_creates_draft_uploads_pair_verifies_remote_then_publishes(
     raw.write_bytes(ZIP_BYTES)
     _publish_from_cli(monkeypatch, tag, raw)
     assert [(call.args[0], call.kwargs["method"]) for call in writer.api.call_args_list] == (
-        [("releases", "POST"), ("releases/99", "PATCH")] if tag == RC else []
+        [("releases", "POST"), ("git/refs", "POST"), ("releases/99", "PATCH")] if tag == RC else []
     )
-    assert len(writer.mock_calls) == (2 if tag == RC else 0)
+    assert len(writer.mock_calls) == (3 if tag == RC else 0)
     name = release.zip_name(tag)
     assert github.mutations == [
         ("POST", "releases"),
         ("UPLOAD", name),
         ("UPLOAD", f"{name}.sha256"),
+        ("POST", "git/refs"),
         ("PATCH", "releases/99"),
     ]
     assert github.downloads == [1001, 1000]
@@ -694,28 +704,57 @@ def test_stable_publisher_stops_when_main_advances(tmp_path: Path, heads: tuple[
     with pytest.raises(ReleaseContractError, match="Main advanced"):
         release.publish(github, History(), MAIN, STABLE, raw, ZIP_DIGEST)
 
+    assert (("POST", "git/refs") in github.mutations) is (heads[0] == MAIN)
     assert ("PATCH", "releases/99") not in github.mutations
     assert github.releases[0]["draft"] is True
 
 
 @pytest.mark.usefixtures("portable_checksum")
-@pytest.mark.parametrize("published_commit", [OTHER_COMMIT, None])
+@pytest.mark.parametrize("claimed_commit", [OTHER_COMMIT, None])
 def test_publisher_requires_repair_for_wrong_or_missing_remote_tag(
-    tmp_path: Path, published_commit: str | None
+    tmp_path: Path, claimed_commit: str | None
 ) -> None:
     github = GitHub()
-    github.published_target = (
-        None if published_commit is None else {"type": "commit", "sha": published_commit}
+    github.claimed_target = (
+        None if claimed_commit is None else {"type": "commit", "sha": claimed_commit}
     )
     raw = tmp_path / "raw.zip"
     raw.write_bytes(ZIP_BYTES)
-    with pytest.raises(
-        ReleaseContractError, match=f"Repair required: published tag {STABLE}"
-    ) as error:
+    with pytest.raises(ReleaseContractError, match=f"Tag {STABLE} resolves") as error:
         release.publish(github, History(), MAIN, STABLE, raw, ZIP_DIGEST)
-    assert (published_commit or "no commit") in str(error.value)
+    assert (claimed_commit or "no commit") in str(error.value)
     assert MAIN in str(error.value)
-    assert github.mutations[-1] == ("PATCH", "releases/99")
+    assert github.mutations[-1] == ("POST", "git/refs")
+    assert ("PATCH", "releases/99") not in github.mutations
+    assert github.releases[0]["draft"] is True
+
+
+@pytest.mark.usefixtures("portable_checksum")
+def test_publisher_leaves_draft_private_after_competing_tag_claim(tmp_path: Path) -> None:
+    github = GitHub()
+    github.competing_claim = True
+    raw = tmp_path / "raw.zip"
+    raw.write_bytes(ZIP_BYTES)
+
+    with pytest.raises(ReleaseContractError, match="Could not claim"):
+        release.publish(github, History(), MAIN, STABLE, raw, ZIP_DIGEST)
+
+    assert github.tag_commit(STABLE) == OTHER_COMMIT
+    assert github.mutations[-1] == ("POST", "git/refs")
+    assert ("PATCH", "releases/99") not in github.mutations
+    assert github.releases[0]["draft"] is True
+
+
+@pytest.mark.usefixtures("portable_checksum")
+def test_publisher_retries_with_exact_existing_tag(tmp_path: Path) -> None:
+    github = GitHub()
+    github.tag_targets[STABLE] = {"type": "commit", "sha": MAIN}
+    raw = tmp_path / "raw.zip"
+    raw.write_bytes(ZIP_BYTES)
+
+    release.publish(github, History(), MAIN, STABLE, raw, ZIP_DIGEST)
+
+    assert ("POST", "git/refs") not in github.mutations
     assert github.releases[0]["draft"] is False
 
 
@@ -726,7 +765,7 @@ def test_publisher_requires_repair_for_wrong_or_missing_remote_tag(
         ("digest", "does not match the producer SHA-256"),
         ("remote", "draft assets did not verify"),
         ("published", "already published"),
-        ("tag", "existing refs/tags/"),
+        ("tag", "resolves to"),
     ],
 )
 def test_publisher_never_publishes_on_mismatch_or_collision(
@@ -739,7 +778,7 @@ def test_publisher_never_publishes_on_mismatch_or_collision(
     if failure == "published":
         github.add_release(STABLE)
     if failure == "tag":
-        github.tag_targets[STABLE] = {"type": "commit", "sha": MAIN}
+        github.tag_targets[STABLE] = {"type": "commit", "sha": OTHER_COMMIT}
     with pytest.raises(ReleaseContractError, match=error):
         release.publish(github, History(), MAIN, STABLE, raw, ZIP_DIGEST)
     if failure == "remote":

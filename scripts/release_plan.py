@@ -422,10 +422,27 @@ def _require_unpublished(github: GitHub, tag: str) -> None:
     release = github.release(tag)
     if release is not None and release["draft"] is False:
         raise ReleaseContractError(f"{tag} is already published.")
-    if github.tag_exists(tag):
+
+
+def _require_exact_tag(github: GitHub, tag: str, sha: str) -> None:
+    actual = github.tag_commit(tag)
+    if actual != sha:
         raise ReleaseContractError(
-            f"An existing refs/tags/{tag} prevents exact-target publication."
+            f"Tag {tag} resolves to {actual or 'no commit'}, expected {sha}. "
+            "Inspect the tag before retrying publication."
         )
+
+
+def _claim_tag(writer: GitHub, tag: str, sha: str) -> None:
+    try:
+        writer.api("git/refs", method="POST", body={"ref": f"refs/tags/{tag}", "sha": sha})
+    except HTTPError as error:
+        if error.code not in (409, 422):
+            raise
+        error.close()
+        raise ReleaseContractError(
+            f"Could not claim refs/tags/{tag}; inspect the tag before retrying publication."
+        ) from error
 
 
 def _require_current_main(github: GitHub, sha: str) -> None:
@@ -475,6 +492,9 @@ def publish(
     )
 
     _require_unpublished(github, tag)
+    tag_already_claimed = github.tag_exists(tag)
+    if tag_already_claimed:
+        _require_exact_tag(github, tag, sha)
     draft = writer.api(
         "releases",
         method="POST",
@@ -505,20 +525,18 @@ def publish(
         or not _assets_match(github, remote, tag, expected_digest=digest)
     ):
         raise ReleaseContractError(f"GitHub draft assets did not verify for {tag}.")
+    _require_unpublished(github, tag)
     if tag == f"v{version}":
         _require_current_main(github, sha)
-    _require_unpublished(github, tag)
+    if not tag_already_claimed:
+        _claim_tag(writer, tag, sha)
+    _require_exact_tag(github, tag, sha)
     if tag == f"v{version}":
         _require_current_main(github, sha)
     result = writer.api(endpoint, method="PATCH", body={"draft": False})
     if result["draft"] is not False or not _right_channel(result, tag):
         raise ReleaseContractError(f"GitHub did not publish {tag} on the requested channel.")
-    actual = github.tag_commit(tag)
-    if actual != sha:
-        raise ReleaseContractError(
-            f"Repair required: published tag {tag} resolves to {actual or 'no commit'}, "
-            f"expected {sha}."
-        )
+    _require_exact_tag(github, tag, sha)
 
 
 def label_release_pr(github: GitHub, version: str) -> None:
