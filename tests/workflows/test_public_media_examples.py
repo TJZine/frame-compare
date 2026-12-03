@@ -24,7 +24,9 @@ def _check_first_comparison(guide: str) -> None:
 
     output = "\n".join(re.findall(r"^```[^\n]*\.fc-output\b[^\n]*\n(.*?)^```", guide, re.M | re.S))
     tokens = re.findall(
-        rf"""'[^'\n]*'|"[^"\n]*"|[^\s,'"]+\.{_MEDIA_EXTENSION}\b""", output, re.IGNORECASE
+        rf"""(?<!\w)(?:'[^'\n]*'|"[^"\n]*")|[^\s,'"]+\.{_MEDIA_EXTENSION}\b""",
+        output,
+        re.IGNORECASE,
     )
     filenames = set()
     for token in tokens:
@@ -69,6 +71,15 @@ def test_first_comparison_rejects_private_prefix_in_quoted_capture(
     filename = f"Private Cut {OWL}"
     with pytest.raises(pytest.fail.Exception, match="Capture the CLI examples") as error:
         _check_first_comparison(guide.replace(OWL, f"{quote}{filename}{quote}", 1))
+    assert filename not in str(error.value)
+
+
+def test_first_comparison_rejects_quoted_filename_after_contraction(repo_root: Path) -> None:
+    guide = (repo_root / "docs/getting-started/first-comparison.md").read_text(encoding="utf-8")
+    filename = "Family Trip.mkv"
+    example = guide.replace(EGRET, f"{EGRET}\nCouldn't read \"{filename}\": 'file is locked'", 1)
+    with pytest.raises(pytest.fail.Exception, match="Capture the CLI examples") as error:
+        _check_first_comparison(example)
     assert filename not in str(error.value)
 
 
