@@ -82,7 +82,7 @@ def _check_benchmark_inputs(guide: str) -> None:
     arguments = re.finditer(
         rf"'(?P<single>[^'\n]+\.{_MEDIA_EXTENSION})'"
         rf'|"(?P<double>[^"\n]+\.{_MEDIA_EXTENSION})"'
-        rf"""|(?<![^\s(=,;])(?P<bare>[^\s'"(),;]+\.{_MEDIA_EXTENSION})(?=$|[\s),;])""",
+        rf"""|(?<![^\s(=,;|&])(?P<bare>[^\s'"(),;|&]+\.{_MEDIA_EXTENSION})(?=$|[\s),;|&])""",
         commands,
         re.I,
     )
@@ -114,6 +114,8 @@ def test_benchmark_path_guard_accepts_bare_role_paths(repo_root: Path) -> None:
     [
         pytest.param(r"C:\private\local-source.mkv", id="bare"),
         pytest.param('"C:\\private\'s files\\local-source.mkv"', id="quoted"),
+        pytest.param("private-source.mkv|Out-Null", id="adjacent-pipe"),
+        pytest.param("private-source.mkv;Out-Null", id="adjacent-semicolon"),
     ],
 )
 def test_benchmark_path_guard_rejects_extra_positional_path(
