@@ -24,6 +24,8 @@ try {
     Remove-OptionalPortableRegularFile $path
   }
 
+  Remove-LegacyUpdaterLeaves -StateDirectory $stateDir
+
   if ([IO.Directory]::Exists($binDir) -and
       @(Get-ChildItem -LiteralPath $binDir -Force).Count -eq 0) {
     [IO.Directory]::Delete($binDir)

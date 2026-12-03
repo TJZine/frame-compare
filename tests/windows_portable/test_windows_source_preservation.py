@@ -2533,6 +2533,49 @@ def test_uninstall_refuses_managed_file_path_that_is_a_directory(
 
 
 @pytest.mark.xdist_group("windows-install-lifecycle")
+@pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
+def test_uninstall_retries_legacy_updater_cleanup_after_activation(
+    pwsh: str,
+    tmp_path: Path,
+    repo_root: Path,
+    source_fixture: tuple[Path, Path, Path],
+    interpreter: str,
+) -> None:
+    shell = pwsh if interpreter == "pwsh" else shutil.which("powershell")
+    assert shell is not None
+    script, _, pointer = source_fixture
+    bin_dir = pointer.parent.parent / "bin"
+    legacy = bin_dir / "frame-compare-update.ps1"
+    directory = bin_dir / "frame-compare-version.ps1"
+    unknown = bin_dir / "unknown-file.txt"
+    legacy.write_bytes(b"old updater")
+    directory.mkdir()
+    (directory / "sentinel").write_bytes(b"directory payload")
+    unknown.write_bytes(b"unrelated")
+    with legacy.open("rb"):
+        activation = _run(
+            pwsh, "function uv {}; & $env:INSTALL -SkipSync", tmp_path, INSTALL=str(script)
+        )
+        assert activation.returncode == 0, activation.stdout + activation.stderr
+        assert "Could not remove legacy file" in activation.stdout
+        assert legacy.read_bytes() == b"old updater"
+    fallback = pointer.with_name("config.toml")
+    fallback_before = fallback.read_bytes()
+    uninstall = script.with_name("uninstall.ps1")
+    shutil.copyfile(repo_root / "tools/windows_portable/uninstall.ps1", uninstall)
+
+    result = _run(shell, "& $env:UNINSTALL", tmp_path, UNINSTALL=str(uninstall))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not legacy.exists()
+    assert not pointer.exists()
+    assert not (bin_dir / "frame-compare.ps1").exists()
+    assert not (bin_dir / "frame-compare.cmd").exists()
+    assert fallback.read_bytes() == fallback_before
+    assert unknown.read_bytes() == b"unrelated"
+    assert (directory / "sentinel").read_bytes() == b"directory payload"
+
+
 def test_uninstall_removes_read_only_managed_config(
     pwsh: str, tmp_path: Path, repo_root: Path, source_fixture: tuple[Path, Path, Path]
 ) -> None:

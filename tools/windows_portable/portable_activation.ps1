@@ -381,12 +381,13 @@ function Remove-OptionalPortableRegularFile([string]$Path) {
   }
 }
 
-function Remove-LegacyUpdaterLeaves([string]$StateDirectory) {
+function Remove-LegacyUpdaterLeaves([string]$StateDirectory, [switch]$AfterActivation) {
+  $prefix = if ($AfterActivation) { "The new installation is active. " } else { "" }
   $binDir = Join-Path (Split-Path -Parent $StateDirectory) "bin"
   try {
     Assert-NoReparsePointAncestor -Path $binDir -Label "Installed shims"
   } catch {
-    Write-Warning "The new installation is active. Could not inspect legacy leaves in ${binDir}: $($_.Exception.Message)"
+    Write-Warning "$($prefix)Could not inspect legacy leaves in ${binDir}: $($_.Exception.Message)"
     return
   }
 
@@ -398,7 +399,7 @@ function Remove-LegacyUpdaterLeaves([string]$StateDirectory) {
     try {
       Remove-OptionalPortableRegularFile $path
     } catch {
-      Write-Warning "The new installation is active. Could not remove legacy file ${path}: $($_.Exception.Message)"
+      Write-Warning "$($prefix)Could not remove legacy file ${path}: $($_.Exception.Message)"
     }
   }
 }
@@ -810,7 +811,7 @@ function Invoke-PortableActivation(
     }
     if ($null -ne $failure) { throw $failure }
 
-    Remove-LegacyUpdaterLeaves -StateDirectory $StateDirectory
+    Remove-LegacyUpdaterLeaves -StateDirectory $StateDirectory -AfterActivation
 
     if ($markerWritten) {
       try { Remove-Item -LiteralPath $pendingMigrationPath -Force }
