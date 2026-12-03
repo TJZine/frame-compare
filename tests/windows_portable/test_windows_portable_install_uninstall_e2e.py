@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ._helpers import get_user_path, set_user_path
+from ._helpers import get_user_path, set_user_path, write_bundle_identity
 from ._helpers import snapshot_bytes as _snapshot_bytes
 
 windows_install_uninstall_e2e = pytest.mark.skipif(
@@ -57,7 +57,7 @@ def test_windows_portable_uninstall_preserves_user_files_across_reinstall(
     (bundle_dir / "frame-compare.ps1").write_text(
         "Write-Output 'frame-compare 0.1.0'; exit 0\n", encoding="utf-8"
     )
-    (bundle_dir / "bundle_info.json").write_text("{}", encoding="utf-8")
+    write_bundle_identity(bundle_dir, version="0.7.0", manifest_version=3)
 
     managed_bin_files = ("frame-compare.ps1", "frame-compare.cmd")
     for index, filename in enumerate(managed_bin_files):

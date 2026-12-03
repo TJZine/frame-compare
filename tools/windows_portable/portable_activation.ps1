@@ -72,6 +72,37 @@ function Get-PortablePointerBundle([byte[]]$Bytes) {
   catch { throw "Cannot safely interpret bundle path '$($pointer.bundle_path)': $($_.Exception.Message)" }
 }
 
+function Assert-PreviousPortableBundle([string]$BundleRoot) {
+  try {
+    $infoPath = Join-Path $BundleRoot "bundle_info.json"
+    $null = Get-OptionalPortableRegularFile $infoPath
+    $json = ConvertFrom-PortableUtf8 ([IO.File]::ReadAllBytes($infoPath))
+    if (!$json.TrimStart().StartsWith("{")) { throw "Expected a bundle metadata object." }
+    $info = $json | ConvertFrom-Json -ErrorAction Stop
+    if (3 -cne $info.schema_version -or $info.schema_version -isnot [ValueType] -or
+        $info.bundle_kind -cne "full" -or $info.platform -cne "windows-x64" -or
+        $info.manifest_version -isnot [ValueType] -or $info.manifest_version -notin @(2, 3) -or
+        $info.app_version -isnot [string] -or [string]::IsNullOrWhiteSpace($info.app_version) -or
+        $info.requirements_lock_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+        $info.media_runtime_fingerprint -cnotmatch '^[a-f0-9]{64}$' -or
+        $info.media_runtime_fingerprint -cne $info.media_runtime_fingerprints.full) {
+      throw "Unrecognized Frame Compare bundle metadata."
+    }
+    foreach ($scope in @("analysis", "probe", "alignment", "index", "full")) {
+      if ($info.media_runtime_fingerprints.$scope -cnotmatch '^[a-f0-9]{64}$') {
+        throw "Unrecognized Frame Compare runtime fingerprint: $scope"
+      }
+    }
+    foreach ($leaf in @("frame-compare.ps1", "python\python.exe", "app\src\frame_compare\__init__.py")) {
+      if ($null -eq (Get-OptionalPortableRegularFile (Join-Path $BundleRoot $leaf))) {
+        throw "Missing expected bundle file: $leaf"
+      }
+    }
+  } catch {
+    throw "Ambiguous Frame Compare bundle ownership at $($BundleRoot): $($_.Exception.Message)"
+  }
+}
+
 function Get-PortableMoveSource([byte[]]$PointerBytes, [string]$BundleRoot, [string]$PointerPath) {
   try { $previous = Get-PortablePointerBundle $PointerBytes }
   catch { throw "Cannot safely read the previous registration at $($PointerPath): $($_.Exception.Message)" }
@@ -83,10 +114,8 @@ function Get-PortableMoveSource([byte[]]$PointerBytes, [string]$BundleRoot, [str
     return $null
   }
   Assert-NoReparsePointAncestor -Path $previous -Label "Previous bundle"
-  if (!(Test-Path -LiteralPath $previous -PathType Container) -or
-      !(Test-Path -LiteralPath (Join-Path $previous "bundle_info.json") -PathType Leaf)) {
-    return $null
-  }
+  if (!(Test-Path -LiteralPath $previous)) { return $null }
+  Assert-PreviousPortableBundle $previous
   if ((Test-PathWithin $BundleRoot $previous) -or (Test-PathWithin $previous $BundleRoot)) {
     throw "New bundle $BundleRoot must not nest with previous bundle $previous"
   }

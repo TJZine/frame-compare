@@ -64,6 +64,32 @@ def run_shim(
     )
 
 
+def write_bundle_identity(bundle: Path, *, version: str, manifest_version: int) -> None:
+    """Build the metadata and layout shared by the real portable bundle builders."""
+    fingerprint = "b" * 64
+    (bundle / "bundle_info.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "bundle_kind": "full",
+                "app_version": version,
+                "requirements_lock_sha256": "a" * 64,
+                "manifest_version": manifest_version,
+                "platform": "windows-x64",
+                "media_runtime_fingerprint": fingerprint,
+                "media_runtime_fingerprints": dict.fromkeys(
+                    ("analysis", "probe", "alignment", "index", "full"), fingerprint
+                ),
+            }
+        ),
+        encoding="utf-8",
+    )
+    for leaf in ("python/python.exe", "app/src/frame_compare/__init__.py"):
+        path = bundle / leaf
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+
 def write_valid_config_json(
     *, state_dir: Path, bundle_dir: Path, schema_version: object = 1
 ) -> None:

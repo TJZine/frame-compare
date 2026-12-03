@@ -14,7 +14,12 @@ from pathlib import Path
 
 import pytest
 
-from ._helpers import get_user_path, set_user_path
+from ._helpers import (
+    get_user_path,
+    normalized_powershell_output,
+    set_user_path,
+    write_bundle_identity,
+)
 
 
 def _run(
@@ -217,8 +222,9 @@ def source_fixture(tmp_path: Path, repo_root: Path) -> tuple[Path, Path, Path]:
     (owner / "manifest.windows-x64.json").write_text("{}")
     previous = tmp_path / "previous bundle"
     previous.mkdir()
+    write_bundle_identity(previous, version="0.6.1", manifest_version=2)
     for name, payload in {
-        "bundle_info.json": "{}",
+        "frame-compare.ps1": _VERSION_LAUNCHER,
         "runtime.dll": "runtime",
         "app/src/code.py": "code",
         "config/config.toml": "user config",
@@ -298,6 +304,10 @@ function Set-RealPortableUserPath($State) {""",
 """
         + _COMMIT,
     )
+    metadata = json.loads((previous / "bundle_info.json").read_text(encoding="utf-8"))
+    (owner / "fixture-bundle-info.json").write_text(
+        json.dumps(metadata | {"app_version": "0.7.0", "manifest_version": 3})
+    )
     (owner / "build_portable.ps1").write_text(r"""
 param($ManifestPath, $OutDir, $CacheDir, $RepoRoot)
 if ($env:FAILURE -eq 'build') { throw 'injected build failure' }
@@ -305,7 +315,12 @@ if (Test-Path -LiteralPath $OutDir) { throw "occupied: $OutDir" }
 New-Item -ItemType Directory -Path $OutDir | Out-Null
 foreach ($name in @('config', 'comparison_videos', 'shim')) { New-Item -ItemType Directory -Path (Join-Path $OutDir $name) | Out-Null }
 if ($env:FAILURE -eq 'occupied-target') { Set-Content -LiteralPath (Join-Path $OutDir 'comparison_videos/unexpected') -Value 'preserve new data' }
-Set-Content -LiteralPath (Join-Path $OutDir 'bundle_info.json') -Value '{}'
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixture-bundle-info.json') -Destination (Join-Path $OutDir 'bundle_info.json')
+foreach ($leaf in @('python/python.exe', 'app/src/frame_compare/__init__.py')) {
+  $path = Join-Path $OutDir $leaf
+  [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
+  [IO.File]::WriteAllText($path, 'fixture layout')
+}
 Set-Content -LiteralPath (Join-Path $OutDir 'frame-compare.ps1') -Value "Write-Output 'frame-compare 0.1.0'; exit 0"
 foreach ($name in @('portable_activation.ps1', 'path_safety.ps1')) {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $OutDir
@@ -669,6 +684,8 @@ def test_source_install_failure_restores_data_and_pointer(
         "malformed",
         "stale",
         "no-info",
+        "unrelated-info",
+        "wrong-layout",
         "self",
         "nested-child",
         "nested-parent",
@@ -690,6 +707,10 @@ def test_source_install_pointer_edges(
         pointer.write_text(json.dumps(registration))
     elif pointer_kind == "no-info":
         (previous / "bundle_info.json").unlink()
+    elif pointer_kind == "unrelated-info":
+        (previous / "bundle_info.json").write_text('{"product": "unrelated"}')
+    elif pointer_kind == "wrong-layout":
+        (previous / "app/src/frame_compare/__init__.py").unlink()
     elif pointer_kind == "self":
         out = previous
     elif pointer_kind == "nested-child":
@@ -712,6 +733,14 @@ def test_source_install_pointer_edges(
     if pointer_kind == "malformed":
         assert result.returncode != 0
         assert str(pointer) in result.stderr
+        assert pointer.read_bytes() == original
+        assert not out.exists()
+        assert _snapshot(previous) == before
+    elif pointer_kind in {"no-info", "unrelated-info", "wrong-layout"}:
+        assert result.returncode != 0
+        error = normalized_powershell_output(result.stderr)
+        assert "Ambiguous Frame Compare bundle ownership" in error
+        assert str(previous) in error
         assert pointer.read_bytes() == original
         assert not out.exists()
         assert _snapshot(previous) == before
