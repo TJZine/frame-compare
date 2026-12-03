@@ -2,7 +2,10 @@ Frame Compare - Portable Edition
 ================================
 
 INSTALL (enables `frame-compare` globally for current user):
-  1. Extract the complete ZIP into a fresh, empty folder, then run `install.cmd`
+  1. Download the complete ZIP and its matching .zip.sha256 file from the same
+     release. Compare the SHA-256 checksum before extracting. See the commands at
+     https://tjzine.github.io/frame-compare/getting-started/windows-portable/#verify-portable-zip
+     Extract the ZIP into a fresh, empty folder, then run `install.cmd`
      from the portable bundle root. Windows PowerShell 5.1 and PowerShell 7 are supported.
   2. Open a new terminal.
   3. Run: frame-compare --help
@@ -59,8 +62,9 @@ NOTES:
     after accepting the new installation.
     The direct builder refuses occupied or unsafe output folders. Maintainers
     must explicitly remove disposable build output before reusing its path.
-  - Extract the complete portable ZIP into a fresh, empty folder and run
-    install.cmd. Overlaying a full ZIP onto an existing bundle root is
+  - For ZIP upgrades, download the complete portable ZIP and its matching
+    .zip.sha256 file from the same release. Compare the checksum before extracting
+    as described above. Extract into a fresh, empty folder and run install.cmd. Overlaying a full ZIP onto an existing bundle root is
     unsupported. The installer moves non-empty config\, comparison_videos\,
     and generated\ folders from the previous active bundle. Run
     install.cmd -UserData Leave to keep the folders in the old bundle or to copy

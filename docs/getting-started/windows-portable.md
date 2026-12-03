@@ -23,6 +23,8 @@ panel and an installer.
 
 2.  **Verify the download.**
 
+    <a id="verify-portable-zip"></a>
+
     Download the ZIP and its matching `.zip.sha256` file from the same release.
     Compare the SHA-256 checksum before extracting the ZIP.
 
@@ -111,7 +113,7 @@ review checklist.
 
 ## VSView alignment review
 
-To upgrade from pre-native-panel schema-2 bundles, install the current full ZIP.
+To upgrade from pre-native-panel schema-2 bundles, follow the [ZIP update steps](#update-behavior).
 
 The bundle includes VSView, PySide6, and the packaged `frame-compare-alignment-review`
 panel entry point in one self-contained Python environment; Frame Compare launches
@@ -137,8 +139,10 @@ normal run.
 
 ## Update behavior
 
-Close running comparisons before switching bundles. Extract the complete portable
-ZIP into a fresh, empty folder. Overlaying a full ZIP onto an existing bundle root is unsupported.
+Close running comparisons before switching bundles. Download the complete portable
+ZIP and its matching `.zip.sha256` file from the same release. Compare the
+checksum using the [PowerShell checksum commands](#verify-portable-zip) before
+extracting the ZIP into a fresh, empty folder. Overlaying a full ZIP onto an existing bundle root is unsupported.
 
 Run `install.cmd` from the fresh extraction. It moves the previous active bundle's
 non-empty `config/`, `comparison_videos/`, and `generated/` folders into the new
