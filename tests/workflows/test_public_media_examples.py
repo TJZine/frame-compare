@@ -23,10 +23,14 @@ def _check_first_comparison(guide: str) -> None:
         pytest.fail("Use the public role names in the comparison_videos example.", pytrace=False)
 
     output = "\n".join(re.findall(r"^```[^\n]*\.fc-output\b[^\n]*\n(.*?)^```", guide, re.M | re.S))
-    filenames = {
-        filename.strip("'\"")
-        for filename in re.findall(rf"[^\s,]+\.{_MEDIA_EXTENSION}\b", output, re.IGNORECASE)
-    }
+    tokens = re.findall(
+        rf"""'[^'\n]*'|"[^"\n]*"|[^\s,'"]+\.{_MEDIA_EXTENSION}\b""", output, re.IGNORECASE
+    )
+    filenames = set()
+    for token in tokens:
+        filename = token[1:-1] if token.startswith(("'", '"')) else token
+        if re.search(rf"\.{_MEDIA_EXTENSION}$", filename, re.IGNORECASE):
+            filenames.add(filename)
     if filenames != {OWL, HERON, EGRET}:
         pytest.fail(
             "Capture the CLI examples using the releases in tests/public_media_examples.py.",
@@ -55,6 +59,17 @@ def test_first_comparison_input_tree_guard(repo_root: Path, filename: str, appro
         with pytest.raises(pytest.fail.Exception, match="public role names") as error:
             _check_first_comparison(example)
         assert filename not in str(error.value)
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_first_comparison_rejects_private_prefix_in_quoted_capture(
+    repo_root: Path, quote: str
+) -> None:
+    guide = (repo_root / "docs/getting-started/first-comparison.md").read_text(encoding="utf-8")
+    filename = f"Private Cut {OWL}"
+    with pytest.raises(pytest.fail.Exception, match="Capture the CLI examples") as error:
+        _check_first_comparison(guide.replace(OWL, f"{quote}{filename}{quote}", 1))
+    assert filename not in str(error.value)
 
 
 def test_benchmark_preparation_uses_role_named_inputs(repo_root: Path) -> None:
