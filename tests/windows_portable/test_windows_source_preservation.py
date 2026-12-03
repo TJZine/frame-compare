@@ -685,7 +685,9 @@ def test_source_install_pointer_edges(
     elif pointer_kind == "malformed":
         pointer.write_text("{")
     elif pointer_kind == "stale":
-        pointer.write_text(json.dumps({"bundle_path": str(tmp_path / "absent")}))
+        registration = json.loads(pointer.read_text())
+        registration["bundle_path"] = str(tmp_path / "absent")
+        pointer.write_text(json.dumps(registration))
     elif pointer_kind == "no-info":
         (previous / "bundle_info.json").unlink()
     elif pointer_kind == "self":
@@ -699,6 +701,7 @@ def test_source_install_pointer_edges(
             shutil.rmtree(previous / name)
             (previous / name).mkdir()
     before = _snapshot(previous)
+    original = pointer.read_bytes() if pointer.exists() else None
     result = _run(
         pwsh,
         "function uv {}; & $env:INSTALL -SkipSync -OutDir $env:OUT",
@@ -706,7 +709,13 @@ def test_source_install_pointer_edges(
         INSTALL=str(script),
         OUT=str(out),
     )
-    if pointer_kind in {"nested-child", "nested-parent", "self"}:
+    if pointer_kind == "malformed":
+        assert result.returncode != 0
+        assert str(pointer) in result.stderr
+        assert pointer.read_bytes() == original
+        assert not out.exists()
+        assert _snapshot(previous) == before
+    elif pointer_kind in {"nested-child", "nested-parent", "self"}:
         assert result.returncode != 0
         if pointer_kind != "self":
             assert "must not nest" in result.stderr
@@ -1005,19 +1014,21 @@ Write-Host 'build-boundary activation completed'
     assert (previous / "runtime.dll").read_text() == "runtime"
 
 
-@pytest.mark.parametrize("pointer_kind", ["drive-relative", "root-relative"])
-def test_source_install_rejects_nonqualified_pointer_paths(
+@pytest.mark.parametrize(
+    "pointer_kind", ["drive-relative", "root-relative", "extended-device", "extended-dot"]
+)
+def test_source_install_refuses_unsafe_pointer_paths(
     pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path], pointer_kind: str
 ) -> None:
     script, previous, pointer = source_fixture
-    # Both spellings resolve to the real populated bundle in this process context.
-    # They remain malformed persisted pointers and must never authorize migration.
     path = str(previous)
-    malformed = (
-        previous.drive + previous.name
-        if pointer_kind == "drive-relative"
-        else path[len(previous.drive) :]
-    )
+    extended = "\\\\?\\"
+    malformed = {
+        "drive-relative": previous.drive + previous.name,
+        "root-relative": path[len(previous.drive) :],
+        "extended-device": extended + r"\\server\share\bundle",
+        "extended-dot": extended + str(previous.parent / "." / ".." / previous.name),
+    }[pointer_kind]
     pointer.write_text(
         json.dumps(
             {"schema_version": 1, "install_type": "portable_bundle", "bundle_path": malformed}
@@ -1025,11 +1036,51 @@ def test_source_install_rejects_nonqualified_pointer_paths(
     )
     before = _snapshot(previous)
     result = _run(pwsh, "function uv {}; & $env:INSTALL -SkipSync", tmp_path, INSTALL=str(script))
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode != 0
+    assert malformed in result.stderr
     assert _snapshot(previous) == before
-    candidate = Path(json.loads(pointer.read_text())["bundle_path"])
-    assert candidate != previous
-    assert not list((candidate / "config").iterdir())
+    assert json.loads(pointer.read_text())["bundle_path"] == malformed
+    assert not (script.parents[2] / "dist").exists()
+
+
+@pytest.mark.parametrize("interpreter", ["pwsh", "powershell"])
+def test_extended_drive_pointer_migrates_populated_bundle(
+    pwsh: str, tmp_path: Path, source_fixture: tuple[Path, Path, Path], interpreter: str
+) -> None:
+    shell = pwsh if interpreter == "pwsh" else shutil.which("powershell")
+    assert shell is not None
+    script, previous, pointer = source_fixture
+    registration = json.loads(pointer.read_text())
+    registration["bundle_path"] = "\\\\?\\" + str(previous)
+    pointer.write_text(json.dumps(registration))
+    out = tmp_path / "candidate"
+    out.mkdir()
+    shutil.copyfile(previous / "bundle_info.json", out / "bundle_info.json")
+    (out / "frame-compare.ps1").write_text(_VERSION_LAUNCHER)
+    shutil.copytree(previous / "shim", out / "shim")
+    data = ("config", "comparison_videos", "generated")
+    before = {name: _snapshot(previous / name) for name in data}
+
+    result = _run(
+        shell,
+        r"""
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. $env:HELPER
+if ((ConvertTo-PortableBundlePath '\\?\UNC\server\share\bundle') -cne '\\server\share\bundle') {
+  throw 'Extended UNC did not normalize to a share path'
+}
+Invoke-PortableActivation -BundleRoot $env:OUT -StateDirectory (Get-PortableStateDirectory)
+""",
+        tmp_path,
+        HELPER=str(_activation_helper(script)),
+        OUT=str(out),
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert Path(json.loads(pointer.read_text())["bundle_path"]) == out
+    assert {name: _snapshot(out / name) for name in data} == before
+    assert all(not (previous / name).exists() for name in data)
 
 
 def test_source_install_locked_pointer_still_reports_every_recovery_location(
@@ -2043,7 +2094,18 @@ def test_bundle_activation_coordinates_with_source_install_lock(
     state = tmp_path / "appdata/Programs/FrameCompare/state"
     state.mkdir(parents=True)
     pointer = state / "config.json"
-    pointer.write_text('{"old":true}')
+    pointer_before = (
+        json.dumps(
+            {
+                "schema_version": 1,
+                "install_type": "portable_bundle",
+                "bundle_path": str(tmp_path / "missing previous bundle"),
+            },
+            indent=2,
+        ).encode()
+        + b"\r\n"
+    )
+    pointer.write_bytes(pointer_before)
     bin_dir = state.parent / "bin"
     bin_dir.mkdir()
     for name in names:
@@ -2107,7 +2169,7 @@ try {
     else:
         assert "Cannot own source-install activation lock" in result.stdout
         assert not (tmp_path / "published-pointer").exists()
-    assert _snapshot(bin_dir) == before and pointer.read_text() == '{"old":true}'
+    assert _snapshot(bin_dir) == before and pointer.read_bytes() == pointer_before
 
 
 @pytest.mark.parametrize(
@@ -2216,7 +2278,12 @@ Invoke-PortableActivation -BundleRoot $env:CANDIDATE -StateDirectory (Get-Portab
     )
     if should_fail:
         assert result.returncode != 0
-        assert "activation after pointer" in result.stdout + result.stderr
+        expected = (
+            "Cannot safely read the previous registration"
+            if kind == "malformed"
+            else ("activation after pointer")
+        )
+        assert expected in result.stdout + result.stderr
         assert (pointer.read_bytes() if pointer.exists() else None) == original
         assert _snapshot(pointer.parent.parent / "bin") == bin_before
         assert not (pointer.parent / "config.toml").exists()

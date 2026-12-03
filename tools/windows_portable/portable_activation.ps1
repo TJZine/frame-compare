@@ -11,8 +11,21 @@ function ConvertTo-NormalizedPathEntry([string]$PathEntry) {
 function ConvertTo-PortableBundlePath([string]$Path) {
   # Require a drive-absolute or UNC share path. GetFullPath alone also accepts
   # drive-relative and current-drive-root-relative paths on Windows.
+  $original = $Path
+  if ($Path.StartsWith('\\?\', [StringComparison]::Ordinal)) {
+    $extended = $Path.Substring(4)
+    if ($extended -notmatch '^(?:[A-Za-z]:\\|UNC\\)' -or $extended.Contains('/')) {
+      throw "Unsupported extended bundle path: $original"
+    }
+    $Path = Remove-WindowsExtendedPathPrefix $Path
+    foreach ($segment in ($Path -split '\\')) {
+      if ($segment.EndsWith('.') -or $segment.EndsWith(' ')) {
+        throw "Extended bundle path cannot be normalized safely: $original"
+      }
+    }
+  }
   if ($Path -notmatch '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/?\.][^\\/]*[\\/][^\\/]+(?:[\\/]|$))') {
-    throw "Bundle path is not fully qualified: $Path"
+    throw "Bundle path is not fully qualified: $original"
   }
   $full = [IO.Path]::GetFullPath($Path)
   $root = [IO.Path]::GetPathRoot($full)
@@ -41,33 +54,27 @@ function ConvertFrom-PortableUtf8([byte[]]$Bytes) {
   return [Text.UTF8Encoding]::new($false, $true).GetString($Bytes).TrimStart([char]0xFEFF)
 }
 
-function Get-PortablePointerBundle([byte[]]$Bytes, [switch]$RejectArray) {
+function Get-PortablePointerBundle([byte[]]$Bytes) {
   if ($null -eq $Bytes) { return $null }
-  try {
-    $json = ConvertFrom-PortableUtf8 $Bytes
-    $first = $json.TrimStart()
-    if (!$first.StartsWith("{") -and !($RejectArray -and $first.StartsWith("["))) { return $null }
-    $pointer = $json | ConvertFrom-Json
-  } catch { return $null }
-  if ($first.StartsWith("[")) {
+  $json = ConvertFrom-PortableUtf8 $Bytes
+  if (!$json.TrimStart().StartsWith("{")) {
     throw "Invalid install pointer: expected a top-level JSON object."
   }
-  try {
-    if ($pointer -isnot [pscustomobject] -or
-        ($pointer.schema_version -isnot [int] -and $pointer.schema_version -isnot [long]) -or
-        $pointer.schema_version -ne 1 -or $pointer.install_type -isnot [string] -or
-        $pointer.install_type -cne "portable_bundle" -or
-        $pointer.bundle_path -isnot [string]) {
-      return $null
-    }
-    return (ConvertTo-PortableBundlePath $pointer.bundle_path)
-  } catch {
-    return $null
+  $pointer = $json | ConvertFrom-Json -ErrorAction Stop
+  if ($pointer -isnot [pscustomobject] -or
+      ($pointer.schema_version -isnot [int] -and $pointer.schema_version -isnot [long]) -or
+      $pointer.schema_version -ne 1 -or
+      $pointer.install_type -isnot [string] -or $pointer.install_type -cne "portable_bundle" -or
+      $pointer.bundle_path -isnot [string]) {
+    throw "Invalid install pointer: expected a portable_bundle registration with a bundle path."
   }
+  try { return (ConvertTo-PortableBundlePath $pointer.bundle_path) }
+  catch { throw "Cannot safely interpret bundle path '$($pointer.bundle_path)': $($_.Exception.Message)" }
 }
 
-function Get-PortableMoveSource([byte[]]$PointerBytes, [string]$BundleRoot) {
-  $previous = Get-PortablePointerBundle $PointerBytes -RejectArray
+function Get-PortableMoveSource([byte[]]$PointerBytes, [string]$BundleRoot, [string]$PointerPath) {
+  try { $previous = Get-PortablePointerBundle $PointerBytes }
+  catch { throw "Cannot safely read the previous registration at $($PointerPath): $($_.Exception.Message)" }
   if ($null -eq $previous -or $previous -eq $BundleRoot) { return $null }
   # A disconnected drive has no ancestry to inspect. Check the mounted letter
   # explicitly so errors from existing drives or UNC paths still fail closed.
@@ -567,7 +574,7 @@ function Invoke-PortableActivation(
     $pendingMigrationPath = Join-Path $StateDirectory "source-migration.pending.json"
     Assert-NoReparsePointAncestor -Path $pointerPath -Label "Install state"
     $originalPointer = Read-OptionalPortableFile $pointerPath
-    $previousBundle = Get-PortableMoveSource -PointerBytes $originalPointer -BundleRoot $BundleRoot
+    $previousBundle = Get-PortableMoveSource -PointerBytes $originalPointer -BundleRoot $BundleRoot -PointerPath $pointerPath
     $candidatePointer = [Text.Encoding]::UTF8.GetBytes((@{
       schema_version = 1
       install_type = "portable_bundle"
