@@ -12,6 +12,7 @@ from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 from typing import Any, cast
 
 import pytest
@@ -1418,6 +1419,15 @@ document.addEventListener('DOMContentLoaded', () => {
         assert parser.document_attributes.get(attribute) == "true", parser.document_attributes
 
 
+def _chrome_diagnostics(stderr_path: Path, returncode: int | None) -> str:
+    exit_message = (
+        f"Chrome exited with return code {returncode}.\n" if returncode is not None else ""
+    )
+    with stderr_path.open(encoding="utf-8", errors="replace") as stderr_file:
+        tail = "".join(deque(stderr_file, maxlen=40))
+    return f"{exit_message}Chrome stderr (last 40 lines):\n{tail}"
+
+
 def _run_browser_input(
     browser: str,
     report_path: Path,
@@ -1448,6 +1458,18 @@ def _run_browser_input(
             stderr=stderr_file,
         )
     try:
+        port_path = profile / "DevToolsActivePort"
+        deadline = monotonic() + 30
+        while chrome.poll() is None and monotonic() < deadline:
+            if port_path.exists():
+                break
+            sleep(0.1)
+        else:
+            raise RuntimeError(
+                "Chrome did not expose a debugging port during startup.\n"
+                + _chrome_diagnostics(stderr_path, chrome.returncode)
+            )
+
         result = cast(
             subprocess.CompletedProcess[str],
             node(
@@ -1459,6 +1481,9 @@ def _run_browser_input(
                 timeout=timeout,
             ),
         )
+    except subprocess.TimeoutExpired as exc:
+        exc.add_note(_chrome_diagnostics(stderr_path, chrome.poll()))
+        raise
     finally:
         chrome_returncode = chrome.poll()
         if chrome_returncode is None:
@@ -1470,11 +1495,7 @@ def _run_browser_input(
                 chrome.wait(timeout=5)
 
     if result.returncode != 0:
-        if chrome_returncode is not None:
-            result.stderr += f"\nChrome exited with return code {chrome_returncode}.\n"
-        with stderr_path.open(encoding="utf-8", errors="replace") as stderr_file:
-            tail = "".join(deque(stderr_file, maxlen=40))
-        result.stderr += f"\nChrome stderr (last 40 lines):\n{tail}"
+        result.stderr += "\n" + _chrome_diagnostics(stderr_path, chrome_returncode)
     return result
 
 
@@ -1554,8 +1575,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const profile = process.argv[2];
 (async () => {
-    const deadline = performance.now() + 30_000;
-    while (performance.now() < deadline) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
         try {
             await fs.readFile(path.join(profile, 'DevToolsActivePort'));
             console.log('Chrome ready');
@@ -1579,6 +1599,7 @@ const profile = process.argv[2];
         with pytest.raises(subprocess.TimeoutExpired) as raised:
             _run_browser_input(browser, report_path, tmp_path / "profile", script, timeout=4)
         assert "Chrome ready" in str(raised.value.output)
+        assert any("Chrome stderr (last 40 lines):" in note for note in raised.value.__notes__)
     else:
         result = _run_browser_input(browser, report_path, tmp_path / "profile", script)
         assert result.returncode != 0
@@ -1804,8 +1825,7 @@ async function evaluate(expression) {
 (async () => {
     try {
         let port;
-        const deadline = performance.now() + 30_000;
-        while (performance.now() < deadline) {
+        for (let attempt = 0; attempt < 100; attempt += 1) {
             try {
                 port = (await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0];
                 break;
