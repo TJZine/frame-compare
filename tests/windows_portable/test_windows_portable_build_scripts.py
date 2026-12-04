@@ -358,12 +358,12 @@ def test_windows_portable_manifest_pins_exact_vsview_windows_graph(repo_root: Pa
     expected = {
         "vsview-0.16.1-wheel": ("0.16.1", 2467930),
         "cyclopts-5.7.2-wheel": ("5.7.2", 304244),
-        "pyside6-6.12.0-win-amd64-wheel": ("6.12.0", 578958),
-        "pyside6-addons-6.12.0-win-amd64-wheel": ("6.12.0", 40522402),
-        "pyside6-essentials-6.12.0-win-amd64-wheel": ("6.12.0", 82153795),
-        "shiboken6-6.12.0-win-amd64-wheel": ("6.12.0", 1265476),
-        "pyside6-pdf-6.12.0.140-win-amd64-wheel": ("6.12.0.140", 2983516),
-        "pyside6-webengine-6.12.0.140-win-amd64-wheel": ("6.12.0.140", 131697708),
+        "pyside6-6.12.1-win-amd64-wheel": ("6.12.1", 3641),
+        "pyside6-addons-6.12.1-win-amd64-wheel": ("6.12.1", 40544147),
+        "pyside6-essentials-6.12.1-win-amd64-wheel": ("6.12.1", 81906382),
+        "shiboken6-6.12.1-win-amd64-wheel": ("6.12.1", 1284082),
+        "pyside6-pdf-6.12.1.140-win-amd64-wheel": ("6.12.1.140", 2988697),
+        "pyside6-webengine-6.12.1.140-win-amd64-wheel": ("6.12.1.140", 131976157),
         "vapoursynth-bestsource-23-win-amd64-wheel": ("23", 16086999),
         "vspackrgb-2.0.0-win-amd64-wheel": ("2.0.0", 122797),
     }
@@ -376,20 +376,20 @@ def test_windows_portable_manifest_pins_exact_vsview_windows_graph(repo_root: Pa
         assert artifact["source_bytes"] > 0
         assert re.fullmatch(r"[a-f0-9]{64}", artifact["source_sha256"])
 
-    assert artifacts["pyside6-addons-6.12.0-win-amd64-wheel"]["license"]["files"]
+    assert artifacts["pyside6-addons-6.12.1-win-amd64-wheel"]["license"]["files"]
     sources = {source["name"]: source for source in manifest["corresponding_sources"]}
-    assert sources["Qt"]["version"] == "6.12.0"
+    assert sources["Qt"]["version"] == "6.12.1"
     assert sources["Qt for Python"]["sha256"] == (
-        "099c1a597cf33c1b000e11cf68a0b82d216fb802bf81726efc720394f10c7751"
+        "0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300"
     )
     pdf_source = sources["Qt PDF (Qt WebEngine source tree)"]
     assert pdf_source["version"] == "6.140.0"
     assert pdf_source["selection_kind"] == "commit"
-    assert pdf_source["source_commit"] == "d505fc23640d2bd6345e6483eb73daf4e19f5829"
+    assert pdf_source["source_commit"] == "3a2e0225bb1a65795dcbd4b150279085d19d956a"
     assert pdf_source["sha256"] == (
-        "141e9b230e5ec9ee65a7357ca4b87d702e4badc515289eeade1047a788bb96e7"
+        "dcaf1b9e65457ae04d36964676db928e191de4023e56b9001aa1cd0b18c65e69"
     )
-    assert pdf_source["bytes"] == 584649116
+    assert pdf_source["bytes"] == 586308852
 
 
 def test_windows_portable_vsview_artifacts_match_uv_lock(repo_root: Path) -> None:
@@ -401,12 +401,12 @@ def test_windows_portable_vsview_artifacts_match_uv_lock(repo_root: Path) -> Non
     artifact_ids = {
         "vsview": "vsview-0.16.1-wheel",
         "cyclopts": "cyclopts-5.7.2-wheel",
-        "pyside6": "pyside6-6.12.0-win-amd64-wheel",
-        "pyside6-addons": "pyside6-addons-6.12.0-win-amd64-wheel",
-        "pyside6-essentials": "pyside6-essentials-6.12.0-win-amd64-wheel",
-        "shiboken6": "shiboken6-6.12.0-win-amd64-wheel",
-        "pyside6-pdf": "pyside6-pdf-6.12.0.140-win-amd64-wheel",
-        "pyside6-webengine": "pyside6-webengine-6.12.0.140-win-amd64-wheel",
+        "pyside6": "pyside6-6.12.1-win-amd64-wheel",
+        "pyside6-addons": "pyside6-addons-6.12.1-win-amd64-wheel",
+        "pyside6-essentials": "pyside6-essentials-6.12.1-win-amd64-wheel",
+        "shiboken6": "shiboken6-6.12.1-win-amd64-wheel",
+        "pyside6-pdf": "pyside6-pdf-6.12.1.140-win-amd64-wheel",
+        "pyside6-webengine": "pyside6-webengine-6.12.1.140-win-amd64-wheel",
         "vapoursynth-bestsource": "vapoursynth-bestsource-23-win-amd64-wheel",
         "vspackrgb": "vspackrgb-2.0.0-win-amd64-wheel",
     }
@@ -1319,12 +1319,12 @@ def _write_fake_inventory_bundle(*, tmp_path: Path, repo_root: Path) -> Path:
 
     distributions = {
         "jetpytools": ("3.2.0", "MIT"),
-        "PySide6": ("6.12.0", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
-        "PySide6-Addons": ("6.12.0", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
-        "PySide6-Essentials": ("6.12.0", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
-        "PySide6-Pdf": ("6.12.0.140", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
-        "PySide6-WebEngine": ("6.12.0.140", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
-        "shiboken6": ("6.12.0", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
+        "PySide6": ("6.12.1", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
+        "PySide6-Addons": ("6.12.1", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
+        "PySide6-Essentials": ("6.12.1", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
+        "PySide6-Pdf": ("6.12.1.140", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
+        "PySide6-WebEngine": ("6.12.1.140", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
+        "shiboken6": ("6.12.1", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
         "VapourSynth": ("82", "LGPL-2.1-or-later"),
         "vapoursynth-bestsource": ("23", "MIT"),
         "vapoursynth-lsmas": ("1310.0.0.0", "ISC AND LGPL-2.1-or-later"),
@@ -1612,8 +1612,8 @@ def test_windows_portable_bundle_inventory_is_sorted_exact_and_path_safe(
     assert all(artifact["binary_bytes"] > 0 for artifact in inventory["manifest_artifacts"])
     assert any(
         source["name"] == "Qt"
-        and source["version"] == "6.12.0"
-        and "/6.12/6.12.0/" in source["source_url"]
+        and source["version"] == "6.12.1"
+        and "/6.12/6.12.1/" in source["source_url"]
         for source in inventory["corresponding_sources"]
     )
     assert all(
@@ -1639,7 +1639,7 @@ def test_windows_portable_bundle_inventory_is_sorted_exact_and_path_safe(
     source_urls = (bundle / "licenses" / "SOURCE_URLS.txt").read_text(encoding="utf-8")
     assert inventory["bundle"]["commit_sha"] in source_urls
     assert "live worktree" not in source_urls
-    assert "qt-everywhere-src-6.12.0.tar.xz" in source_urls
+    assert "qt-everywhere-src-6.12.1.tar.xz" in source_urls
     assert "Inter 4.1: https://github.com/rsms/inter/releases/tag/v4.1" in source_urls
     notices = (bundle / "licenses" / "THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
     assert "Inter 4.1 (OFL-1.1)" in notices
@@ -2300,12 +2300,12 @@ def test_windows_portable_manifest_records_exact_source_locations(repo_root: Pat
     qt_source = next(
         source for source in manifest["corresponding_sources"] if source["name"] == "Qt"
     )
-    assert qt_source["version"] == "6.12.0"
-    assert "/6.12/6.12.0/" in qt_source["source_url"]
+    assert qt_source["version"] == "6.12.1"
+    assert "/6.12/6.12.1/" in qt_source["source_url"]
     assert qt_source["sha256"] == (
-        "98ff4f44bac6ec3e1e62ee2a4316ae0e3d15badb015d753cc0268a20db52f165"
+        "cedb7a6dd4aec5d1c9d03df46028a523c9a274869528a6f3041667f47d14966f"
     )
-    assert qt_source["bytes"] == 443394020
+    assert qt_source["bytes"] == 444372928
 
 
 @pytest.mark.parametrize("field", ["sha256", "bytes"])
@@ -2346,9 +2346,68 @@ def test_windows_portable_builder_writes_inventory_and_cleans_runtime_index(
     assert '"pyside6_essentials-*.dist-info"' in build_script
     assert '"pyside6_pdf-*.dist-info"' in build_script
     assert '"pyside6_webengine-*.dist-info"' in build_script
-    assert "License: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only" in build_script
     assert "$lgplNotices.Count -lt 6" in build_script
     assert "Copy-Item -Recurse -Force -LiteralPath $pkgSrc" not in build_script
     assert 'Filter "__pycache__"' in build_script
     assert '$env:PYTHONDONTWRITEBYTECODE = "1"' in build_script
     assert "& $HostPython -B -I -S @arguments" in build_script
+
+
+_QT_LICENSE = "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+
+
+@pytest.mark.parametrize(
+    ("headers", "accepted"),
+    [
+        ((f"License-Expression: {_QT_LICENSE}",), True),
+        ((f"License: {_QT_LICENSE}",), True),
+        ((f"License-Expression: {_QT_LICENSE}", "License: Proprietary"), True),
+        (("License-Expression: GPL-3.0-only", f"License: {_QT_LICENSE}"), False),
+        (("License-Expression: LGPL-3.0-only",), False),
+        ((), False),
+    ],
+)
+def test_windows_portable_builder_reads_pyside_license_metadata(
+    repo_root: Path, tmp_path: Path, headers: tuple[str, ...], accepted: bool
+) -> None:
+    pwsh = shutil.which("pwsh")
+    if pwsh is None:
+        pytest.skip("PowerShell 7 is required")
+    build_script = _read_text_or_fail(
+        repo_root / "tools" / "windows_portable" / "build_portable.ps1"
+    )
+    function = build_script[
+        build_script.index("function Assert-RequiredPySideLicenseMetadata") : build_script.index(
+            "function Write-BundleInventory"
+        )
+    ]
+    site_packages = tmp_path / "app" / "site-packages"
+    licenses = tmp_path / "licenses"
+    licenses.mkdir(parents=True)
+    names = ("pyside6", "pyside6_addons", "pyside6_essentials", "pyside6_pdf")
+    names += ("pyside6_webengine", "shiboken6")
+    for index, name in enumerate(names):
+        dist_info = site_packages / f"{name}-6.12.1.dist-info"
+        dist_info.mkdir(parents=True)
+        body = f"Description mentions License: {_QT_LICENSE}\n"
+        (dist_info / "METADATA").write_text(
+            "\n".join(("Metadata-Version: 2.4", f"Name: {name}", *headers, "", body)),
+            encoding="utf-8",
+        )
+        (licenses / f"artifact-{index}-LGPL-3.0.txt").write_text("notice\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [
+            pwsh,
+            "-NoProfile",
+            "-Command",
+            function + "\nAssert-RequiredPySideLicenseMetadata -BundleRoot $env:WB_BUNDLE",
+        ],
+        env=os.environ | {"WB_BUNDLE": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert (result.returncode == 0) is accepted, _normalized_process_output(result)

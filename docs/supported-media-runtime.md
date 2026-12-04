@@ -12,9 +12,9 @@ A version shown here is supported only as part of the complete profile described
 | Python | 3.13.17 | **3.13.18** (Docker), **3.15.2** (Windows portable) | 2026-10-25 | Stable security releases | Docker retains Python 3.13. Python.org distributes 3.13.18 as source and provides the official Windows embeddable ZIP for 3.15.2. |
 | VapourSynth | R81 | **R82**, commit `e0fadcc1c8977e99b11ce2e478996a867a939874` | 2026-11-01 | Formal stable release | Retains API R4.3 and CPython 3.12 ABI3 wheels. Includes Matroska output metadata and GPU interoperability fixes. |
 | VSView | 0.14.0 | **0.16.1** | 2026-12-01 | Stable Python release | Retains named outputs, SDR packing options and the base dependency graph. The Frame Compare alignment panel uses the version-gated workspace bridge, which reads the 0.16 loader lifecycle for readiness. |
-| PySide6 | Previous Qt binding | **6.12.0** | 2026-10-08 | Locked Python resolution | VSView's documented Qt backend. The portable bundle pins the matching Qt runtime and requires native startup proof before release. |
-| Qt PDF (Windows) | Qt 6.11.2 source bundle | **6.140.0**, source commit `d505fc23640d2bd6345e6483eb73daf4e19f5829` | SDK build 2026-09-28 | Paired installer source commit | PySide6-Pdf 6.12.0.140 uses the separately versioned Qt PDF product. PDF remains in the portable profile; WebEngine runtime files remain excluded. |
-| Qt Multimedia (Windows) | FFmpeg backend | **Native Windows backend** in Qt 6.12.0 | Paired with PySide6 6.12.0 | PySide6 Addons Windows wheel | VSView plays PCM audio through `QAudioSink`. The bundle excludes Qt's FFmpeg plugin and DLLs. |
+| PySide6 | 6.12.0 | **6.12.1** | 2026-12-01 | Locked Python resolution | VSView's documented Qt backend. The portable bundle pins the matching Qt runtime and requires native startup proof before release. |
+| Qt PDF (Windows) | 6.140.0, source commit `d505fc23640d2bd6345e6483eb73daf4e19f5829` | **6.140.0**, source commit `3a2e0225bb1a65795dcbd4b150279085d19d956a` | SDK build 2026-11-26 | Paired installer source commit | PySide6-Pdf 6.12.1.140 uses the separately versioned Qt PDF product. PDF remains in the portable profile; WebEngine runtime files remain excluded. |
+| Qt Multimedia (Windows) | FFmpeg backend | **Native Windows backend** in Qt 6.12.1 | Paired with PySide6 6.12.1 | PySide6 Addons Windows wheel | VSView plays PCM audio through `QAudioSink`. The bundle excludes Qt's FFmpeg plugin and DLLs. |
 | VSJetEngine | 1.8.1 | **2.2.0** | 2026-11-22 | Stable Python release | Selected in the locked VSView 0.16.1 graph; VSView 0.16 requires 2.2.0 or newer. |
 | VSView support graph | Cyclopts 5.3.0; vsjetengine 1.8.1; BestSource 22 | **Cyclopts 5.7.2; jetpytools 3.2.0; vsjetengine 2.2.0; BestSource 23 (tag `R23`, commit `bca32dac44794d93f3e580f9573c58c4a0e7671f`); vspackrgb 2.0.0** | BestSource 2026-10-28 | Locked Python resolution | BestSource 23 requires VapourSynth R81 or newer. Its published Intel and Apple Silicon wheels require macOS 15 or newer. |
 | L-SMASH-Works | 1296.0.0.0 | **1310.0.0.0**, commit `7e65185d3f08ba4ad191e9a5cbba3e2c6fd3bb67` | 2026-08-23 | Formal native release | Latest stable native release. It preserves the API 4 video source surface and adds audio source filters plus audio-gap corrections. |
@@ -39,15 +39,15 @@ The official L-SMASH-Works, vs-placebo, and PySide6 wheels keep the library
 versions actually used by their upstream builds. New standalone dav1d, libxml2,
 libvpx, xxHash, nv-codec-headers, or libdovi releases do not change those binaries;
 only a new verified upstream wheel can refresh their corresponding-source records.
-The selected PySide6 6.12.0 graph includes the separately packaged WebEngine and
+The selected PySide6 6.12.1 graph includes the separately packaged WebEngine and
 PDF distributions. The portable bundle retains its WebEngine/Chromium payload
 exclusion and keeps PDF support. Physical Windows acceptance for this candidate
 remains required.
 
-Qt PDF's source is pinned to the [official installer source package](https://download.qt.io/online/qtsdkrepository/all_os/extensions/qtwebengine/6120/61400/src_doc_examples/extensions.qtwebengine.6120.61400.src/6.12.0-0-202609281005qtwebengine-everywhere-src-6.140.0.tar.xz)
-paired with [Windows SDK build `6.12.0-0-202609281005`](https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtpdf/6120/61400/msvc2022_64/Updates.xml).
-The SDK's source inventory identifies commit `d505fc23640d2bd6345e6483eb73daf4e19f5829`,
-also tagged `v6.140.0-rc`; this selection does not claim a formal final source tag.
+Qt PDF's source is pinned to the [official installer source package](https://download.qt.io/online/qtsdkrepository/all_os/extensions/qtwebengine/6121/61400/src_doc_examples/extensions.qtwebengine.6121.61400.src/6.12.1-0-202611261246qtwebengine-everywhere-src-6.140.0.tar.xz)
+paired with [Windows SDK build `6.12.1-0-202611261246`](https://download.qt.io/online/qtsdkrepository/windows_x86/extensions/qtpdf/6121/61400/msvc2022_64/Updates.xml).
+The SDK's source inventory identifies commit `3a2e0225bb1a65795dcbd4b150279085d19d956a`,
+the head of the upstream `6.140.0` branch; this selection does not claim a formal final source tag.
 The three PDF DLL images in the SDK and wheel match after excluding Authenticode
 signing metadata. The manifest records the actual source archive's size and SHA-256;
 the main Qt 6.12 source archive alone does not contain these PDF sources.
@@ -75,7 +75,7 @@ and Frame Compare-owned indexes before reuse.
   Windows wheel.
 - vs-placebo 2.0.5 Windows wheel with its selected libplacebo and libdovi
   lineages.
-- VSView 0.16.1 with its base dependency graph, PySide6 6.12.0, BestSource,
+- VSView 0.16.1 with its base dependency graph, PySide6 6.12.1, BestSource,
   vspackrgb, and the packaged `frame-compare-alignment-review` panel entry point
   for optional native interactive review. The runtime and panel metadata must come
   from the same environment; a PATH-only VSView executable is unsupported. BestSource

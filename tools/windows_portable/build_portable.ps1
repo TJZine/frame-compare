@@ -630,7 +630,18 @@ function Assert-RequiredPySideLicenseMetadata([string]$BundleRoot) {
     }
     $metadataPath = Join-Path $owners[0].FullName "METADATA"
     $metadata = Get-Content -LiteralPath $metadataPath -Raw
-    if ($metadata -notmatch "License: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only") {
+    # Core metadata 2.4 declares License-Expression; older wheels declare License.
+    # Read header fields only, preferring the expression when both are present.
+    $header = ($metadata -split "\r?\n\r?\n", 2)[0]
+    $declaredLicense = $null
+    foreach ($field in @("License-Expression", "License")) {
+      $match = [regex]::Match($header, "(?m)^$field[ \t]*:[ \t]*(.*?)[ \t]*\r?$")
+      if ($match.Success) {
+        $declaredLicense = $match.Groups[1].Value
+        break
+      }
+    }
+    if ($declaredLicense -cne "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only") {
       throw "Unexpected open-source license metadata for $pattern."
     }
   }

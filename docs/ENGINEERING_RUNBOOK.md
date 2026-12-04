@@ -483,7 +483,7 @@ Canonical verification path:
    plugin manifests, license inventory, source provenance, and runtime fingerprint.
 4. Run the extracted bundle's `--help`, `version`, and `doctor --json` smoke checks;
    verify R82/API R4.3, L-SMASH-Works 1310, vs-placebo 2.0.5, VSView 0.16.1,
-   PySide6 6.12.0, BestSource, vspackrgb, and the selected LGPL-only
+   PySide6 6.12.1, BestSource, vspackrgb, and the selected LGPL-only
    FFmpeg artifact. FFMS2 must remain absent from the Windows baseline. In one
    required bundled Python process, preload the managed VapourSynth runtime before
    importing PySide6 or VSView, then recheck the plugin environment, open the generated

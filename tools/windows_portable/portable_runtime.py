@@ -56,7 +56,7 @@ EXPORT = (
     "--format",
     "requirements.txt",
 )
-TRIM = (125, 359295997)
+TRIM = (125, 360021633)
 NATIVE_DESTINATIONS = {"ffmpeg", "python", "vs/core"}
 PYTHON_SQLITE_BINARIES = frozenset({"_sqlite3.pyd", "sqlite3.dll"})
 QT_FFMPEG_FILES = {

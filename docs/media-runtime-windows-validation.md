@@ -41,10 +41,10 @@ The expected candidate profile is:
 | BestSource (VSView/UI only) | 23 |
 | VSView / CLI parser | 0.16.1 / Cyclopts 5.7.2 |
 | vspackrgb | 2.0.0 (Rust extension) |
-| PySide6 family | 6.12.0; WebEngine/PDF distribution metadata 6.12.0.140 |
+| PySide6 family | 6.12.1; WebEngine/PDF distribution metadata 6.12.1.140 |
 | Qt Multimedia | Qt's native Windows backend, with the Qt FFmpeg plugin and DLLs excluded |
 | Standalone FFmpeg | `n8.1.3-27-g8dca1586f4`, BtbN win64 LGPL 8.1 build `autobuild-2026-10-31-12-59` |
-| Full runtime fingerprint | `59b7ca351512938b4da41e5d7b3a06c7c5b37de84c899604c7b8d8b9bba4cd4d` |
+| Full runtime fingerprint | `fd6460f53e7ed50a0215d972b6cfc4c08aad0404eb78c2c1770af6b7dd371b41` |
 | L-SMASH index token | `lsw1310-47d07506e489` |
 
 ## Published RC acceptance
