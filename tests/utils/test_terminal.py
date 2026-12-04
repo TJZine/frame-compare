@@ -48,10 +48,20 @@ def test_first_sigint_interrupts_real_pty_prompt_and_restores_runner(
     import time
 
     code = """
-import faulthandler, sys
+import faulthandler, signal, sys
 trace_file = open(sys.argv[2], "w")
-faulthandler.dump_traceback_later(2, file=trace_file)
-import asyncio, json, signal
+
+def arm_watchdog():
+    # CPython masks signals inside the watchdog, leaving a startup window.
+    # Block SIGINT before creation so the watchdog inherits the blocked mask.
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    try:
+        faulthandler.dump_traceback_later(2, file=trace_file)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+
+arm_watchdog()
+import asyncio, json
 from pathlib import Path
 import typer
 from rich.console import Console
@@ -73,7 +83,7 @@ class Input:
     def __getattr__(self, name):
         return getattr(original_input, name)
     def readline(self, *args):
-        faulthandler.dump_traceback_later(2, file=trace_file)
+        arm_watchdog()
         print("READY " + json.dumps({
             "ready": True,
             "handler": repr(signal.getsignal(signal.SIGINT)),
