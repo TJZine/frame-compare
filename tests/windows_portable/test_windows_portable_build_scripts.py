@@ -1119,6 +1119,9 @@ def test_windows_portable_build_launches_real_vsview_offscreen_and_cleans_up(
     assert '"--no-settings"' in launch_proof
     assert '$env:QT_QPA_PLATFORM = "offscreen"' in launch_proof
     assert '$env:NO_COLOR = "1"' in launch_proof
+    # Rich must not wrap a marker across log lines.
+    assert '$env:COLUMNS = "240"' in launch_proof
+    assert 'Restore-ProcessEnvironmentValue -Name "COLUMNS"' in launch_proof
     assert "VAPOURSYNTH_EXTRA_PLUGIN_PATH" not in launch_proof
     assert "$process.WaitForExit(20000)" in launch_proof
     assert "Stop-Process -Id $process.Id -Force" in launch_proof

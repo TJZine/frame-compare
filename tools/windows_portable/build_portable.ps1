@@ -399,11 +399,15 @@ function Invoke-VSViewOffscreenLaunchProof(
   $stderrPath = Join-Path $BundleRoot "runtime-smoke-vsview.stderr.log"
   $originalQtPlatform = Get-ProcessEnvironmentValue -Name "QT_QPA_PLATFORM"
   $originalNoColor = Get-ProcessEnvironmentValue -Name "NO_COLOR"
+  $originalColumns = Get-ProcessEnvironmentValue -Name "COLUMNS"
   $process = $null
   $timedOut = $false
   try {
     $env:QT_QPA_PLATFORM = "offscreen"
     $env:NO_COLOR = "1"
+    # VSView logs through Rich, which wraps redirected output at 80 columns and
+    # can split a proof marker across lines.
+    $env:COLUMNS = "240"
     $quotedSessionPath = '"' + $SessionPath + '"'
     $process = Start-Process -FilePath $Python -ArgumentList @(
       "-m",
@@ -422,6 +426,7 @@ function Invoke-VSViewOffscreenLaunchProof(
     }
     Restore-ProcessEnvironmentValue -Name "QT_QPA_PLATFORM" -Value $originalQtPlatform
     Restore-ProcessEnvironmentValue -Name "NO_COLOR" -Value $originalNoColor
+    Restore-ProcessEnvironmentValue -Name "COLUMNS" -Value $originalColumns
   }
 
   $stdout = if (Test-Path -LiteralPath $stdoutPath) { Get-Content -LiteralPath $stdoutPath -Raw } else { "" }
