@@ -83,6 +83,9 @@ notes used by the release workflows.
   title parsing for some filenames, which can change labels and TMDB searches.
 - Update VSView's locked dependencies to Cyclopts 5.7.2 and VSJetEngine 2.2.0,
   including in the Windows portable bundle.
+- Update VSView to 0.16.1 and PySide6 to 6.12.1, including in the Windows
+  portable bundle. Automatic frame tracking in the alignment review panel
+  requires VSView 0.16.1.
 
 ### Removed
 
