@@ -496,7 +496,7 @@ def test_docker_lsmash_works_meson_rewrite_fails_closed(repo_root: Path, tmp_pat
 
     def run_rewrite(content: str) -> subprocess.CompletedProcess[str]:
         meson_path = tmp_path / "meson.build"
-        meson_path.write_text(content, encoding="utf-8")
+        meson_path.write_text(content, encoding="utf-8", newline="\n")
         return subprocess.run(
             [perl, "-0pi", "-e", perl_program, str(meson_path)],
             check=False,

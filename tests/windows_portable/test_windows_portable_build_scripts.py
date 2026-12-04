@@ -95,6 +95,12 @@ def test_windows_portable_generated_cmd_launchers_select_script_and_propagate_ex
         "PATH": os.pathsep.join((str(Path(pwsh).parent), str(system_root / "System32"))),
         "PATHEXT": ".EXE",
     }
+    # Allow CMD to find the bare launcher name in the bundle directory.
+    env = {
+        key: value
+        for key, value in env.items()
+        if key.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"
+    }
     result = subprocess.run(
         [str(system_root / "System32/cmd.exe"), "/d", "/c", "frame-compare.cmd", "test-argument"],
         cwd=bundle,
