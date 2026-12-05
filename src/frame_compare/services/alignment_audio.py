@@ -430,7 +430,13 @@ def measure_selected_audio_duration(
 
         seek = video_start + max(Fraction(0), video_seconds - 60)
         parser = _PacketTailParser(time_base, seek)
-        read_packets(f"{float(seek):.6f}%", parser.feed, _PACKET_TAIL_MAX_BYTES)
+        # ffprobe leaves the end fields of an interval uninitialized when its end
+        # is omitted, so "start%" can stop at a garbage end, even before the first
+        # packet, and still exit 0. A packet-count end sets those fields. Every
+        # accepted row has at least len(b"0,0\n") bytes, so ffprobe reaches this
+        # count only after its output exceeds the byte budget.
+        max_packets = _PACKET_TAIL_MAX_BYTES // len(b"0,0\n") + 1
+        read_packets(f"{float(seek):.6f}%+#{max_packets}", parser.feed, _PACKET_TAIL_MAX_BYTES)
         parser.finish()
     except SubprocessCleanupError as exc:
         raise AudioAlignmentCleanupError(

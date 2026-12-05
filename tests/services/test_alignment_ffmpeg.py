@@ -6,8 +6,9 @@ import json
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
-from subprocess import TimeoutExpired
+from subprocess import CompletedProcess, TimeoutExpired
 from threading import Event
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -919,6 +920,44 @@ def test_selected_audio_tail_timeout_stays_unavailable(mock_run: MagicMock) -> N
             cancellation=cancellation,
         )
     mock_run.assert_not_called()
+
+
+@patch("frame_compare.services.alignment_audio.run_subprocess")
+def test_selected_audio_tail_interval_has_explicit_packet_count_end(mock_run: MagicMock) -> None:
+    # ffprobe does not initialize an omitted interval end. Reading one can end
+    # the probe before its first packet with exit 0, which hides the duration.
+    stream = replace(
+        _test_stream(),
+        timeline=AudioStreamTimeline(
+            start_time=Fraction(0),
+            duration=None,
+            time_base=Fraction(1, 1000),
+            duration_basis="unavailable",
+        ),
+    )
+
+    def tail_probe(argv: list[str], **kwargs: Any) -> CompletedProcess[bytes]:
+        kwargs["stdout_consumer"](b"30000,1000\n89900,100\n")
+        return CompletedProcess(argv, 0, b"", b"")
+
+    mock_run.side_effect = tail_probe
+    measured = measure_selected_audio_duration(
+        Path("movie.mkv"),
+        stream,
+        video_seconds=Fraction(90),
+        video_start=Fraction(0),
+        cancellation=None,
+    )
+
+    assert measured.timeline.duration == 90
+    assert measured.timeline.duration_basis == "packet_tail"
+    (call,) = mock_run.call_args_list
+    argv = call.args[0]
+    start, end = argv[argv.index("-read_intervals") + 1].split("%")
+    assert start == "30.000000"
+    assert end.startswith("+#")
+    # The count must not truncate a tail: the byte budget fails first.
+    assert int(end.removeprefix("+#")) * len(b"0,0\n") > call.kwargs["max_stdout_bytes"]
 
 
 @patch("frame_compare.services.alignment_audio.run_subprocess")
