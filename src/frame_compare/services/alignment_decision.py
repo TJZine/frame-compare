@@ -41,7 +41,7 @@ from frame_compare.services.alignment_policy import (
     rounded_frame as _rounded_frame,
 )
 
-ALIGNMENT_ESTIMATOR_POLICY = "whole-track-chunked-phat-video-check-periodic-alias-20261203"
+ALIGNMENT_ESTIMATOR_POLICY = "whole-track-chunked-phat-video-check-periodic-alias-20261211"
 
 
 @dataclass(frozen=True)

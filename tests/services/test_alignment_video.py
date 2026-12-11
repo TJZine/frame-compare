@@ -379,7 +379,7 @@ def _force_target_scoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         alignment_video,
         "_score_base_positions",
-        lambda *_args, **_kwargs: (base_positions, [0] * 6, [float("inf")] * 6),
+        lambda *_args, **_kwargs: base_positions,
     )
     monkeypatch.setattr(
         alignment_video,
@@ -1077,6 +1077,23 @@ def test_real_six_frame_cadence_aliases_do_not_confirm_a_wrong_offset(
     assert not (request.shared_alignment_cache_dir / CACHE_FILE_NAME).exists()
 
 
+def test_short_six_frame_loop_cannot_authorize_a_six_frame_trim(tmp_path: Path) -> None:
+    reference = _remapped_clip(_moving_clip(frames=22), lambda frame: frame % 6)
+    attempt = _attempt_with_lags((2_000,) * 10, global_lag=2_000)
+    video = _run(
+        tmp_path,
+        truth=0,
+        reference_clip=reference,
+        comparison_clip=reference[:16],
+        attempt=attempt,
+    )
+
+    assert video.scored_offsets == (4, 5, 6, 7, 8)
+    assert len(video.positions) >= 6
+    assert video.confirmed_offset is None
+    assert _decide_video(attempt, video).decision.state == "provisional"
+
+
 def test_twelve_frame_alias_makes_a_local_winner_uninformative_near_clip_end() -> None:
     moving = _moving_clip(frames=30)
     periodic = _remapped_clip(moving, lambda frame: frame % 12)
@@ -1086,10 +1103,9 @@ def test_twelve_frame_alias_makes_a_local_winner_uninformative_near_clip_end() -
     )
 
     assert result is not None
-    (position,), winners, margins = result
+    (position,) = result
     assert alignment_video._position_winner(position.score_by_offset, offsets)[0] == 0
-    assert winners == [None]
-    assert margins == [0.0]
+    assert position.repeated_picture
 
 
 def test_real_minority_position_edit_does_not_confirm_the_edit_offset(
@@ -1165,7 +1181,7 @@ def test_check_points_use_producer_scored_offsets_for_confirmed_contrast(
     )
 
     points = alignment_video._check_points(
-        (position,),
+        (replace(position, reference_frame=800, repeated_picture=True), position),
         (),
         confirmed=confirmed,
         scored_offsets=scored_offsets,

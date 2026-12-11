@@ -306,6 +306,12 @@ def _strict_video_vote_attempt():
             reference_frame=6_480,
             score_by_offset=(0.0, 0.0, 0.0, 0.0, 0.0),
         ),
+        VideoPositionDifference(
+            position_index=7,
+            reference_frame=6_481,
+            score_by_offset=(2.0, 1.2, 0.0, 1.0, 2.0),
+            repeated_picture=True,
+        ),
     )
     return replace(attempt, video_check=replace(attempt.video_check, positions=positions))
 

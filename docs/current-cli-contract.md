@@ -2040,7 +2040,7 @@ flag, configuration field, signal-handler framework, or successful JSON field.
 Every fresh completed attempt retains immutable selected-stream facts, per-chunk
 columnar evidence, chunk runs, the global lag, start compensation, sub-frame
 estimate, A4b authority recount, bounded video evidence, and one of three final
-states under `whole-track-chunked-phat-video-check-periodic-alias-20261203`:
+states under `whole-track-chunked-phat-video-check-periodic-alias-20261211`:
 
 - `trusted_automatic` / `audio_video_confirmed`: the A4b authority gate passes,
   V5 confirms the exact frame, every frame-distinct credible disagreement/run is
@@ -2093,7 +2093,9 @@ bounded language identifiers. The diagnostic is atomically snapshotted before
 optional review and may be atomically replaced once
 with the final human outcome. Current attempts retain bounded observed paired-collection
 summaries, per-chunk evidence, chunk runs, the authority recount, five-offset video
-table, same-frame context, targeted evidence, and P4a check points; preanalysis
+table, same-frame context, targeted evidence, and P4a check points. A base position
+with `repeated_picture=true` retains its local scores but contributes no vote or
+confirmed check point. Preanalysis
 rejections remain `not_observed`. Target rows carry authoritative `target_offset`,
 `credible`, `start_sample`, and `end_sample` fields, while `chunks.total_samples`
 records the analyzed span. The

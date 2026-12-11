@@ -221,6 +221,7 @@ class VideoPositionDifference:
     position_index: int
     reference_frame: int
     score_by_offset: tuple[float, ...]
+    repeated_picture: bool = False
 
 
 @dataclass(frozen=True, slots=True)

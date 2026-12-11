@@ -740,7 +740,7 @@ The attempt retains resolved pathless stream
 facts, per-chunk columnar evidence, contiguous chunk runs, the global lag, start
 compensation, the sub-frame estimate, the A4b authority recount, the video
 observation, and the final decision. Under the shipped
-`whole-track-chunked-phat-video-check-periodic-alias-20261203` policy, the
+`whole-track-chunked-phat-video-check-periodic-alias-20261211` policy, the
 audio-only decision is an internal `audio_only` seam. When a global lag exists,
 `alignment_video` checks the run's own L-SMASH sources in the same worker thread
 and `alignment_decision` combines the result. Only `trusted_automatic` with reason

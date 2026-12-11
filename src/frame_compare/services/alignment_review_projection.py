@@ -19,7 +19,7 @@ from frame_compare.services.alignment_evidence import (
 from frame_compare.services.alignment_policy import (
     compensated_lag_to_frame,
     edge_consensus_offset,
-    position_winner,
+    informative_votes,
     sample_to_reference_video_time,
     selected_start_compensation_seconds,
 )
@@ -942,14 +942,13 @@ def _review_video_vote(
 ) -> tuple[int, int, float | None]:
     if video.observation != "observed" or video.confirmed_offset is None:
         return 0, 0, None
-    informative: list[tuple[int, float]] = []
-    for position in video.positions:
-        winner, margin = position_winner(position.score_by_offset, video.scored_offsets)
-        if winner is not None:
-            informative.append((winner, margin))
-    wins = sum(winner == video.confirmed_offset for winner, _margin in informative)
+    informative = informative_votes(video.positions, video.scored_offsets)
     winning_margins = [margin for winner, margin in informative if winner == video.confirmed_offset]
-    return wins, len(informative), (median(winning_margins) if winning_margins else None)
+    return (
+        len(winning_margins),
+        len(informative),
+        (median(winning_margins) if winning_margins else None),
+    )
 
 
 def build_audio_review_presentation(attempt: AudioAlignmentAttempt) -> AudioReviewPresentation:

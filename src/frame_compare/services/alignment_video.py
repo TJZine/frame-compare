@@ -34,6 +34,8 @@ from frame_compare.services.alignment_policy import (
     INFORMATIVE_MARGIN,
     MIN_VIDEO_SCORE_SEPARATION,
     compensated_lag_to_frame,
+    informative_votes,
+    position_vote,
     sample_to_reference_frame,
     score_margin,
     selected_start_compensation_seconds,
@@ -174,7 +176,7 @@ def check_video_alignment(
         if not positions:
             return _failed()
         scored_offsets = tuple(range(rounded_frame - 2, rounded_frame + 3))
-        scored_positions = _score_base_positions(
+        base_positions = _score_base_positions(
             reference_node,
             comparison_node,
             positions,
@@ -182,16 +184,13 @@ def check_video_alignment(
             cancellation=cancellation,
             retained_frames=reference_frames,
         )
-        if scored_positions is None:
+        if base_positions is None:
             return _failed()
         if _is_cancelled(cancellation):
             return _failed()
         reference_frames.clear()
-        base_positions, winners, margins = scored_positions
         confirmed = _confirmed_offset(
-            rounded_frame,
-            winners,
-            margins,
+            rounded_frame, informative_votes(base_positions, scored_offsets)
         )
         if confirmed is None:
             return VideoCheckObservation(
@@ -442,10 +441,8 @@ def _score_base_positions(
     *,
     cancellation: Event | None,
     retained_frames: dict[int, FloatFrame] | None = None,
-) -> tuple[list[VideoPositionDifference], list[int | None], list[float]] | None:
+) -> list[VideoPositionDifference] | None:
     evidence: list[VideoPositionDifference] = []
-    winners: list[int | None] = []
-    margins: list[float] = []
     for position_index, reference_frame in enumerate(positions):
         if _is_cancelled(cancellation):
             return None
@@ -466,23 +463,23 @@ def _score_base_positions(
                 for offset in sorted(offsets, reverse=True)
             }
             scores = tuple(scores_by_offset[offset] for offset in offsets)
-            winner, margin = _position_winner(scores, offsets)
+            winner, _ = _position_winner(scores, offsets)
+            repeated_picture = False
             if winner is not None:
                 matched_frame = reference_frame - winner
                 frame_count = _frame_count(comparison_node)
-                # Six extra reads at most. Each period from 1 to 12 divides at least
-                # one distance in 7..12, all outside the five scored offsets.
-                for distance in range(7, 13):
+                # Every reachable period divides a distance in the upper half
+                # of this range. On short clips we may need ±6 instead of ±12.
+                reach = min(12, max(matched_frame, frame_count - 1 - matched_frame))
+                for distance in range(reach // 2 + 1, reach + 1):
                     probe = matched_frame + distance
                     if probe >= frame_count:
                         probe = matched_frame - distance
-                    if probe < 0:
-                        continue
                     probe_score = _frame_score(
                         reference_ranks, comparison_node, probe, cancellation
                     )
                     if score_margin(scores_by_offset[winner], probe_score) < INFORMATIVE_MARGIN:
-                        winner, margin = None, 0.0
+                        repeated_picture = True
                         break
         except RuntimeError:
             return None
@@ -491,11 +488,10 @@ def _score_base_positions(
                 position_index=position_index,
                 reference_frame=reference_frame,
                 score_by_offset=scores,
+                repeated_picture=repeated_picture,
             )
         )
-        winners.append(winner)
-        margins.append(margin)
-    return evidence, winners, margins
+    return evidence
 
 
 class _VideoCancelled(RuntimeError):
@@ -895,10 +891,7 @@ def _check_points(
         return True
 
     def add_confirmed_point(position: VideoPositionDifference) -> bool:
-        winner, _margin = _position_winner(
-            position.score_by_offset,
-            scored_offsets,
-        )
+        winner, _ = position_vote(position, scored_offsets)
         if winner != confirmed:
             return False
         if position.position_index in selected_base_positions:

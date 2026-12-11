@@ -47,7 +47,7 @@ def test_v5_uses_winner_only_margin_population() -> None:
     winners = [0] * 9 + [1] * 3
     margins = [1.1] * 4 + [1.6] * 5 + [1.1] * 3
 
-    assert confirmed_offset(0, winners, margins) == 0
+    assert confirmed_offset(0, list(zip(winners, margins, strict=True))) == 0
 
 
 @pytest.mark.parametrize(

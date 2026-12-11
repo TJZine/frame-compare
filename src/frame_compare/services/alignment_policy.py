@@ -10,6 +10,7 @@ from statistics import median
 from frame_compare.services.alignment_evidence import (
     AUDIO_ANALYSIS_SAMPLE_RATE,
     SelectedAudioStreamEvidence,
+    VideoPositionDifference,
 )
 
 MIN_INFORMATIVE_POSITIONS = 6
@@ -153,17 +154,31 @@ def edge_consensus_offset(
     return votes[0] if all(vote == votes[0] for vote in votes) else None
 
 
+def position_vote(
+    position: VideoPositionDifference, offsets: Sequence[int]
+) -> tuple[int | None, float]:
+    if position.repeated_picture:
+        return None, 0.0
+    return position_winner(position.score_by_offset, offsets)
+
+
+def informative_votes(
+    positions: Sequence[VideoPositionDifference], offsets: Sequence[int]
+) -> list[tuple[int, float]]:
+    """Keep only distinct pictures with an informative local winner."""
+    votes: list[tuple[int, float]] = []
+    for position in positions:
+        winner, margin = position_vote(position, offsets)
+        if winner is not None:
+            votes.append((winner, margin))
+    return votes
+
+
 def confirmed_offset(
     rounded_audio_frame: int,
-    winners: Sequence[int | None],
-    margins: Sequence[float],
+    informative: Sequence[tuple[int, float]],
 ) -> int | None:
     """Apply V5's winner count and winner-only median-margin rule."""
-    informative = [
-        (winner, margin)
-        for winner, margin in zip(winners, margins, strict=True)
-        if winner is not None
-    ]
     if len(informative) < MIN_INFORMATIVE_POSITIONS:
         return None
     candidates = tuple(range(rounded_audio_frame - 1, rounded_audio_frame + 2))
@@ -187,6 +202,8 @@ __all__ = [
     "compensated_offset_seconds",
     "confirmed_offset",
     "edge_consensus_offset",
+    "informative_votes",
+    "position_vote",
     "position_winner",
     "rounded_frame",
     "score_margin",
