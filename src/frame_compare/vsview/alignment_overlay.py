@@ -112,19 +112,6 @@ class LaunchOverlay:
         if not _integer(n) or not 0 <= n < self.own_count:
             raise ValueError("original frame is outside the source")
 
-    def live_lines(self, n: int) -> tuple[str, ...]:
-        self.validate_frame(n)
-        lines = [self.heading, f"Original frame {n:,}"]
-        if self.peers:
-            lines.append(_PREDICTION_HEADER)
-            for peer in self.peers:
-                projected = project_frame(n, self.hint, peer.hint, peer.count)
-                value = f"{projected.frame:,}" if projected.frame is not None else projected.status
-                if projected.provisional:
-                    value += " (provisional)"
-                lines.append(f"{peer.heading}: {value}")
-        return tuple(lines)
-
     def static_lines(self) -> tuple[str, ...]:
         return (
             self.heading,

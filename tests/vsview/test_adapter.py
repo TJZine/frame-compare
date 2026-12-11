@@ -30,6 +30,7 @@ from frame_compare.vsview.adapter import (
     check_vsview_availability,
     launch_alignment_verification_session,
 )
+from frame_compare.vsview.alignment_overlay import LaunchOverlay
 from frame_compare.vsview.alignment_review_contract import (
     ALIGNMENT_REVIEW_METADATA_VERSION,
     AlignmentReviewContractError,
@@ -40,6 +41,7 @@ from frame_compare.vsview.alignment_review_contract import (
     read_alignment_review_result,
     write_alignment_review_result,
 )
+from frame_compare.vsview.alignment_selection import OpeningHint
 from frame_compare.vsview.errors import VSViewError
 from frame_compare.vsview.session_runtime import (
     PreviewSourceLoader,
@@ -629,7 +631,7 @@ def _execute_generated_script(
     admission_scan_calls: list[Path] | None = None,
     scan_frame_geometry: bool = False,
     output_sink: list[tuple[str, int, str]] | None = None,
-    overlay_sink: list[str] | None = None,
+    overlay_sink: list[LaunchOverlay] | None = None,
     legacy_index_payload: bool = False,
 ) -> tuple[
     list[tuple[str, int, str]],
@@ -744,8 +746,7 @@ def _execute_generated_script(
     def capture_overlay(_core, clip, model, *, warn):
         del warn
         if overlay_sink is not None:
-            n = 10994 if model.role == "REF" else 10490
-            overlay_sink.append("\n".join((*model.live_lines(n), *model.static_lines())))
+            overlay_sink.append(model)
         return clip
 
     monkeypatch.setattr(
@@ -992,11 +993,11 @@ def test_generated_session_applies_bt709_defaults_for_unspecified_color_metadata
     assert applied_props["ref"] == {"_Matrix": 1, "_Transfer": 1, "_Primaries": 1}
 
 
-def test_generated_session_keeps_accepted_provisional_and_unavailable_copy_distinct(
+def test_generated_session_keeps_accepted_provisional_and_unavailable_hints_distinct(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    overlays: list[str] = []
+    overlays: list[LaunchOverlay] = []
     reviews = {
         f"ref:{label}": json.dumps(
             {
@@ -1022,11 +1023,15 @@ def test_generated_session_keeps_accepted_provisional_and_unavailable_copy_disti
         overlay_sink=overlays,
     )
 
-    joined = "\n".join(overlays)
-    assert "Original frame" in joined
-    assert "Suggested match" not in joined and "session open" not in joined
-    assert all(name in joined for name in ("accepted", "provisional", "unavailable"))
-    assert "no trusted audio hint" not in joined
+    assert [(model.name, model.hint) for model in overlays] == [
+        ("ref", OpeningHint(0)),
+        ("accepted", OpeningHint(0)),
+        ("provisional", OpeningHint(0, provisional=True)),
+        ("unavailable", OpeningHint(None)),
+    ]
+    assert [(peer.name, peer.hint) for peer in overlays[0].peers] == [
+        (model.name, model.hint) for model in overlays[1:]
+    ]
 
 
 def test_generated_script_suppresses_only_redundant_vsview_load_success() -> None:
@@ -1052,7 +1057,7 @@ def test_generated_script_suppresses_only_redundant_vsview_load_success() -> Non
 def test_generated_session_guides_panel_discovery_and_unlinked_playheads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    overlays: list[str] = []
+    overlays: list[LaunchOverlay] = []
     _execute_generated_script(
         tmp_path=tmp_path,
         monkeypatch=monkeypatch,
@@ -1060,10 +1065,10 @@ def test_generated_session_guides_panel_discovery_and_unlinked_playheads(
         audio_review_by_key=_audio_review_map({"ref:a": 0}),
         overlay_sink=overlays,
     )
-    assert len(overlays) == 2
-    for overlay in overlays:
-        assert "Predicted for this frame (opening hints)" in overlay
-        assert "at session open" not in overlay
+    assert [[peer.heading for peer in model.peers] for model in overlays] == [
+        ["CMP 1 - a"],
+        ["REF - ref"],
+    ]
     output = capsys.readouterr().err
     assert (
         "│ 2  Browse each source to the same visual moment; original frames update automatically."

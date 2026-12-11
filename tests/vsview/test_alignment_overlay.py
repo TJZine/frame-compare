@@ -27,26 +27,19 @@ from frame_compare.vsview.alignment_review_contract import (
 from tests.alignment_review_test_support import audio_review
 
 
-def model(*, offset: int | None = 504, role: overlay.Role = "CMP", count: int = 8):
-    del offset  # Older native failure fixtures vary offsets; labels now contain only identity/n.
-    return overlay.LaunchOverlay(
-        role, "FoRM1080p" if role == "CMP" else "MainFrame4K", count, 1 if role == "CMP" else 0
-    )
+def model():
+    return overlay.LaunchOverlay("CMP", "FoRM1080p", 8, 1)
 
 
 @pytest.mark.parametrize("n", [True, -1, 8, 1.2])
 def test_invalid_original_frames_are_rejected(n):
-    with pytest.raises(ValueError):
-        model().live_lines(n)
+    layout = overlay._live_layout(model(), overlay._font(720), 620, 700)
+    with pytest.raises(ValueError, match="original frame is outside the source"):
+        layout.render(n)
 
 
-def test_native_label_copy_is_source_and_number_only():
-    m = model(count=20000)
-    assert m.live_lines(10490) == (
-        "CMP 1 - FoRM1080p",
-        "Original frame 10,490",
-    )
-    static = "\n".join(m.static_lines())
+def test_static_labels_omit_live_frame_and_hints():
+    static = "\n".join(model().static_lines())
     assert "FoRM1080p" in static and "Static labels" in static
     assert "Original frame " not in static and "Suggested" not in static and "504" not in static
 
@@ -182,7 +175,6 @@ def test_concrete_identity_pixels_and_cached_requests(monkeypatch):
         assert np.array_equal(a[210:], before[0][210:])
         assert not np.array_equal(a, before[0])
         # Read actual painted number cells against independently specified values.
-        # Do not call target()/live_lines() to derive the expected target digits.
         layout = layouts[0]
         text = str(n)
         for y0, x0 in [(layout.number_y, layout.number_x)]:
@@ -690,12 +682,12 @@ def test_live_peer_rows_native_pixels_transitions_and_no_per_frame_raster(monkey
 
     vs = native()
     peers = (
-        overlay.OpeningSource("REF", "Ref", 10000, OpeningHint(0)),
+        overlay.OpeningSource("REF", "Ref", 30000, OpeningHint(0)),
         overlay.OpeningSource("CMP 2", "B", 2000, OpeningHint(-12)),
         overlay.OpeningSource("CMP 3", "Unknown", 5000, OpeningHint(None)),
     )
-    m = overlay.LaunchOverlay("CMP", "A", 2500, 1, OpeningHint(504, True), peers)
-    source = vs.core.std.BlankClip(width=640, height=720, format=vs.GRAY8, length=2500, color=[90])
+    m = overlay.LaunchOverlay("CMP", "A", 20000, 1, OpeningHint(504, True), peers)
+    source = vs.core.std.BlankClip(width=640, height=720, format=vs.GRAY8, length=20000, color=[90])
     font = overlay._font(720)
     warnings = []
     node = overlay.apply_alignment_overlay(vs.core, source, m, warn=warnings.append)
@@ -761,6 +753,9 @@ def test_live_peer_rows_native_pixels_transitions_and_no_per_frame_raster(monkey
         (1483, 1987, "1,999"),
         (1484, 1988, None),
         (0, 504, "516"),
+        (96, 600, "612"),
+        (10490, 10994, None),
+        (17671, 18175, None),
         (1484, 1988, None),
         (483, 987, "999"),
     ):
@@ -805,11 +800,6 @@ def test_live_peer_rows_native_pixels_transitions_and_no_per_frame_raster(monkey
         )
         assert np.array_equal(array[10 + 4 * step : 10 + 5 * step, 10:630], expected)
     assert not warnings
-    assert m.live_lines(96)[3:] == (
-        "REF - Ref: 600 (provisional)",
-        "CMP 2 - B: 612 (provisional)",
-        "CMP 3 - Unknown: unavailable",
-    )
 
 
 def test_complete_peer_set_falls_back_instead_of_truncating():
@@ -823,7 +813,6 @@ def test_complete_peer_set_falls_back_instead_of_truncating():
     m = overlay.LaunchOverlay("REF", "Ref", 2, peers=peers)
     warnings = []
     node = overlay.apply_alignment_overlay(vs.core, source, m, warn=warnings.append)
-    assert len(m.live_lines(0)) == 22  # no peer is silently omitted from the model
     assert len(warnings) == 1 and "live hints unavailable" in warnings[0]
     expected = overlay._paint(
         source.get_frame(0), overlay._raster(m.static_lines(), overlay._font(240), 300, 220)
@@ -889,7 +878,7 @@ def test_wrapped_peer_status_rows_reserve_the_largest_alternative():
     assert warnings == []
 
 
-def test_actual_provisional_example_and_frozen_opening_snapshot():
+def test_live_layout_labels_and_frozen_opening_snapshot():
     from dataclasses import FrozenInstanceError
 
     from frame_compare.vsview.alignment_selection import OpeningHint
@@ -902,6 +891,21 @@ def test_actual_provisional_example_and_frozen_opening_snapshot():
         OpeningHint(504, True),
         (overlay.OpeningSource("REF", "MainFrame", 30000, OpeningHint(0)),),
     )
-    assert m.live_lines(17671)[-1] == "REF - MainFrame: 18,175 (provisional)"
+    font = overlay._font(720)
+    layout = overlay._live_layout(m, font, 620, 700)
+    labels = overlay._raster(
+        (
+            "CMP 1 - FoRM",
+            "Original frame",
+            "Predicted for this frame (opening hints)",
+            "REF - MainFrame:",
+        ),
+        font,
+        620,
+        700,
+    )
+    assert np.array_equal(
+        layout.base.foreground[:, : labels.foreground.shape[1]], labels.foreground
+    )
     with pytest.raises(FrozenInstanceError):
         cast(Any, m).hint = OpeningHint(0)
