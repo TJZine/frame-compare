@@ -10,42 +10,42 @@
     "notes": "Deterministic Windows media runtime contract. VapourSynth plugins are installed only in the canonical site-packages/vapoursynth/plugins directory. BtbN FFmpeg remains an immutable retained end-of-month LGPL-only release-branch artifact.",
     "runtime_fingerprints": {
       "analysis": "b9c8c9d3c7937e1e3219d6b3c22d323b89e8ecd277606be26fe94e3fcfffda28",
-      "probe": "b411643a70b6777974e141274614df896cf742d932fe02038e26e247dc846982",
-      "alignment": "1da95673a8315f0be8d14ded7b889b0c6ec3ae55618e4c1bc75b96315da4b324",
+      "probe": "df53317a462d06097916b498a283acef1da4c745b841c62b88c4e08b141dd420",
+      "alignment": "985ca37bc9b650be2d40b8229e13afb6d2943a4626233da8548474a43573a210",
       "index": "47d07506e489fb708e6a6baf07eed55d50f241e91c7a011b6dbd5074aae024c3",
-      "full": "fd6460f53e7ed50a0215d972b6cfc4c08aad0404eb78c2c1770af6b7dd371b41"
+      "full": "af0581c6f9581d5997e2f76f0dce708ac07a42ec3ec75b01a865a81bb7b0435c"
     }
   },
   "artifacts": [
     {
-      "id": "ffmpeg-btbn-win64-lgpl-8.1-2026-10-31",
+      "id": "ffmpeg-btbn-win64-lgpl-9.1-2026-11-30",
       "name": "FFmpeg (BtbN build, win64, LGPL-only)",
-      "version": "n8.1.3-27-g8dca1586f4 (autobuild-2026-10-31-12-59)",
-      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n8.1.3-27-g8dca1586f4-win64-lgpl-8.1.zip",
-      "source_url": "https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/8dca1586f468bfcbb78ae3ed618af1361d9f140a",
-      "build_source_url": "https://codeload.github.com/FFmpeg-Builds/FFmpeg-Builds/tar.gz/5031c6f1082414e53688d39e521849905071070d",
-      "sha256": "d4c2a42673917b4a97104a3e9f082729a9730796b98664e37c0b7eba6c6c613d",
-      "bytes": 167778744,
+      "version": "n9.1-7-gb19b76de55 (autobuild-2026-11-30-12-45)",
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip",
+      "source_url": "https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/b19b76de5528db185d0887a931957afbb16d3194",
+      "build_source_url": "https://codeload.github.com/FFmpeg-Builds/FFmpeg-Builds/tar.gz/c749f2e6531ef8ff4b83c5babe7af739d5243aa6",
+      "sha256": "b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536",
+      "bytes": 178485182,
       "license": {
-        "spdx": "LGPL-2.1-or-later",
+        "spdx": "LGPL-3.0-or-later",
         "url": "https://ffmpeg.org/legal.html",
         "notes": "The archive includes a LICENSE.txt file; distribute it with the bundle."
       },
       "install": {
         "type": "extract",
         "destination": "ffmpeg",
-        "strip_prefix": "ffmpeg-n8.1.3-27-g8dca1586f4-win64-lgpl-8.1/"
+        "strip_prefix": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1/"
       },
-      "release_date": "2026-10-31",
+      "release_date": "2026-11-30",
       "source_kind": "release",
-      "source_ref": "autobuild-2026-10-31-12-59",
-      "source_sha256": "5ce832c43ca0a336c747db9dcd448655c64c25e33cb9868e1cc5b24abb04dbaa",
-      "source_bytes": 16923274,
-      "build_source_commit": "5031c6f1082414e53688d39e521849905071070d",
-      "build_source_sha256": "3d82bbb1dd436116034bb4d945245e5550dff0d89db0094e9af90382527c2c17",
-      "build_source_bytes": 116910,
-      "notes": "Retained end-of-month BtbN Windows x64 LGPL-only artifact from FFmpeg's stable 8.1 release branch; no GPL or nonfree profile is permitted.",
-      "source_commit": "8dca1586f468bfcbb78ae3ed618af1361d9f140a"
+      "source_ref": "autobuild-2026-11-30-12-45",
+      "source_sha256": "aab7b57247ee1720666494eb857fe779e43ff41284c897ac08f9b64de5b0b3e5",
+      "source_bytes": 18036323,
+      "build_source_commit": "c749f2e6531ef8ff4b83c5babe7af739d5243aa6",
+      "build_source_sha256": "ab069bc6e1e6929c1693620ce5c1d183994b3695ddfecb2709af214833486f17",
+      "build_source_bytes": 119602,
+      "notes": "Retained end-of-month BtbN Windows x64 LGPL-only artifact from FFmpeg's stable 9.1 release branch; no GPL or nonfree profile is permitted.",
+      "source_commit": "b19b76de5528db185d0887a931957afbb16d3194"
     },
     {
       "id": "python-embed-amd64",

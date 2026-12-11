@@ -25,7 +25,7 @@ A version shown here is supported only as part of the complete profile described
 | vs-placebo | 2.0.4 | **2.0.5**, commit `e965afc70167b27924585737477fcd587942824d` | 2026-11-05 | Non-yanked stable release | Updates Dolby Vision mapping for libplacebo v7.387.0. |
 | libplacebo used by vs-placebo | commit `a7a18af88ff0a17c04840dcb3246047bb6b46df3` | **v7.387.0**, commit `275f7dea27924cdd34ab2e6c20e448b6bc4fab65` | 2026-10-25 | Upstream-pinned tag | Version selected by vs-placebo 2.0.5. |
 | libdovi used by vs-placebo | 3.3.2 | **3.3.2** for Docker, **3.4.0** for Windows portable | Platform-specific wheel builds | Upstream source tags | The Linux build explicitly selects 3.3.2. The Windows wheel uses the MSYS2 UCRT64 package. |
-| Windows FFmpeg | `n8.1.3-9-g29e619e767` (September 2026 build) | **`n8.1.3-27-g8dca1586f4`**, BtbN build `autobuild-2026-10-31-12-59` | 2026-10-31 | Immutable retained release artifact | End-of-month Windows x64 LGPL-only artifact from the stable FFmpeg 8.1 branch. |
+| Windows FFmpeg | `n8.1.3-9-g29e619e767` (September 2026 build) | **`n9.1-7-gb19b76de55`**, BtbN build `autobuild-2026-11-30-12-45` | 2026-11-30 | Immutable retained release artifact | End-of-month Windows x64 LGPL-only artifact from the stable FFmpeg 9.1 branch. |
 | Linux FFmpeg | Debian Trixie packages | **`7:7.1.6-0+deb13u1`** | Resolved during validation | GPL-enabled Debian package | Runtime and development packages remain aligned to Debian Trixie. Required Docker fixtures use the packaged `libx264` and `libx265` encoders; Frame Compare does not replace Debian FFmpeg with a custom upstream build. |
 
 Primary upstream evidence is recorded in `Dockerfile` and
@@ -81,7 +81,7 @@ and Frame Compare-owned indexes before reuse.
   from the same environment; a PATH-only VSView executable is unsupported. BestSource
   remains UI-only; generated Frame Compare sessions continue to load media through
   L-SMASH-Works.
-- Standalone BtbN FFmpeg 8.1-branch Windows x64 LGPL-only artifact.
+- Standalone BtbN FFmpeg 9.1-branch Windows x64 LGPL-only artifact.
 - Qt Multimedia with Qt's native Windows backend. The portable launcher selects it
   with `QT_MEDIA_BACKEND=windows`.
 - FFMS2 intentionally excluded.

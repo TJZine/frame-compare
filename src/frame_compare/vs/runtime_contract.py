@@ -98,8 +98,8 @@ LIBDOVI_SOURCE_TREE_SHA256: Final = (
 WINDOWS_LIBDOVI_RELEASE: Final = "3.4.0"
 WINDOWS_LIBDOVI_SOURCE_COMMIT: Final = "d1abe0e27ff2c7ab3339614d06db9f8a058af6b2"
 
-WINDOWS_FFMPEG_RELEASE: Final = "n8.1.3-27-g8dca1586f4"
-WINDOWS_FFMPEG_ARTIFACT_ID: Final = "ffmpeg-btbn-win64-lgpl-8.1-2026-10-31"
+WINDOWS_FFMPEG_RELEASE: Final = "n9.1-7-gb19b76de55"
+WINDOWS_FFMPEG_ARTIFACT_ID: Final = "ffmpeg-btbn-win64-lgpl-9.1-2026-11-30"
 _WINDOWS_FFMPEG_ARTIFACT_MATCH = re.fullmatch(
     r"ffmpeg-btbn-win64-lgpl-\d+\.\d+-(?P<build_date>\d{4}-\d{2}-\d{2})",
     WINDOWS_FFMPEG_ARTIFACT_ID,
@@ -110,8 +110,8 @@ WINDOWS_FFMPEG_EXECUTABLE_TOKEN: Final = (
     f"{WINDOWS_FFMPEG_RELEASE}-"
     f"{date.fromisoformat(_WINDOWS_FFMPEG_ARTIFACT_MATCH.group('build_date')):%Y%m%d}"
 )
-WINDOWS_FFMPEG_SOURCE_COMMIT: Final = "8dca1586f468bfcbb78ae3ed618af1361d9f140a"
-WINDOWS_FFMPEG_BUILD_SOURCE_COMMIT: Final = "5031c6f1082414e53688d39e521849905071070d"
+WINDOWS_FFMPEG_SOURCE_COMMIT: Final = "b19b76de5528db185d0887a931957afbb16d3194"
+WINDOWS_FFMPEG_BUILD_SOURCE_COMMIT: Final = "c749f2e6531ef8ff4b83c5babe7af739d5243aa6"
 WINDOWS_QT_DEPLOYMENT_PROFILE: Final = "pyside6-addons-no-webengine-no-ffmpeg-v2"
 WINDOWS_PYSIDE6_RELEASE: Final = "6.12.1"
 DEBIAN_FFMPEG_PACKAGE_VERSION: Final = "7:7.1.6-0+deb13u1"
@@ -230,7 +230,7 @@ def _standalone_ffmpeg_identity(profile: MediaRuntimeProfile) -> dict[str, JSONV
             "artifact_id": WINDOWS_FFMPEG_ARTIFACT_ID,
             "source_commit": WINDOWS_FFMPEG_SOURCE_COMMIT,
             "build_source_commit": WINDOWS_FFMPEG_BUILD_SOURCE_COMMIT,
-            "branch": "8.1",
+            "branch": "9.1",
             "license_profile": "LGPL-only",
         }
     if profile == "debian-trixie":

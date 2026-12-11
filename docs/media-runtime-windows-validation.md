@@ -43,8 +43,8 @@ The expected candidate profile is:
 | vspackrgb | 2.0.0 (Rust extension) |
 | PySide6 family | 6.12.1; WebEngine/PDF distribution metadata 6.12.1.140 |
 | Qt Multimedia | Qt's native Windows backend, with the Qt FFmpeg plugin and DLLs excluded |
-| Standalone FFmpeg | `n8.1.3-27-g8dca1586f4`, BtbN win64 LGPL 8.1 build `autobuild-2026-10-31-12-59` |
-| Full runtime fingerprint | `fd6460f53e7ed50a0215d972b6cfc4c08aad0404eb78c2c1770af6b7dd371b41` |
+| Standalone FFmpeg | `n9.1-7-gb19b76de55`, BtbN win64 LGPL 9.1 build `autobuild-2026-11-30-12-45` |
+| Full runtime fingerprint | `af0581c6f9581d5997e2f76f0dce708ac07a42ec3ec75b01a865a81bb7b0435c` |
 | L-SMASH index token | `lsw1310-47d07506e489` |
 
 ## Published RC acceptance

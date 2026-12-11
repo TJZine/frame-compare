@@ -230,7 +230,7 @@ def test_windows_portable_ffmpeg_manifest_has_pinned_zip_asset_shape(
     assert ffmpeg["url"].endswith(".zip")
     assert len(ffmpeg["sha256"]) == 64
     assert ffmpeg["install"]["strip_prefix"].rstrip("/") in ffmpeg["url"]
-    assert ffmpeg["license"]["spdx"] == "LGPL-2.1-or-later"
+    assert ffmpeg["license"]["spdx"] == "LGPL-3.0-or-later"
 
 
 def test_windows_portable_manifest_tracks_coordinated_media_runtime_artifacts(
@@ -303,9 +303,9 @@ def test_windows_portable_manifest_tracks_coordinated_media_runtime_artifacts(
     assert placebo["install"]["type"] == "python_wheel"
     assert placebo["url"].endswith("-win_amd64.whl")
 
-    ffmpeg = artifacts["ffmpeg-btbn-win64-lgpl-8.1-2026-10-31"]
-    assert ffmpeg["version"].startswith("n8.1.3-27-g8dca1586f4")
-    assert ffmpeg["license"]["spdx"] == "LGPL-2.1-or-later"
+    ffmpeg = artifacts["ffmpeg-btbn-win64-lgpl-9.1-2026-11-30"]
+    assert ffmpeg["version"].startswith("n9.1-7-gb19b76de55")
+    assert ffmpeg["license"]["spdx"] == "LGPL-3.0-or-later"
     assert not any(artifact_id.startswith("ffms2") for artifact_id in artifacts)
 
     sources = {source["name"]: source for source in manifest["corresponding_sources"]}
