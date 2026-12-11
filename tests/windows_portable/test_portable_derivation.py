@@ -335,7 +335,7 @@ def test_portable_assembly_is_inert_and_safely_packaged(
         }
     manifest_data = {
         "manifest_version": manifest_version,
-        "bundle": {"python_version": "3.15.2"},
+        "bundle": {"python_version": "3.15.3"},
         "artifacts": manifest_records,
     }
     manifest = json.dumps(manifest_data).encode()

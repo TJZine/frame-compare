@@ -255,21 +255,21 @@ def test_windows_portable_manifest_tracks_coordinated_media_runtime_artifacts(
         for fingerprint in manifest["bundle"]["runtime_fingerprints"].values()
     )
 
-    expected_python_version = "3.15.2"
+    expected_python_version = "3.15.3"
     assert manifest["bundle"]["python_version"] == expected_python_version
     python = artifacts["python-embed-amd64"]
     assert python["version"] == expected_python_version
     assert python["source_ref"] == expected_python_version
-    assert python["release_date"] == "2026-10-25"
+    assert python["release_date"] == "2026-12-08"
     assert python["url"] == (
-        "https://www.python.org/ftp/python/3.15.2/python-3.15.2-embed-amd64.zip"
+        "https://www.python.org/ftp/python/3.15.3/python-3.15.3-embed-amd64.zip"
     )
-    assert python["bytes"] == 13740486
-    assert python["sha256"] == ("d012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62")
-    assert python["source_url"] == "https://www.python.org/ftp/python/3.15.2/Python-3.15.2.tgz"
-    assert python["source_bytes"] == 35882840
+    assert python["bytes"] == 13724207
+    assert python["sha256"] == ("7a81e95e5d28752c0a22b3eb6511738ce22749c78d58785bcd41678477b1be50")
+    assert python["source_url"] == "https://www.python.org/ftp/python/3.15.3/Python-3.15.3.tgz"
+    assert python["source_bytes"] == 34063809
     assert python["source_sha256"] == (
-        "f74e1db0eabd651cd01e4e2a00201bd41866abe74869ab716f9bf33cbbaa0943"
+        "c2ff884704a084b8c9ef7b63f4ab2f1c533901fad36be52cfac6835be8e6baf6"
     )
 
     vapoursynth = artifacts["vapoursynth-portable-r82"]

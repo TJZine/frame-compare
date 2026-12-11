@@ -4,7 +4,7 @@
     "platform": "windows",
     "arch": "x64",
     "vs_ref": "R82",
-    "python_version": "3.15.2",
+    "python_version": "3.15.3",
     "ffmpeg_policy": "lgpl-only",
     "plugin_layout": "R74+ site-packages/vapoursynth/plugins only",
     "notes": "Deterministic Windows media runtime contract. VapourSynth plugins are installed only in the canonical site-packages/vapoursynth/plugins directory. BtbN FFmpeg remains an immutable retained end-of-month LGPL-only release-branch artifact.",
@@ -50,11 +50,11 @@
     {
       "id": "python-embed-amd64",
       "name": "Python embeddable package (amd64)",
-      "version": "3.15.2",
-      "url": "https://www.python.org/ftp/python/3.15.2/python-3.15.2-embed-amd64.zip",
-      "source_url": "https://www.python.org/ftp/python/3.15.2/Python-3.15.2.tgz",
-      "sha256": "d012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62",
-      "bytes": 13740486,
+      "version": "3.15.3",
+      "url": "https://www.python.org/ftp/python/3.15.3/python-3.15.3-embed-amd64.zip",
+      "source_url": "https://www.python.org/ftp/python/3.15.3/Python-3.15.3.tgz",
+      "sha256": "7a81e95e5d28752c0a22b3eb6511738ce22749c78d58785bcd41678477b1be50",
+      "bytes": 13724207,
       "license": {
         "spdx": "Python-2.0",
         "url": "https://docs.python.org/3/license.html"
@@ -63,11 +63,11 @@
         "type": "extract",
         "destination": "python"
       },
-      "release_date": "2026-10-25",
+      "release_date": "2026-12-08",
       "source_kind": "release",
-      "source_ref": "3.15.2",
-      "source_sha256": "f74e1db0eabd651cd01e4e2a00201bd41866abe74869ab716f9bf33cbbaa0943",
-      "source_bytes": 35882840,
+      "source_ref": "3.15.3",
+      "source_sha256": "c2ff884704a084b8c9ef7b63f4ab2f1c533901fad36be52cfac6835be8e6baf6",
+      "source_bytes": 34063809,
       "notes": "The Windows application runtime omits the optional _sqlite3 extension and its SQLite DLL. The CPython license is retained."
     },
     {

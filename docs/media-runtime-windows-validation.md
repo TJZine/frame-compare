@@ -33,7 +33,7 @@ The expected candidate profile is:
 
 | Component | Expected Windows identity |
 | --- | --- |
-| Python | 3.15.2 embeddable CPython, with the optional SQLite extension and DLL omitted |
+| Python | 3.15.3 embeddable CPython, with the optional SQLite extension and DLL omitted |
 | VapourSynth | R82, API R4.3 |
 | L-SMASH-Works | `vapoursynth-lsmas` 1310.0.0.0 / native lineage 1310.0.0.0 |
 | FFMS2 | Absent from the Windows baseline |

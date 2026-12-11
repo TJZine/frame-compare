@@ -25,7 +25,7 @@ notes used by the release workflows.
   report the base version. The RC tag, ZIP name, and recorded source commit
   identify the candidate. Release Please prepares version and changelog changes.
   Version integration and stable promotion use merge commits.
-- Use manifest v3 for the shipped Windows runtime. Bundle official CPython 3.15.2
+- Use manifest v3 for the shipped Windows runtime. Bundle official CPython 3.15.3
   with the unused SQLite extension and DLL omitted. Qt Multimedia uses Qt's native
   Windows backend, and the bundle excludes Qt's FFmpeg plugin and DLLs. The
   standalone FFmpeg executable moves to the 9.1 branch. Docker uses Debian

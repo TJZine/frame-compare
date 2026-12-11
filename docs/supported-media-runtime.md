@@ -9,7 +9,7 @@ A version shown here is supported only as part of the complete profile described
 
 | Component | Previous baseline | Selected component | Upstream date | Selection kind | Why this selection |
 | --- | --- | --- | --- | --- | --- |
-| Python | 3.13.17 | **3.13.18** (Docker), **3.15.2** (Windows portable) | 2026-10-25 | Stable security releases | Docker retains Python 3.13. Python.org distributes 3.13.18 as source and provides the official Windows embeddable ZIP for 3.15.2. |
+| Python | 3.13.17 | **3.13.18** (Docker), **3.15.3** (Windows portable) | 2026-10-25 (Docker), 2026-12-08 (Windows) | Stable releases | Docker retains Python 3.13. Python.org distributes 3.13.18 as source and provides the official Windows embeddable ZIP for 3.15.3. |
 | VapourSynth | R81 | **R82**, commit `e0fadcc1c8977e99b11ce2e478996a867a939874` | 2026-11-01 | Formal stable release | Retains API R4.3 and CPython 3.12 ABI3 wheels. Includes Matroska output metadata and GPU interoperability fixes. |
 | VSView | 0.14.0 | **0.16.2** | 2026-12-11 | Stable Python release | Retains named outputs, SDR packing options and the base dependency graph. The Frame Compare alignment panel uses the version-gated workspace bridge, which reads the 0.16 loader lifecycle for readiness. |
 | PySide6 | 6.12.0 | **6.12.1** | 2026-12-01 | Locked Python resolution | VSView's documented Qt backend. The portable bundle pins the matching Qt runtime and requires native startup proof before release. |
@@ -67,7 +67,7 @@ and Frame Compare-owned indexes before reuse.
 
 ### Windows x64 portable
 
-- CPython 3.15.2 embeddable runtime. The bundle includes the Python license and
+- CPython 3.15.3 embeddable runtime. The bundle includes the Python license and
   omits the optional `_sqlite3.pyd` and `sqlite3.dll` files. Frame Compare and
   packaged VSView use this interpreter for the application runtime.
 - VapourSynth R82 portable runtime with its CPython ABI3 wheel.
