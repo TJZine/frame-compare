@@ -1,4 +1,4 @@
-"""Contained bridge for retained positions in the pinned VSView 0.16.1 workspace.
+"""Contained bridge for retained positions in the pinned VSView 0.16.2 workspace.
 
 The public API exposes only the active frame and hides navigation callbacks when
 the tool panel is closed. Read the workspace's existing per-output authority;
@@ -23,8 +23,8 @@ class WorkspacePositions:
     def __init__(
         self, api: PluginAPI, script: Path, metadata: AlignmentReviewWorkspaceMetadata
     ) -> None:
-        if version("vsview") != "0.16.1":
-            raise RuntimeError("Automatic frame tracking requires VSView 0.16.1")
+        if version("vsview") != "0.16.2":
+            raise RuntimeError("Automatic frame tracking requires VSView 0.16.2")
         # This is the only private VSView access in Frame Compare. Keep the
         # version gate until a public retained-position API replaces it.
         from vsview.app.plugins._controller import get_controller

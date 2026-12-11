@@ -39,7 +39,7 @@ The expected candidate profile is:
 | FFMS2 | Absent from the Windows baseline |
 | vs-placebo | 2.0.5 |
 | BestSource (VSView/UI only) | 23 |
-| VSView / CLI parser | 0.16.1 / Cyclopts 5.7.2 |
+| VSView / CLI parser | 0.16.2 / Cyclopts 5.7.5 |
 | vspackrgb | 2.0.0 (Rust extension) |
 | PySide6 family | 6.12.1; WebEngine/PDF distribution metadata 6.12.1.140 |
 | Qt Multimedia | Qt's native Windows backend, with the Qt FFmpeg plugin and DLLs excluded |
@@ -212,7 +212,7 @@ Required evidence:
   bundled Windows media plugin and constructs a stereo 48 kHz Int16 audio sink
   when a default output exists. A hosted runner can report `audio_device=none`.
   Verify the Qt FFmpeg plugin and all five Qt FFmpeg DLLs are absent from the ZIP.
-  The standalone BtbN FFmpeg executable is unchanged.
+  Verify that the standalone BtbN FFmpeg executable matches the manifest.
 - L-SMASH-Works and vs-placebo license/source records include their statically bundled
   dependency notices.
 - Native plugins do not depend on unbundled DLLs outside the documented Windows/UCRT

@@ -13,7 +13,7 @@ Install these host prerequisites first:
 - L-SMASH-Works 1310 available to the VapourSynth runtime;
 - vs-placebo 2.0.5 and a compatible Vulkan implementation for HDR tonemapping;
 - `uv` (recommended for the repository's locked environment) or pip;
-- optionally VSView 0.16.1 with the native Frame Compare panel for alignment review.
+- optionally VSView 0.16.2 with the native Frame Compare panel for alignment review.
 
 Screenshots render through VapourSynth.
 
@@ -25,13 +25,13 @@ From a clone of the repository:
 uv sync --no-dev --extra vsview --frozen
 ```
 
-The `vsview` extra pins VSView 0.16.1, PySide6 6.12.1, the native Frame Compare alignment panel, and
+The `vsview` extra pins VSView 0.16.2, PySide6 6.12.1, the native Frame Compare alignment panel, and
 the repository-managed VapourSynth Python package to R82.
 
 It uses VSView's base
 dependency graph, including its documented PySide6 backend; the upstream `recommended`
 and `full` extras are intentionally not selected. Its current resolution includes
-vsjetengine 2.2.0, BestSource 23, vspackrgb, and jetpytools 3.2.0. Install and run
+vsjetengine 2.2.0, BestSource 23, vspackrgb, and jetpytools 3.3.2. Install and run
 Frame Compare and VSView from this same environment: a PATH-only VSView executable
 does not provide the panel contract and is unsupported.
 

@@ -485,7 +485,7 @@ Canonical verification path:
    Build the portable bundle and validate its deterministic ZIP layout, native
    plugin manifests, license inventory, source provenance, and runtime fingerprint.
 4. Run the extracted bundle's `--help`, `version`, and `doctor --json` smoke checks;
-   verify R82/API R4.3, L-SMASH-Works 1310, vs-placebo 2.0.5, VSView 0.16.1,
+   verify R82/API R4.3, L-SMASH-Works 1310, vs-placebo 2.0.5, VSView 0.16.2,
    PySide6 6.12.1, BestSource, vspackrgb, and the selected LGPL-only
    FFmpeg artifact. FFMS2 must remain absent from the Windows baseline. In one
    required bundled Python process, preload the managed VapourSynth runtime before
@@ -504,7 +504,7 @@ Canonical verification path:
    confirming that Qt loaded the bundled Windows plugin and queried audio outputs.
    A hosted runner without a default output reports `audio_device=none`.
    The extracted bundle and packed ZIP checks require the Qt FFmpeg plugin and
-   DLLs to be absent. The standalone BtbN FFmpeg executable is unchanged.
+   DLLs to be absent. Verify that the standalone BtbN FFmpeg executable matches the manifest.
    The repository-owned `tools/windows_portable/runtime_smoke.py` supplies this
    bundled Python proof. The builder copies it to temporary `runtime-smoke.py`,
    runs every required phase with the bundled interpreter and environment, and

@@ -41,7 +41,7 @@ vsview = [
     "vapoursynth==82",
     "vapoursynth-lsmas==1310.0.0.0; sys_platform == 'win32'",
     "vs-placebo==2.0.5; sys_platform == 'win32'",
-    "vsview==0.16.1",
+    "vsview==0.16.2",
     # Keep installed viewer environments aligned with the selected Qt runtime.
     "pyside6==6.12.1",
 ]
@@ -65,19 +65,18 @@ packages = ["src/frame_compare"]
 # ─── Dependency Groups (PEP 735) ───────────────────────────────────────────────
 [dependency-groups]
 docs = [
-    "zensical==0.1.5",
+    "zensical==0.1.6",
 ]
 docker-test = [
-    # pytest 9.2 breaks xdist 3.8 loadgroup scheduling (pytest-dev/pytest#15303).
-    "pytest==9.1.1",
+    "pytest==9.2.0",
     "pytest-mock==3.17.0",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
 ]
 dev = [
     "anyio>=4.16.0",
     "bandit[toml]>=1.9.4",
     "import-linter>=2.17",
-    "pytest>=9.1.1,<9.2",
+    "pytest>=9.2.0",
     "pytest-mock>=3.17.0",
     "pytest-cov>=7.1.0",
     "pyyaml>=6.0.4",
@@ -86,7 +85,7 @@ dev = [
     "ruff>=0.17.6",
     "respx>=0.23.1",
     "pip-audit==2.10.1",
-    "pytest-xdist>=3.8.0",
+    "pytest-xdist>=3.9.0",
 ]
 
 # ─── Pyright ───────────────────────────────────────────────────────────────────

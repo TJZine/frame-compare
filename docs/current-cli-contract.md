@@ -1597,7 +1597,7 @@ toggles or tags.
 
 ## VSView Native Alignment Diagnostics
 
-VSView 0.16.1 parent telemetry and generated Frame Compare session diagnostics use
+VSView 0.16.2 parent telemetry and generated Frame Compare session diagnostics use
 stderr as the single human diagnostic stream. The native VSView panel is the sole
 human alignment-review interface: the terminal never reads review input, parses a
 confirmation response, or writes a result. The VSView child process is launched with
@@ -1634,7 +1634,7 @@ output per comparison. In the native panel, generated review sessions automatica
 unlink their own playheads. Browse each source to the same visible moment, inspect
 its tracked original-frame number, then choose **Confirm matching frames** once.
 Tracking starts at workspace load and continues while the panel is hidden or another
-tool is selected. The pinned VSView 0.16.1 integration reads retained per-source
+tool is selected. The pinned VSView 0.16.2 integration reads retained per-source
 positions; it does not infer inactive positions from active-source callbacks.
 `{n}/{total} frames ready` reports complete, in-range readiness. Playing, queued or
 in-flight seeking, paused playback workers still draining a frame, loading/reload

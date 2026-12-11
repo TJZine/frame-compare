@@ -933,7 +933,7 @@ sessions, reports contract rejections without exposing local paths or activating
 review, and presents entry authority/evidence separately from original frame drafts
 and saved outcomes.
 `vsview.workspace_positions` is the sole private integration with explicitly
-version-gated VSView 0.16.1: it reads the owning workspace’s retained
+version-gated VSView 0.16.2: it reads the owning workspace’s retained
 `VideoOutput.last_frame` values by validated output identity and sets that generated
 workspace’s own playhead control to Unlink. It never changes global preferences or
 patches dependency hooks. The panel exists and receives workspace-load hooks even

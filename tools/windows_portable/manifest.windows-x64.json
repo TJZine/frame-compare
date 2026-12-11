@@ -234,43 +234,43 @@
       "source_commit": "e965afc70167b27924585737477fcd587942824d"
     },
     {
-      "id": "vsview-0.16.1-wheel",
+      "id": "vsview-0.16.2-wheel",
       "name": "VSView",
-      "version": "0.16.1",
-      "url": "https://files.pythonhosted.org/packages/df/2b/f653b2020433e9b43310e3c27070b7aaa7119051a505813d683252a965ed/vsview-0.16.1-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/09/0a/2f02fc86ae7a154155ef50ead3e720f6d756f15268be8df5e8af2b83d600/vsview-0.16.1.tar.gz",
-      "sha256": "7f6d52fb09b884ad9660e3e81f331d6f80d4e5b6540efad1d6fad225db6a4d85",
-      "bytes": 2467930,
+      "version": "0.16.2",
+      "url": "https://files.pythonhosted.org/packages/33/7e/5c00660033226c155d2de150382b717c43aebe3d3bdf0f9b77d7d5b55513/vsview-0.16.2-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/6c/eb/8643d04930d1f984da40feb6c450235abc66e1dcd80b3c8a142c6b30e3bb/vsview-0.16.2.tar.gz",
+      "sha256": "471501e63b094f19a6b7e6daef54f1148e6ea4a8de4700bffd37e81d50b25444",
+      "bytes": 2479835,
       "license": {
         "spdx": "EUPL-1.2 AND (MIT AND Apache-2.0 AND ISC AND OFL-1.1)",
-        "url": "https://github.com/Jaded-Encoding-Thaumaturgy/vs-view/blob/vsview/v0.16.1/LICENSE",
+        "url": "https://github.com/Jaded-Encoding-Thaumaturgy/vs-view/blob/vsview/v0.16.2/LICENSE",
         "notes": "The wheel carries the application and bundled font/icon license texts under dist-info/licenses."
       },
       "install": { "type": "python_wheel" },
-      "release_date": "2026-12-01",
+      "release_date": "2026-12-11",
       "source_kind": "release",
-      "source_ref": "vsview/v0.16.1",
-      "source_sha256": "37baea5989755d1eff009f7b768b93da96c0bed41f6839104b657b7692a25196",
-      "source_bytes": 2422300
+      "source_ref": "vsview/v0.16.2",
+      "source_sha256": "fceee94bb9e1743709a0352c144df36dd82bb20fb2691d1e64db089af30537a0",
+      "source_bytes": 2411777
     },
     {
-      "id": "cyclopts-5.7.2-wheel",
+      "id": "cyclopts-5.7.5-wheel",
       "name": "Cyclopts",
-      "version": "5.7.2",
-      "url": "https://files.pythonhosted.org/packages/25/17/2c820ebc51c2322ea115d3f371d59c32ed07b361286eb6e90d033ac54de8/cyclopts-5.7.2-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/ce/6e/2e033b492a6cbb9fd7620b527cb9f0f15f99bcc3e013ec723ef84aa4d6ce/cyclopts-5.7.2.tar.gz",
-      "sha256": "f3718b62aea7d4fd51eaad4381ccc3e8d927a9688f7fcd1b31e4e16b1cc347cb",
-      "bytes": 304244,
+      "version": "5.7.5",
+      "url": "https://files.pythonhosted.org/packages/21/32/2901cbde7f1a8e1864edb4a13f76371e3fca8af6894d07bb5b6074d22ccb/cyclopts-5.7.5-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/17/3b/ce1d602034bb4dfda5702988f5f0fc8a32c611772d2edbf4dfa9e393ea12/cyclopts-5.7.5.tar.gz",
+      "sha256": "61bf2f1a548921909d1712eb969009bc7010e955933512be5d20ffca05d48dec",
+      "bytes": 307080,
       "license": {
         "spdx": "Apache-2.0",
-        "url": "https://github.com/BrianPugh/cyclopts/blob/v5.7.2/LICENSE"
+        "url": "https://github.com/BrianPugh/cyclopts/blob/v5.7.5/LICENSE"
       },
       "install": { "type": "python_wheel" },
       "source_kind": "release",
-      "source_ref": "5.7.2",
-      "source_sha256": "0713fd18e59e34b2d7fb550a42ab9f663a72ebf2a5d1fa5426d561aa80f055f1",
-      "source_bytes": 261292,
-      "release_date": "2026-12-03"
+      "source_ref": "5.7.5",
+      "source_sha256": "f036825c3edfab58290deb72c3f66fa55e150cb409c7589a4799ea2babf903d4",
+      "source_bytes": 263931,
+      "release_date": "2026-12-11"
     },
     {
       "id": "pyside6-6.12.1-win-amd64-wheel",

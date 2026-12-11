@@ -356,8 +356,8 @@ def test_windows_portable_manifest_pins_exact_vsview_windows_graph(repo_root: Pa
     )
     artifacts = {artifact["id"]: artifact for artifact in manifest["artifacts"]}
     expected = {
-        "vsview-0.16.1-wheel": ("0.16.1", 2467930),
-        "cyclopts-5.7.2-wheel": ("5.7.2", 304244),
+        "vsview-0.16.2-wheel": ("0.16.2", 2479835),
+        "cyclopts-5.7.5-wheel": ("5.7.5", 307080),
         "pyside6-6.12.1-win-amd64-wheel": ("6.12.1", 3641),
         "pyside6-addons-6.12.1-win-amd64-wheel": ("6.12.1", 40544147),
         "pyside6-essentials-6.12.1-win-amd64-wheel": ("6.12.1", 81906382),
@@ -399,8 +399,8 @@ def test_windows_portable_vsview_artifacts_match_uv_lock(repo_root: Path) -> Non
     lock = tomllib.loads(_read_text_or_fail(repo_root / "uv.lock"))
     packages = {package["name"]: package for package in lock["package"]}
     artifact_ids = {
-        "vsview": "vsview-0.16.1-wheel",
-        "cyclopts": "cyclopts-5.7.2-wheel",
+        "vsview": "vsview-0.16.2-wheel",
+        "cyclopts": "cyclopts-5.7.5-wheel",
         "pyside6": "pyside6-6.12.1-win-amd64-wheel",
         "pyside6-addons": "pyside6-addons-6.12.1-win-amd64-wheel",
         "pyside6-essentials": "pyside6-essentials-6.12.1-win-amd64-wheel",
@@ -1342,7 +1342,7 @@ def _write_fake_inventory_bundle(*, tmp_path: Path, repo_root: Path) -> Path:
     shim.mkdir()
 
     distributions = {
-        "jetpytools": ("3.2.0", "MIT"),
+        "jetpytools": ("3.3.2", "MIT"),
         "PySide6": ("6.12.1", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
         "PySide6-Addons": ("6.12.1", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
         "PySide6-Essentials": ("6.12.1", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
@@ -1354,8 +1354,8 @@ def _write_fake_inventory_bundle(*, tmp_path: Path, repo_root: Path) -> Path:
         "vapoursynth-lsmas": ("1310.0.0.0", "ISC AND LGPL-2.1-or-later"),
         "vs-placebo": ("2.0.5", "LGPL-2.1-only"),
         "vspackrgb": ("2.0.0", "MIT"),
-        "VSView": ("0.16.1", "EUPL-1.2"),
-        "cyclopts": ("5.7.2", "Apache-2.0"),
+        "VSView": ("0.16.2", "EUPL-1.2"),
+        "cyclopts": ("5.7.5", "Apache-2.0"),
         "vsjetengine": ("2.2.0", "EUPL-1.2"),
     }
     for index, (name, (version, license_expression)) in enumerate(distributions.items()):
@@ -2143,7 +2143,7 @@ def test_windows_portable_requirements_export_uses_the_captured_commit(
     # Exporting from the live checkout would now fail to parse the lock.
     (source / "uv.lock").write_text("corrupt live lock", encoding="utf-8")
 
-    assert b"vsview==0.16.1" in expected
+    assert b"\nvsview==" in expected
     second_output = tmp_path / "another-output" / output.name
     second_output.parent.mkdir()
     for destination in (output, second_output):

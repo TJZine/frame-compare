@@ -40,7 +40,7 @@ def prove_package_imports() -> None:
 
 def prove_vsview_distribution_contract() -> None:
     expected = {
-        "jetpytools": "3.2.0",
+        "jetpytools": "3.3.2",
         "pyside6": "6.12.1",
         "pyside6-addons": "6.12.1",
         "pyside6-essentials": "6.12.1",
@@ -50,8 +50,8 @@ def prove_vsview_distribution_contract() -> None:
         "vapoursynth-bestsource": "23",
         "vapoursynth-lsmas": "1310.0.0.0",
         "vspackrgb": "2.0.0",
-        "vsview": "0.16.1",
-        "cyclopts": "5.7.2",
+        "vsview": "0.16.2",
+        "cyclopts": "5.7.5",
         "vsjetengine": "2.2.0",
     }
     observed = {name: importlib.metadata.version(name) for name in expected}

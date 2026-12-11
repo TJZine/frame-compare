@@ -28,8 +28,9 @@ notes used by the release workflows.
 - Use manifest v3 for the shipped Windows runtime. Bundle official CPython 3.15.2
   with the unused SQLite extension and DLL omitted. Qt Multimedia uses Qt's native
   Windows backend, and the bundle excludes Qt's FFmpeg plugin and DLLs. The
-  standalone BtbN FFmpeg executable remains unchanged. Local builds with historical
-  version 2 manifests retain their original runtime layout.
+  standalone FFmpeg executable moves to the 9.1 branch. Docker uses Debian
+  FFmpeg 7.1.6. Local builds with historical version 2 manifests retain their
+  original runtime layout.
 - Default the BT.2390 knee to 1.0, so HDR screenshots keep more separation in
   bright areas and look slightly different from earlier versions.
 - Check video headers before native indexing. Set `sources.scan_frame_geometry`
@@ -81,11 +82,9 @@ notes used by the release workflows.
   interpreter.
 - Refresh Python dependencies and build and release tools. GuessIt 4.5.5 improves
   title parsing for some filenames, which can change labels and TMDB searches.
-- Update VSView's locked dependencies to Cyclopts 5.7.2 and VSJetEngine 2.2.0,
-  including in the Windows portable bundle.
-- Update VSView to 0.16.1 and PySide6 to 6.12.1, including in the Windows
-  portable bundle. Automatic frame tracking in the alignment review panel
-  requires VSView 0.16.1.
+- Update VSView to 0.16.2, PySide6 to 6.12.1, Cyclopts to 5.7.5 and VSJetEngine
+  to 2.2.0, including in the Windows portable bundle. Automatic frame tracking
+  in the alignment review panel requires VSView 0.16.2.
 
 ### Removed
 
