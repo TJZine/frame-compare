@@ -167,17 +167,24 @@ function Test-PortableShimSnapshot($Shim) {
     ($null -eq $installed -or $installed.IsReadOnly -eq $Shim.OriginalReadOnly))
 }
 
+function Get-PendingPortablePointer($Pending, [string]$PointerPath) {
+  $null = Get-OptionalPortableRegularFile $PointerPath
+  $bytes = Read-OptionalPortableFile $PointerPath
+  $bundle = Get-PortablePointerBundle $bytes
+  $matchesPrevious = $bundle -eq (ConvertTo-PortableBundlePath $Pending.previous_bundle) -and
+    (Test-PortableBytesEqual $bytes ([Convert]::FromBase64String($Pending.pointer_bytes_base64)))
+  return [pscustomobject]@{ Bundle = $bundle; Bytes = $bytes; MatchesPrevious = $matchesPrevious }
+}
+
 function Restore-PortablePreviousShims([string]$StateDirectory = (Get-PortableStateDirectory)) {
   $lock = Open-PortableActivationLock $StateDirectory
   try {
     $marker = Join-Path $StateDirectory "source-migration.pending.json"
     $pointer = Join-Path $StateDirectory "config.json"
     $null = Get-OptionalPortableRegularFile $marker
-    $null = Get-OptionalPortableRegularFile $pointer
     $pending = (ConvertFrom-PortableUtf8 ([IO.File]::ReadAllBytes($marker))) | ConvertFrom-Json
-    $activeBytes = Read-OptionalPortableFile $pointer
-    if (!(Test-PortableBytesEqual $activeBytes ([Convert]::FromBase64String($pending.pointer_bytes_base64))) -or
-        (Get-PortablePointerBundle $activeBytes) -ne (ConvertTo-PortableBundlePath $pending.previous_bundle)) {
+    $snapshot = Get-PendingPortablePointer $pending $pointer
+    if (!$snapshot.MatchesPrevious) {
       throw "The pointer no longer matches the previous installation: $pointer. Inspect the migration before restoring shims."
     }
     $snapshots = @(Get-PendingPortableShimSnapshots $pending $StateDirectory)
@@ -223,9 +230,12 @@ function Write-PendingMigrationRefusal([string]$MarkerPath, [string]$PointerPath
     $pending = (ConvertFrom-PortableUtf8 ([IO.File]::ReadAllBytes($MarkerPath))) | ConvertFrom-Json
     $previous = (ConvertTo-PortableBundlePath $pending.previous_bundle)
     $candidate = (ConvertTo-PortableBundlePath $pending.candidate_bundle)
+    $snapshot = $null
     $active = $null
-    try { $active = Get-PortablePointerBundle (Read-OptionalPortableFile $PointerPath) }
-    catch { Write-Warning "Active pointer unavailable: $($_.Exception.Message)" }
+    try {
+      $snapshot = Get-PendingPortablePointer $pending $PointerPath
+      $active = $snapshot.Bundle
+    } catch { Write-Warning "Active pointer unavailable: $($_.Exception.Message)" }
     $locations = @(foreach ($folder in @($pending.folders)) {
       Get-PortableMigrationLocation $folder
     })
@@ -243,7 +253,7 @@ function Write-PendingMigrationRefusal([string]$MarkerPath, [string]$PointerPath
       Write-Warning "Activation may be incomplete: configuration and PATH setup occur after pointer publication. Keep user data in the candidate bundle."
       Write-Warning "Retain the pending marker until candidate activation is verified: check its config\config.toml (or state\config.toml), installed shim, and user PATH; then open a new terminal and confirm frame-compare launches the candidate."
       Write-Warning "Only after those checks succeed, delete the pending migration marker before retrying installation: $MarkerPath"
-    } elseif ($active -eq $previous -and $conflicts.Count -eq 0) {
+    } elseif ($null -ne $snapshot -and $snapshot.MatchesPrevious -and $conflicts.Count -eq 0) {
       Write-Warning "The migration was not committed. The active pointer still names the previous bundle."
       foreach ($folder in $locations) {
         if ($folder.State -eq "moved") {
@@ -280,8 +290,12 @@ function Write-PendingMigrationRefusal([string]$MarkerPath, [string]$PointerPath
       }
     } else {
       Write-Warning "Migration state conflict. Active pointer path: $PointerPath; normalized bundle: $active"
-      try { Write-Warning "Current pointer value: $([IO.File]::ReadAllText($PointerPath, [Text.Encoding]::UTF8))" }
-      catch { Write-Warning "Current pointer value unavailable: $($_.Exception.Message)" }
+      if ($null -ne $snapshot -and $null -ne $snapshot.Bytes) {
+        Write-Warning "Current pointer value: $(ConvertFrom-PortableUtf8 $snapshot.Bytes)"
+        if ($active -eq $previous -and !$snapshot.MatchesPrevious) {
+          Write-Warning "The pointer names the previous bundle but its bytes differ from the saved registration."
+        }
+      } else { Write-Warning "Current pointer value unavailable." }
       Write-Warning "Do not move anything until every path and the pointer have been checked by hand."
     }
   } catch {

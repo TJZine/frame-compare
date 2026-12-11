@@ -1421,6 +1421,7 @@ if ($env:HOLD_ACTIVATION -eq '1') {
         "partial-move",
         "conflicting-target",
         "unrelated-pointer",
+        "rewritten-previous-pointer",
         "unreadable-pointer",
     ],
 )
@@ -1437,14 +1438,15 @@ def test_source_install_refusal_reports_interrupted_migration_state(
     candidate_states = {"after-commit", "after-pointer", "unrelated-pointer", "unreadable-pointer"}
     injected_script = _activation_helper(script)
     installed_shim = pointer.parent.parent / "bin/frame-compare.ps1"
-    if boundary == "before-pointer":
+    before_pointer = boundary in {"before-pointer", "rewritten-previous-pointer"}
+    if before_pointer:
         # The installed legacy shim can differ from the copy in the former bundle.
         installed_shim.write_text(
             "if (($args -join ' ') -ne 'doctor --json') { exit 1 }\n"
             'Write-Output \'{"version":"0.6.1"}\'\n'
         )
     legacy_shim = installed_shim.read_bytes()
-    if boundary == "before-pointer":
+    if before_pointer:
         anchor = _POINTER_WRITE
     elif boundary == "after-pointer":
         anchor = (
@@ -1516,7 +1518,7 @@ if (HOLD_CONDITION) {
                 assert not (previous / name).exists()
         else:
             assert pointer.read_bytes() == pointer_before
-            if boundary == "before-pointer":
+            if before_pointer:
                 assert installed_shim.read_bytes() != legacy_shim
                 assert not (previous / "comparison_videos").exists()
             elif boundary == "partial-move":
@@ -1526,10 +1528,14 @@ if (HOLD_CONDITION) {
                 assert (first_out / "comparison_videos").is_dir()
                 assert not list((first_out / "comparison_videos").iterdir())
         for relative, payload in sentinels.items():
-            moved = boundary in candidate_states | {"before-pointer"} or (
-                boundary == "partial-move" and relative.startswith("config/")
+            moved = (
+                before_pointer
+                or boundary in candidate_states
+                or (boundary == "partial-move" and relative.startswith("config/"))
             )
             assert ((first_out if moved else previous) / relative).read_text() == payload
+        if boundary == "rewritten-previous-pointer":
+            pointer.write_bytes(pointer_before + b"\r\n")
         if boundary == "unrelated-pointer":
             unrelated = tmp_path / "unrelated"
             unrelated.mkdir()
@@ -1603,11 +1609,15 @@ finally { $held.Dispose() }
                 assert f"already in place: {previous / name}".lower() in output
                 assert f"move back manually: {first_out / name}".lower() not in output
             assert "safe to delete" not in output
-        elif boundary in {"conflicting-target", "unrelated-pointer"}:
+        elif boundary in {"conflicting-target", "unrelated-pointer", "rewritten-previous-pointer"}:
             assert "migration state conflict" in output
+            assert "-restorepreviousshims" not in output
+            assert "safe to delete" not in output
+            assert "after restoring the listed folders, delete" not in output
+            if boundary == "rewritten-previous-pointer":
+                assert "bytes differ from the saved registration" in output
             assert "current pointer value" in output
             assert "do not move anything" in output
-            assert "safe to delete" not in output
             for name in ("config", "comparison_videos", "generated"):
                 assert str(previous / name).lower() in output
                 assert str(first_out / name).lower() in output
@@ -2582,7 +2592,6 @@ catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 
 
 @pytest.mark.mutates_user_path
-@pytest.mark.xdist_group("windows-install-lifecycle")
 def test_uninstall_refuses_before_any_registration_mutation_with_pending_marker(
     pwsh: str, tmp_path: Path, repo_root: Path, source_fixture: tuple[Path, Path, Path]
 ) -> None:
@@ -2634,7 +2643,6 @@ def test_uninstall_refuses_before_any_registration_mutation_with_pending_marker(
 
 
 @pytest.mark.mutates_user_path
-@pytest.mark.xdist_group("windows-install-lifecycle")
 def test_uninstall_refuses_managed_file_path_that_is_a_directory(
     pwsh: str, tmp_path: Path, repo_root: Path, source_fixture: tuple[Path, Path, Path]
 ) -> None:

@@ -9,9 +9,13 @@ import pytest
 
 
 def pytest_itemcollected(item: pytest.Item) -> None:
+    if item.get_closest_marker("mutates_user_path") is None:
+        return
+    # All workers share one user PATH, even with separate LOCALAPPDATA fixtures.
+    if item.get_closest_marker("xdist_group") is None:
+        item.add_marker(pytest.mark.xdist_group("windows-install-lifecycle"))
     if (
-        item.get_closest_marker("mutates_user_path") is not None
-        and os.environ.get("CI") != "true"
+        os.environ.get("CI") != "true"
         and os.environ.get("FRAME_COMPARE_ALLOW_USER_PATH_MUTATION") != "1"
     ):
         item.add_marker(
