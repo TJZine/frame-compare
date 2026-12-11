@@ -19,7 +19,6 @@ def _request() -> ScreenshotBatchRequest:
         frames=selections([1855], [1842], ["Bright"]),
         size_bytes=int(17.42 * 1024**3),
         source_resolution=(3840, 2160),
-        source_total_frames=143892,
         signal=SourceSignalFacts(is_hdr=False),
         active_picture=ActivePictureFacts(0, 0, 3840, 2160, "full_frame", True),
     )

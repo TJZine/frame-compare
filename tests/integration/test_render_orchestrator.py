@@ -39,7 +39,6 @@ def _request(
         frames=selections(frames, frames, [None] * len(frames)),
         size_bytes=clip_path.stat().st_size,
         source_resolution=size,
-        source_total_frames=3,
         signal=SourceSignalFacts(is_hdr=False, primaries=1, transfer=1, matrix=1),
         active_picture=ActivePictureFacts(0, 0, *size, "full_frame", True),
         filename_label=clip_path.stem,

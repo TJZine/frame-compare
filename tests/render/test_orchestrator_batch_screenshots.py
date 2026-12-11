@@ -38,7 +38,6 @@ def _batch_request(
     *,
     width: int = 1920,
     height: int = 1080,
-    total_frames: int | None = 240,
     is_hdr: bool = False,
 ) -> ScreenshotBatchRequest:
     return ScreenshotBatchRequest(
@@ -49,7 +48,6 @@ def _batch_request(
         ),
         size_bytes=0,
         source_resolution=(width, height),
-        source_total_frames=total_frames,
         signal=SourceSignalFacts(is_hdr=is_hdr),
         active_picture=ActivePictureFacts(0, 0, width, height, "full_frame", True),
     )

@@ -116,7 +116,6 @@ class ScreenshotBatchRequest:
     frames: tuple[SelectedScreenshot, ...]
     size_bytes: int
     source_resolution: tuple[int, int]
-    source_total_frames: int | None
     signal: SourceSignalFacts
     active_picture: ActivePictureFacts
     filename_label: str | None = None

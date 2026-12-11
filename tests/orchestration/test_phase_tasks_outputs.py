@@ -74,7 +74,7 @@ def _result_for_requests(
         clip_facts[request.label] = RenderedClipFacts(
             size_bytes=request.size_bytes,
             source_resolution=request.source_resolution,
-            source_total_frames=request.source_total_frames,
+            source_total_frames=None,
             signal=request.signal,
             presentation_state=PresentationState.SDR,
             tonemap=None,
@@ -260,7 +260,7 @@ def test_run_render_phase_maps_canonical_clip_facts(
             label=request.label,
             comparison_frame=2,
             source_frame=2,
-            source_total_frames=request.source_total_frames,
+            source_total_frames=rendered.clip_facts.source_total_frames,
             include_frame_number=True,
             selection_label=None,
             file_size_bytes=request.size_bytes,
@@ -276,7 +276,6 @@ def test_run_render_phase_maps_canonical_clip_facts(
     assert f"HDR static: MDL {expected_mdl} nits • MaxCLL/FALL 982/244" in lines
     assert request.size_bytes == 5_368_709_120
     assert request.source_resolution == (1920, 1080)
-    assert request.source_total_frames == 100
     assert request.signal.is_hdr is True
     assert (request.signal.primaries, request.signal.transfer, request.signal.matrix) == (9, 16, 9)
     assert request.signal.color_range == "limited"

@@ -31,7 +31,6 @@ def _request(label: str = "ref") -> ScreenshotBatchRequest:
         frames=selections([10, 20], [12, 22], ["Dark", "Bright"]),
         size_bytes=100,
         source_resolution=(1920, 1080),
-        source_total_frames=100,
         signal=SourceSignalFacts(is_hdr=False),
         active_picture=ActivePictureFacts(0, 0, 1920, 1080, "full_frame", True),
     )

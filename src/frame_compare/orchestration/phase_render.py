@@ -61,7 +61,6 @@ def run_render_phase(
                 ),
                 size_bytes=clip.probe.fingerprint.size_bytes,
                 source_resolution=(clip.probe.width, clip.probe.height),
-                source_total_frames=clip.probe.num_frames,
                 signal=_source_signal_facts(clip.probe),
                 active_picture=active_picture,
             )

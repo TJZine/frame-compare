@@ -41,7 +41,6 @@ def _batch(
         frames=selections([10], [10], [None]),
         size_bytes=1,
         source_resolution=(width, height),
-        source_total_frames=100,
         signal=SourceSignalFacts(is_hdr=False),
         active_picture=active or ActivePictureFacts(0, 0, width, height, "full_frame", True),
     )

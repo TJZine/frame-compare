@@ -452,7 +452,6 @@ def prove_vapoursynth_screenshot(media_path: Path) -> None:
         frames=(SelectedScreenshot(comparison_frame=1, source_frame=1, selection_label=None),),
         size_bytes=media_path.stat().st_size,
         source_resolution=(64, 64),
-        source_total_frames=3,
         signal=SourceSignalFacts(is_hdr=False),
         active_picture=ActivePictureFacts(0, 0, 64, 64, "full_frame", True),
     )

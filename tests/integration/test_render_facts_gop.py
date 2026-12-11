@@ -311,7 +311,6 @@ def test_vapoursynth_chooses_matrix_from_tag_hdr_or_coded_size(
         frames=tuple(SelectedScreenshot(i, i, None) for i in range(2)),
         size_bytes=video.stat().st_size,
         source_resolution=size,
-        source_total_frames=2,
         signal=signal,
         active_picture=active,
     )
@@ -371,7 +370,6 @@ def test_vapoursynth_preserves_tagged_matrix_through_geometry(
         frames=tuple(SelectedScreenshot(i, i, None) for i in range(2)),
         size_bytes=video.stat().st_size,
         source_resolution=(64, 48),
-        source_total_frames=2,
         signal=SourceSignalFacts(False, primaries=9, transfer=transfer, matrix=matrix),
         active_picture=ActivePictureFacts(0, 0, 60, 48, "explicit", False),
     )
