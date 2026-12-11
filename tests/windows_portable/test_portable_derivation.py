@@ -224,9 +224,12 @@ def _lock_package(name: str, version: str, pin: runtime.Pin) -> str:
     )
 
 
-@pytest.mark.parametrize("manifest_version", [2, 3], ids=["historical", "current"])
+@pytest.mark.parametrize(
+    ("manifest_version", "webengine_version"),
+    [(2, "6.12.0.140"), (3, "6.12.0.140"), (3, "6.12.1.140")],
+)
 def test_portable_assembly_is_inert_and_safely_packaged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest_version: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest_version: int, webengine_version: str
 ) -> None:
     if shutil.which("uv") is None:
         pytest.skip("uv is required to exercise the offline wheel install")
@@ -244,7 +247,6 @@ def test_portable_assembly_is_inert_and_safely_packaged(
         "1",
         {"vapoursynth/plugins/LSMASHSource.dll": b"native"},
     )
-    webengine_version = "6.12.0.140" if manifest_version == 2 else "6.12.1.140"
     webengine_dist = f"pyside6_webengine-{webengine_version}.dist-info"
     qt = _wheel(
         tmp_path / f"pyside6_webengine-{webengine_version}-py3-none-win_amd64.whl",
@@ -362,7 +364,10 @@ def test_portable_assembly_is_inert_and_safely_packaged(
 
     git("init", "-q")
     git("config", "core.autocrlf", "false")
+    smoke = live_manifest.parent / "runtime_smoke.py"
+    smoke.write_bytes(b"# selected proof")
     selected = commit("selected runtime")
+    smoke.write_bytes(b"# newer proof")
     newer_notice = b"newer notice\n"
     live_notice.write_bytes(newer_notice)
     custom_manifest = manifest.replace(
@@ -399,20 +404,13 @@ def test_portable_assembly_is_inert_and_safely_packaged(
     run_runtime("snapshot-manifest", "--output", str(snapshot))
     assert (snapshot / runtime.MANIFEST.name).read_bytes() == manifest
     assert (snapshot / "licenses" / "TEST.txt").read_bytes() == older_notice
-    # Only substitute the fixture wheel's size for the matching deployment profile.
-    profile = manifest_version, webengine_version
-    assert runtime.WEBENGINE_TRIM[profile] == (
+    assert runtime.WEBENGINE_TRIM[webengine_version] == (
         125,
-        359295997 if manifest_version == 2 else 360021633,
+        359295997 if webengine_version == "6.12.0.140" else 360021633,
     )
     with pytest.raises(ValueError, match="Unexpected Qt WebEngine deployment surface"):
         runtime.assemble(tmp_path / "wrong-size", manifest, lock, requirements, cache)
-    monkeypatch.setitem(runtime.WEBENGINE_TRIM, profile, (1, 4))
-    if manifest_version == 2:
-        with pytest.raises(ValueError, match="Unsupported PySide6-WebEngine wheel"):
-            runtime.assemble(
-                tmp_path / "wrong-profile", live_manifest.read_bytes(), lock, requirements, cache
-            )
+    monkeypatch.setitem(runtime.WEBENGINE_TRIM, webengine_version, (1, 4))
     output = tmp_path / "runtime"
     custom = tmp_path / "custom"
     for destination, manifest_input in (
@@ -430,6 +428,9 @@ def test_portable_assembly_is_inert_and_safely_packaged(
             str(destination),
         )
         assert (destination / "manifest.json").read_bytes() == manifest_input.read_bytes()
+        proof = destination / "runtime-smoke.py"
+        assert proof.read_bytes() == b"# selected proof"
+        proof.unlink()  # The builder removes the temporary proof before packing.
     assert (output / "manifest.json").read_bytes() == manifest
     assert (custom / "manifest.json").read_bytes() == custom_manifest
 

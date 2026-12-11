@@ -556,12 +556,14 @@ def test_windows_portable_python_phase_dispatch_is_fail_closed(
         assert calls[0] == expected_args
 
 
-def test_windows_portable_copies_python_proof_under_owned_cleanup(repo_root: Path) -> None:
+def test_windows_portable_runs_python_proof_under_owned_cleanup(repo_root: Path) -> None:
     build_script = _read_text_or_fail(repo_root / "tools/windows_portable/build_portable.ps1")
     runtime = _bundle_runtime_function_block(build_script)
-    copy = "Copy-Item -LiteralPath $smokeSource -Destination $smokePath -Force"
-    assert '$smokeSource = Join-Path $PSScriptRoot "runtime_smoke.py"' in runtime
-    assert runtime.index("try {") < runtime.index(copy) < runtime.index("Invoke-BundleRuntimeProof")
+    assert (
+        runtime.index("try {")
+        < runtime.index("Invoke-BundleRuntimeProof")
+        < runtime.index("} finally {")
+    )
     assert runtime.index("} finally {") < runtime.index(
         "Remove-Item -Force -LiteralPath $smokePath"
     )
@@ -687,9 +689,8 @@ def test_windows_portable_build_runtime_validation_proves_vs_plugins(repo_root: 
     assert "libplacebo_runtime_usable=" in proof_source
 
 
-@pytest.mark.parametrize("manifest_version", [2, 3])
 def test_windows_portable_build_fails_when_runtime_smoke_leaves_a_file(
-    repo_root: Path, tmp_path: Path, inventory_source_repo: Path, manifest_version: int
+    repo_root: Path, tmp_path: Path
 ) -> None:
     pwsh = shutil.which("pwsh")
     if pwsh is None:
@@ -716,18 +717,11 @@ def test_windows_portable_build_fails_when_runtime_smoke_leaves_a_file(
         path = bundle / relative_path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-    tooling = inventory_source_repo / "tools/windows_portable"
-    smoke = tooling / "runtime_smoke.py"
-    selected = _source_commit(inventory_source_repo)
-    committed_proof = smoke.read_bytes()
-    smoke.write_bytes(b"# newer committed proof\n")
-    assert _commit_inventory_fixture(inventory_source_repo, "newer proof") != selected
-    live_proof = b"# live proof\n"
-    smoke.write_bytes(live_proof)
+    (bundle / "runtime-smoke.py").touch()
 
-    proof_script = tooling / "runtime-cleanup.ps1"
+    proof_script = tmp_path / "runtime-cleanup.ps1"
     proof_script.write_text(
-        """param([string]$BundleRoot, [string]$HostPython, [string]$RepoRoot, [string]$CommitSha, [int]$Version)
+        """param([string]$BundleRoot)
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 function Get-ProcessEnvironmentValue {}
@@ -738,23 +732,11 @@ function Invoke-BundleRuntimeProof {}
 function Invoke-VSViewOffscreenLaunchProof {}
 """
         + runtime_check
-        + "\nAssert-BundleRuntime -BundleRoot $BundleRoot -ManifestVersion $Version -CommitSha $CommitSha\n",
+        + "\nAssert-BundleRuntime -BundleRoot $BundleRoot\n",
         encoding="utf-8",
     )
     result = subprocess.run(
-        [
-            pwsh,
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(proof_script),
-            str(bundle),
-            sys.executable,
-            str(inventory_source_repo),
-            selected,
-            str(manifest_version),
-        ],
+        [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(proof_script), str(bundle)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -766,7 +748,7 @@ function Invoke-VSViewOffscreenLaunchProof {}
     output = _normalized_process_output(result)
     assert result.returncode != 0, output
     assert f"Runtime smoke left files in the bundle: {smoke_path}" in output
-    assert smoke_path.read_bytes() == (committed_proof if manifest_version == 2 else live_proof)
+    assert smoke_path.is_file()
 
 
 @pytest.mark.integration
@@ -796,7 +778,7 @@ def test_windows_portable_restores_environment_and_location_after_failure(
         encoding="utf-8",
     )
     if owner == "runtime-validation":
-        (tmp_path / "runtime_smoke.py").touch()
+        (bundle / "runtime-smoke.py").touch()
         # Missing FFmpeg fails after runtime environment setup and Push-Location.
         expected_error = "Bundled FFmpeg executable not found"
     else:

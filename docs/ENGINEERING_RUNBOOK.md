@@ -108,9 +108,9 @@ installer and shims. The inventory lists scripts from the selected commit and
 hashes the files actually shipped. Record the selected SHA and worktree
 differences for a local build of an older commit. Version 2 manifests remain
 available for local builds with matching application source, the original
-embedded Python files and wheel-provided Qt FFmpeg. Version 2 uses the runtime
+embedded Python files and wheel-provided Qt FFmpeg. Both versions use the runtime
 smoke script from the selected application commit to match its dependencies and
-internal APIs. The installer and shims still come from the working tree.
+internal APIs.
 Version 3 omits the optional Python SQLite binaries and Qt's FFmpeg
 plugin and DLLs. It selects Qt's native Windows media backend. Hosted builds
 require version 3. `-ReleaseBuild` also requires
@@ -506,7 +506,7 @@ Canonical verification path:
    The extracted bundle and packed ZIP checks require the Qt FFmpeg plugin and
    DLLs to be absent. Verify that the standalone BtbN FFmpeg executable matches the manifest.
    The repository-owned `tools/windows_portable/runtime_smoke.py` supplies this
-   bundled Python proof. The builder copies it to temporary `runtime-smoke.py`,
+   bundled Python proof. Assembly stages it as temporary `runtime-smoke.py`,
    runs every required phase with the bundled interpreter and environment, and
    removes it in the existing cleanup. Source provenance includes the Python file;
    lint, syntax, and source equivalence do not establish Windows bundle acceptance.

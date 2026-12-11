@@ -57,11 +57,9 @@ EXPORT = (
     "requirements.txt",
 )
 # The excluded file set is specific to the locked PySide6-WebEngine wheel.
-# Local v2 manifests can also be supplied alongside current application sources.
 WEBENGINE_TRIM = {
-    (2, "6.12.0.140"): (125, 359295997),
-    (2, "6.12.1.140"): (125, 360021633),
-    (3, "6.12.1.140"): (125, 360021633),
+    "6.12.0.140": (125, 359295997),
+    "6.12.1.140": (125, 360021633),
 }
 NATIVE_DESTINATIONS = {"ffmpeg", "python", "vs/core"}
 PYTHON_SQLITE_BINARIES = frozenset({"_sqlite3.pyd", "sqlite3.dll"})
@@ -525,7 +523,7 @@ def assemble(root: Path, manifest: bytes, lock: bytes, requirements: bytes, cach
     python_tag = version[1] + version[2]
     pinned = _locked_inputs(lock, requirements, python_tag)
     webengine = pinned.get("pyside6-webengine")
-    webengine_trim = WEBENGINE_TRIM.get((manifest_version, webengine[0])) if webengine else None
+    webengine_trim = WEBENGINE_TRIM.get(webengine[0]) if webengine else None
     if webengine_trim is None:
         raise ValueError("Unsupported PySide6-WebEngine wheel for portable manifest")
     artifacts = configuration["artifacts"]
@@ -629,9 +627,7 @@ def export(repo: Path, commit: str, output: Path) -> bytes:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "mode", choices=("assemble", "anitopy-wheel", "snapshot-manifest", "snapshot-smoke")
-    )
+    parser.add_argument("mode", choices=("assemble", "anitopy-wheel", "snapshot-manifest"))
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--commit-sha", required=True)
     parser.add_argument("--cache", type=Path)
@@ -642,13 +638,6 @@ def main() -> None:
     commit = args.commit_sha
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         parser.error("--commit-sha must be a complete lowercase 40-character commit SHA")
-    if args.mode == "snapshot-smoke":
-        if args.output is None or not args.output.is_dir():
-            parser.error("snapshot-smoke requires a bundle directory")
-        Layout(args.output).generate(
-            "runtime-smoke.py", git_blob(repo, commit, OWNER / "runtime_smoke.py")
-        )
-        return
     if args.mode == "snapshot-manifest":
         if args.output is None or not args.output.is_dir() or any(args.output.iterdir()):
             parser.error("snapshot-manifest requires an empty reserved output directory")
@@ -684,6 +673,8 @@ def main() -> None:
     requirements = export(repo, commit, requirement_file)
     assemble(root, manifest, lock, requirements, args.cache)
     (root / "manifest.json").write_bytes(manifest)
+    # The proof checks this commit's dependency versions and private application APIs.
+    Layout(root).generate("runtime-smoke.py", git_blob(repo, commit, OWNER / "runtime_smoke.py"))
 
 
 if __name__ == "__main__":
