@@ -400,7 +400,6 @@ def test_stable_refuses_rc_without_complete_equal_tree(defect: str) -> None:
         candidate["tag_name"] = "v0.6.1-rc.1"
     else:
         candidate["assets"].clear()
-    assert release.tested_rc(github, history, VERSION, github.releases, history.tree(MAIN)) is None
 
     stale = github.add_release(STABLE, draft=True, workflow_owned=True)
     with pytest.raises(ReleaseContractError, match="no complete RC of .* matches main's tree"):
@@ -436,6 +435,35 @@ def test_planning_preserves_maintainer_draft_and_other_drafts(channel: str) -> N
     with pytest.raises(ReleaseContractError, match="resolve it manually"):
         plan(github, history, sha)
     assert manual in github.releases
+    assert not github.mutations
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"draft": False},
+        {"tag_name": f"{STABLE}-rc.11"},
+        {"prerelease": False},
+        {"body": "Maintainer draft"},
+        {"body": f"Edited notes\n\n{release.RELEASE_MARKER} {PRE_RELEASE} -->"},
+        {"author": {"id": 2}},
+        {"assets": []},
+    ],
+)
+def test_planning_preserves_draft_changed_since_listing(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]
+) -> None:
+    github = GitHub()
+    draft = github.add_release(RC, draft=True, workflow_owned=True)
+    draft["author"] = {"id": 1}
+    listing = draft.copy()
+    monkeypatch.setattr(github, "pages", lambda path: iter([listing]))
+    draft.update(change)
+
+    with pytest.raises(ReleaseContractError, match="changed"):
+        release.plan_rc(github, History(), PRE_RELEASE)
+
+    assert draft in github.releases
     assert not github.mutations
 
 
@@ -744,6 +772,8 @@ def test_publisher_creates_draft_uploads_pair_verifies_remote_then_publishes(
     if tag == RC:
         github.claimed_target = {"type": "tag", "sha": ANNOTATION}
         github.annotations[ANNOTATION] = {"type": "commit", "sha": MAIN}
+    else:
+        github.add_release(RC)
 
     def client(repository: str, token: str):
         assert repository == github.repository
@@ -774,8 +804,8 @@ def test_publisher_creates_draft_uploads_pair_verifies_remote_then_publishes(
         ("POST", "git/refs"),
         ("PATCH", "releases/99"),
     ]
-    assert github.downloads == [1001, 1000]
-    result = github.releases[0]
+    assert github.downloads == ([1001, 1000, 11] if tag == STABLE else [1001, 1000])
+    result = github.releases[-1]
     assert result["target_commitish"] == MAIN
     assert (
         result["body"] == f"### Fixes\n\n- Adjusted output\n\n{release.RELEASE_MARKER} {MAIN} -->"
@@ -807,9 +837,59 @@ def test_rc_publisher_requires_secret_before_release_writes(
 
 
 @pytest.mark.usefixtures("portable_checksum")
+@pytest.mark.parametrize(
+    "change", ["withdrawn", "moved tag", "recorded commit", "tree", "checksum"]
+)
+def test_stable_publisher_requires_a_complete_same_tree_rc_after_build(
+    tmp_path: Path, change: str
+) -> None:
+    github, history = GitHub(), History()
+    candidate = github.add_release(RC, workflow_owned=True)
+    plan = release.plan_stable(github, history, MAIN)
+    if change == "withdrawn":
+        candidate["draft"] = True
+    elif change == "moved tag":
+        github.tag_targets[RC]["sha"] = MAIN
+    elif change == "recorded commit":
+        candidate["body"] = candidate["body"].replace(PRE_RELEASE, MAIN)
+    elif change == "tree":
+        candidate["body"] = candidate["body"].replace(PRE_RELEASE, OTHER_COMMIT)
+        history.tag_commits[RC] = github.tag_targets[RC]["sha"] = OTHER_COMMIT
+    else:
+        github.binary[candidate["assets"][1]["id"]] = b"wrong checksum"
+    raw = tmp_path / "raw.zip"
+    raw.write_bytes(ZIP_BYTES)
+
+    with pytest.raises(ReleaseContractError, match="no complete RC"):
+        release.publish(github, history, plan.sha, plan.tag, raw, ZIP_DIGEST)
+
+    assert ("POST", "git/refs") not in github.mutations
+    assert ("PATCH", "releases/99") not in github.mutations
+    assert github.releases[-1]["draft"] is True
+
+
+@pytest.mark.usefixtures("portable_checksum")
+def test_stable_publisher_accepts_another_complete_rc_of_the_same_tree(tmp_path: Path) -> None:
+    github, history = GitHub(), History()
+    candidate = github.add_release(RC)
+    plan = release.plan_stable(github, history, MAIN)
+    candidate["draft"] = True
+    replacement = f"{STABLE}-rc.11"
+    github.add_release(replacement)
+    history.tag_commits[replacement] = PRE_RELEASE
+    raw = tmp_path / "raw.zip"
+    raw.write_bytes(ZIP_BYTES)
+
+    release.publish(github, history, plan.sha, plan.tag, raw, ZIP_DIGEST)
+
+    assert github.release(STABLE) is not None
+
+
+@pytest.mark.usefixtures("portable_checksum")
 @pytest.mark.parametrize("heads", [(OTHER_COMMIT,), (MAIN, OTHER_COMMIT)])
 def test_stable_publisher_stops_when_main_advances(tmp_path: Path, heads: tuple[str, ...]) -> None:
     github = GitHub()
+    github.add_release(RC)
     github.main_heads = iter(heads)
     raw = tmp_path / "raw.zip"
     raw.write_bytes(ZIP_BYTES)
@@ -819,7 +899,7 @@ def test_stable_publisher_stops_when_main_advances(tmp_path: Path, heads: tuple[
 
     assert (("POST", "git/refs") in github.mutations) is (heads[0] == MAIN)
     assert ("PATCH", "releases/99") not in github.mutations
-    assert github.releases[0]["draft"] is True
+    assert github.releases[-1]["draft"] is True
 
 
 @pytest.mark.usefixtures("portable_checksum")
@@ -828,6 +908,7 @@ def test_publisher_requires_repair_for_wrong_or_missing_remote_tag(
     tmp_path: Path, claimed_commit: str | None
 ) -> None:
     github = GitHub()
+    github.add_release(RC)
     github.claimed_target = (
         None if claimed_commit is None else {"type": "commit", "sha": claimed_commit}
     )
@@ -839,12 +920,13 @@ def test_publisher_requires_repair_for_wrong_or_missing_remote_tag(
     assert MAIN in str(error.value)
     assert github.mutations[-1] == ("POST", "git/refs")
     assert ("PATCH", "releases/99") not in github.mutations
-    assert github.releases[0]["draft"] is True
+    assert github.releases[-1]["draft"] is True
 
 
 @pytest.mark.usefixtures("portable_checksum")
 def test_publisher_leaves_draft_private_after_competing_tag_claim(tmp_path: Path) -> None:
     github = GitHub()
+    github.add_release(RC)
     github.competing_claim = True
     raw = tmp_path / "raw.zip"
     raw.write_bytes(ZIP_BYTES)
@@ -855,12 +937,13 @@ def test_publisher_leaves_draft_private_after_competing_tag_claim(tmp_path: Path
     assert github.tag_commit(STABLE) == OTHER_COMMIT
     assert github.mutations[-1] == ("POST", "git/refs")
     assert ("PATCH", "releases/99") not in github.mutations
-    assert github.releases[0]["draft"] is True
+    assert github.releases[-1]["draft"] is True
 
 
 @pytest.mark.usefixtures("portable_checksum")
 def test_publisher_retries_with_exact_existing_tag(tmp_path: Path) -> None:
     github = GitHub()
+    github.add_release(RC)
     github.tag_targets[STABLE] = {"type": "commit", "sha": MAIN}
     raw = tmp_path / "raw.zip"
     raw.write_bytes(ZIP_BYTES)
@@ -868,7 +951,7 @@ def test_publisher_retries_with_exact_existing_tag(tmp_path: Path) -> None:
     release.publish(github, History(), MAIN, STABLE, raw, ZIP_DIGEST)
 
     assert ("POST", "git/refs") not in github.mutations
-    published = github.releases[0]
+    published = github.releases[-1]
     assert published["draft"] is False
     assert published["target_commitish"] == "main"
     history = History()

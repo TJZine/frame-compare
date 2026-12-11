@@ -77,7 +77,10 @@ def test_release_workflows_plan_the_live_head_and_require_windows_scan(
     assert source["permissions"] == windows["permissions"] == {"contents": "read"}
     assert publish["permissions"] == {"contents": "write"}
     assert publish["needs"] == ["plan", "source-security", "windows"]
-    assert _step_by_name(publish, "Checkout exact release source")["with"]["ref"] == sha
+    checkout = _step_by_name(publish, "Checkout exact release source")["with"]
+    assert checkout["ref"] == sha
+    if channel == "stable":
+        assert checkout["fetch-depth"] == "0"
     download = _step_by_name(publish, "Download the scanned ZIP")
     assert download["with"] == {
         "artifact-ids": "${{ needs.windows.outputs.bundle_id }}",

@@ -681,8 +681,9 @@ distribution, and record the evidence for the candidate.
    publication, it requires a complete published RC of the same version with
    a tree identical to that head. If the tree differs, return to RC acceptance.
 3. The workflow audits the planned `main` commit, builds and scans its stable
-   ZIP, then rechecks live main before claiming the tag and again before making
-   the draft public. A moved head leaves the draft unpublished. The workflow
+   ZIP, then rechecks that a complete published RC still matches the planned
+   tree before claiming the tag. It rechecks live main before claiming the tag
+   and again before making the draft public. A moved head leaves the draft unpublished. The workflow
    publishes `vX.Y.Z` as a full release. Verify the two assets
    (`frame-compare-portable-win-x64-vX.Y.Z.zip` and its `.zip.sha256`) and the
    release notes. Both channels extract the matching `CHANGELOG.md` section.

@@ -319,13 +319,13 @@ def next_rc(version: str, refs: Iterable[str]) -> int:
     return max((serial for serial in serials if serial is not None), default=0) + 1
 
 
-def tested_rc(
+def _require_tested_rc(
     github: GitHub,
     history: GitHistory,
     version: str,
     releases: Iterable[dict[str, Any]],
     tree: str,
-) -> str | None:
+) -> None:
     for release in releases:
         tag = release["tag_name"]
         if (
@@ -341,8 +341,10 @@ def tested_rc(
             and history.tree(commit) == tree
             and complete(github, release, tag)
         ):
-            return tag
-    return None
+            return
+    raise ReleaseContractError(
+        f"Promote a tested RC: no complete RC of {version} matches main's tree."
+    )
 
 
 @dataclass(frozen=True)
@@ -362,7 +364,29 @@ def _remove_workflow_drafts(github: GitHub, drafts: list[dict[str, Any]]) -> Non
                 "resolve it manually before retrying."
             )
     for draft in drafts:
-        github.api(f"releases/{draft['id']}", method="DELETE")
+        endpoint = f"releases/{draft['id']}"
+        current = github.api(endpoint)
+        # The listing may predate a maintainer edit or publication. The exact
+        # body includes the workflow ownership marker checked above.
+        if current["draft"] is not True or any(
+            current.get(field) != draft.get(field)
+            for field in (
+                "id",
+                "tag_name",
+                "prerelease",
+                "target_commitish",
+                "name",
+                "body",
+                "author",
+                "assets",
+                "updated_at",
+            )
+        ):
+            raise ReleaseContractError(
+                f"Draft for {draft['tag_name']} (release {draft['id']}) changed since listing; "
+                "inspect it before retrying."
+            )
+        github.api(endpoint, method="DELETE")
 
 
 def plan_rc(github: GitHub, history: GitHistory, event_sha: str) -> Plan:
@@ -442,10 +466,7 @@ def plan_stable(github: GitHub, history: GitHistory, event_sha: str) -> Plan:
         _require_exact_tag(github, tag, sha)
     # The by-tag endpoint does not expose unpublished drafts.
     releases = list(github.pages("releases"))
-    if tested_rc(github, history, version, releases, history.tree(sha)) is None:
-        raise ReleaseContractError(
-            f"Promote a tested RC: no complete RC of {version} matches main's tree."
-        )
+    _require_tested_rc(github, history, version, releases, history.tree(sha))
     _remove_workflow_drafts(
         github,
         [
@@ -582,6 +603,7 @@ def publish(
         raise ReleaseContractError(f"GitHub draft assets did not verify for {tag}.")
     _require_unpublished(github, tag)
     if tag == f"v{version}":
+        _require_tested_rc(github, history, version, github.pages("releases"), history.tree(sha))
         _require_current_main(github, sha)
     if not tag_already_claimed:
         _claim_tag(writer, tag, sha)
