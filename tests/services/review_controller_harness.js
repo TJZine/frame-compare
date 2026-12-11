@@ -25,9 +25,10 @@ async function reviewControllerContracts() {
     }
 
     class Storage {
-        constructor() { this.value = null; this.failWrite = false; }
+        constructor() { this.value = null; this.failWrite = false; this.writes = 0; }
         getItem() { return this.value; }
         setItem(_key, value) {
+            this.writes++;
             if (this.failWrite) throw new Error('quota');
             this.value = value;
         }
@@ -60,6 +61,7 @@ async function reviewControllerContracts() {
             constructor(text, value) { this.text = text; this.value = value; }
         },
         Set,
+        TextDecoder,
         URL: {
             createObjectURL(blob) {
                 const url = `blob:review-${++nextUrl}`;
@@ -119,8 +121,8 @@ async function reviewControllerContracts() {
         };
     }
 
-    function file(name, text) {
-        return { name, size: Buffer.byteLength(text), async text() { return text; } };
+    function file(name, contents) {
+        return Object.assign(new Blob([contents]), { name });
     }
 
     const dom = {
@@ -181,7 +183,7 @@ async function reviewControllerContracts() {
             resolve = resolveRead;
             reject = rejectRead;
         });
-        return { file: { name, size: 100, text: () => pending }, resolve, reject };
+        return { file: { name, size: 100, arrayBuffer: () => pending }, resolve, reject };
     }
 
     assert.equal(dom.reviewPreferred.replaceCount, 1);
@@ -280,25 +282,36 @@ async function reviewControllerContracts() {
     assert.deepEqual(JSON.parse(storage.value).reviews, incoming);
 
     const replacedBytes = storage.value;
+    const priorWrites = storage.writes;
+    // Lossy decoding would turn this byte inside a note into a valid replacement character.
+    const malformed = Buffer.from(exported([record(1, '!')]));
+    malformed[malformed.indexOf('!')] = 0xff;
+    await chooseFile(file('invalid-utf8.json', malformed));
+    assert.equal(status(), 'Import must be strict UTF-8. No changes were made.');
+    assert.equal(confirmations.length, 2);
+    assert.equal(storage.writes, priorWrites);
+    assert.equal(storage.value, replacedBytes);
+    assert.deepEqual(JSON.parse(JSON.stringify(model.all())), incoming);
+
     await chooseFile(file('invalid.json', '{bad'));
     assert.equal(status(), 'Import is not valid JSON. No changes were made.');
     await chooseFile({
         name: 'review.txt',
-        async text() { assert.fail('a refused extension must not be read'); },
+        async arrayBuffer() { assert.fail('a refused extension must not be read'); },
     });
     assert.equal(status(), 'Choose one .json review file. No changes were made.');
     await chooseFile({
         name: 'unreadable.json',
-        async text() { throw new Error('File could not be read.'); },
+        async arrayBuffer() { throw new Error('File could not be read.'); },
     });
     assert.equal(status(), 'File could not be read. No changes were made.');
     let oversizedRead = false;
     await chooseFile({
         name: 'oversized.json',
         size: 8 * 1024 * 1024 + 1,
-        async text() {
+        async arrayBuffer() {
             oversizedRead = true;
-            return exported([]);
+            return new ArrayBuffer(0);
         },
     });
     assert.equal(oversizedRead, false);
@@ -314,7 +327,7 @@ async function reviewControllerContracts() {
     await selectFile(file('newer.txt', exported(incoming)));
     assert.equal(dom.reviewImport.value, '');
     assert.equal(status(), refusedStatus);
-    stale.resolve(exported([initial]));
+    stale.resolve(await file('slow.json', exported([initial])).arrayBuffer());
     await staleImport;
     assert.equal(confirmations.length, 2);
     assert.equal(storage.value, replacedBytes);
@@ -330,7 +343,7 @@ async function reviewControllerContracts() {
     assert.equal(confirmations.length, 2);
     assert.equal(status(), refusedStatus);
     assert.equal(dom.reviewImport.value, latest.file.name);
-    latest.resolve(exported(incoming));
+    latest.resolve(await replacement.arrayBuffer());
     await latestImport;
     assert.equal(confirmations.length, 3);
     assert.equal(status(), 'Review import applied.');

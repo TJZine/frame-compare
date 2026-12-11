@@ -321,8 +321,14 @@ const ReviewState = (() => {
                 if (file.size > maxImportBytes) {
                     throw new ReviewStateError(`Import exceeds ${maxImportBytes.toLocaleString()} bytes.`);
                 }
-                const text = await file.text();
+                const bytes = await file.arrayBuffer();
                 if (generation !== importGeneration) return;
+                let text;
+                try {
+                    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+                } catch {
+                    throw new ReviewStateError('Import must be strict UTF-8.');
+                }
                 const imported = model.parseImport(text);
                 const count = model.replacementCount();
                 if (count > 0) {
