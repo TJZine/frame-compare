@@ -461,7 +461,7 @@ never searches parent directories.
 - `<resolved paths.generated_dir>/cache/source-indexes/`: `ManagedSourceIndexCache`
   owns persistent L-SMASH-Works indexes. The entry key binds the resolved media
   path and the profile's decoder token: `lsw1310-47d07506e489` for managed Windows,
-  `lsw1310-7a882880f599` for unmanaged Windows, and `lsw1310-9129a4cbb35a` for
+  `lsw1310-7a882880f599` for unmanaged Windows, and `lsw1310-d48df578bc43` for
   Debian/Docker. Managed Windows and Debian/Docker tokens isolate their
   packaged decoder ABIs. Unmanaged profile tokens do not verify native ABI
   changes. Under a per-entry lock, reuse checks the cache paths and matches the

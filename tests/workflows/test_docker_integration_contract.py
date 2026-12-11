@@ -70,9 +70,9 @@ DOCKER_PROOF core_plugins=lsmas,ffms2,vs_placebo
 DOCKER_PROOF lsmash_works=ok release=1310.0.0.0 functions=LibavSMASHSource,LWLibavSource index=proof.ffindex
 DOCKER_PROOF ffms2=ok release=5.0 runtime=5.0.0.0 functions=Source,index index=proof.ffindex
 DOCKER_PROOF vs_placebo=ok version=2.0.5 functions=Tonemap output=RGBS
-DOCKER_PROOF debian_ffmpeg=7:7.1.5-0+deb13u1
-DOCKER_PROOF ffmpeg_version=ffmpeg version 7.1.5
-DOCKER_PROOF ffprobe_version=ffprobe version 7.1.5
+DOCKER_PROOF debian_ffmpeg=7:7.1.6-0+deb13u1
+DOCKER_PROOF ffmpeg_version=ffmpeg version 7.1.6
+DOCKER_PROOF ffprobe_version=ffprobe version 7.1.6
 DOCKER_PROOF software_vulkan=ok
 DOCKER_PROOF native_shared_libraries=ok
 DOCKER_PROOF obuparse=ok linkage=shared soname=libobuparse.so.2 provenance=verified
@@ -113,7 +113,7 @@ MARKERS
 version = 2
 
 [media_runtime.fingerprints]
-full = "89803760b74dd956d6ab2290c5845cc7ff1614b0005bd982cb2b3980cd658649"
+full = "f33817a043ae875f75d831e7c81317d0378e51a656cfd7bae13c5c34e51adb72"
 RECORD
         cat > "$run_dir/run_result.toml" <<'RECORD'
 version = 1

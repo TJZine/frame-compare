@@ -26,7 +26,7 @@ A version shown here is supported only as part of the complete profile described
 | libplacebo used by vs-placebo | commit `a7a18af88ff0a17c04840dcb3246047bb6b46df3` | **v7.387.0**, commit `275f7dea27924cdd34ab2e6c20e448b6bc4fab65` | 2026-10-25 | Upstream-pinned tag | Version selected by vs-placebo 2.0.5. |
 | libdovi used by vs-placebo | 3.3.2 | **3.3.2** for Docker, **3.4.0** for Windows portable | Platform-specific wheel builds | Upstream source tags | The Linux build explicitly selects 3.3.2. The Windows wheel uses the MSYS2 UCRT64 package. |
 | Windows FFmpeg | `n8.1.3-9-g29e619e767` (September 2026 build) | **`n8.1.3-27-g8dca1586f4`**, BtbN build `autobuild-2026-10-31-12-59` | 2026-10-31 | Immutable retained release artifact | End-of-month Windows x64 LGPL-only artifact from the stable FFmpeg 8.1 branch. |
-| Linux FFmpeg | Debian Trixie packages | **`7:7.1.5-0+deb13u1`** | Resolved during validation | GPL-enabled Debian package | Runtime and development packages remain aligned to Debian Trixie. Required Docker fixtures use the packaged `libx264` and `libx265` encoders; Frame Compare does not replace Debian FFmpeg with a custom upstream build. |
+| Linux FFmpeg | Debian Trixie packages | **`7:7.1.6-0+deb13u1`** | Resolved during validation | GPL-enabled Debian package | Runtime and development packages remain aligned to Debian Trixie. Required Docker fixtures use the packaged `libx264` and `libx265` encoders; Frame Compare does not replace Debian FFmpeg with a custom upstream build. |
 
 Primary upstream evidence is recorded in `Dockerfile` and
 `tools/windows_portable/manifest.windows-x64.json`. Docker fetches each exact
@@ -100,7 +100,7 @@ and Frame Compare-owned indexes before reuse.
   verifies actual L-SMASH linkage.
 - FFMS2 5.0 built from source against the same VapourSynth and Debian FFmpeg stack.
 - vs-placebo 2.0.5 manylinux wheel.
-- Debian Trixie FFmpeg runtime package `7:7.1.5-0+deb13u1`.
+- Debian Trixie FFmpeg runtime package `7:7.1.6-0+deb13u1`.
 - Software Vulkan through Mesa is the canonical headless validation path.
 
 VSView and the native Frame Compare alignment panel are optional for native
@@ -231,7 +231,7 @@ Frame Compare keys its managed L-SMASH-Works cache under
 `<resolved paths.generated_dir>/cache/source-indexes/` by resolved source path and
 profile-scoped decoder token. The current managed/portable Windows token is
 `lsw1310-47d07506e489`, the unmanaged Windows token is `lsw1310-7a882880f599`, and the
-Debian/Docker token is `lsw1310-9129a4cbb35a`. An unmanaged token does not attest to
+Debian/Docker token is `lsw1310-d48df578bc43`. An unmanaged token does not attest to
 the installed decoder ABI. Legacy media-adjacent indexes remain inert. See
 [managed index behavior](current-architecture.md#shared-caches-and-decoder-indexes).
 
@@ -285,7 +285,7 @@ The [final-artifact security evidence](ENGINEERING_RUNBOOK.md#final-artifact-sec
 gate specifies native advisory coverage and the retained evidence.
 
 This classification follows [FFmpeg's GPL configuration rule](https://ffmpeg.org/doxygen/7.1/md_LICENSE.html)
-and the exact [Debian Trixie package copyright record](https://sources.debian.org/copyright/license/ffmpeg/7%3A7.1.5-0%2Bdeb13u1/).
+and the exact [Debian Trixie package copyright record](https://sources.debian.org/copyright/license/ffmpeg/7%3A7.1.6-0%2Bdeb13u1/).
 
 ## Validation boundary
 

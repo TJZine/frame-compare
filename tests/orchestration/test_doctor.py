@@ -754,7 +754,7 @@ class TestCheckFFmpeg:
         ("runtime_kind_value", "version_fragment"),
         [
             ("windows-portable", WINDOWS_FFMPEG_EXECUTABLE_TOKEN),
-            ("docker", "7.1.5-0+deb13u1"),
+            ("docker", "7.1.6-0+deb13u1"),
         ],
     )
     def test_check_ffmpeg_enforces_managed_runtime_identity(
@@ -788,7 +788,7 @@ class TestCheckFFmpeg:
     def test_check_ffmpeg_accepts_epoch_free_debian_version_constant(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        version = "7.1.5-0+deb13u1"
+        version = "7.1.6-0+deb13u1"
         monkeypatch.setenv("FRAME_COMPARE_RUNTIME_KIND", "docker")
         monkeypatch.setattr(
             "frame_compare.orchestration.doctor_checks.DEBIAN_FFMPEG_PACKAGE_VERSION",
@@ -819,7 +819,7 @@ class TestCheckFFmpeg:
         ("runtime_kind_value", "observed_version"),
         [
             ("windows-portable", "stale"),
-            ("docker", "7.1.5-0+deb13u10"),
+            ("docker", "7.1.6-0+deb13u10"),
         ],
     )
     def test_check_ffmpeg_rejects_managed_runtime_identity_mismatch(

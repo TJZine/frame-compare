@@ -449,7 +449,7 @@ def test_docker_provenance_covers_every_distributed_media_component(
     assert '\\"version\\":\\"${DEBIAN_FFMPEG_PACKAGE_VERSION}\\"' in dockerfile
     assert '\\"license\\":\\"GPL-2.0-or-later\\"' in dockerfile
     assert "Debian-FFmpeg-copyright" in dockerfile
-    assert '"version":"7:7.1.5-0+deb13u1"' not in dockerfile
+    assert '"version":"7:7.1.6-0+deb13u1"' not in dockerfile
     for license_name in (
         "Debian-FFmpeg-copyright",
         "VapourSynth-LGPL-2.1.txt",

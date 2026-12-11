@@ -999,7 +999,7 @@ recovery requirement.
   reusable geometry probe token do not log this warning. Generated VSView sessions
   can reuse validated stable entries or open cache-free. The current profile tokens are
   `lsw1310-47d07506e489` for managed Windows, `lsw1310-7a882880f599` for unmanaged
-  Windows, and `lsw1310-9129a4cbb35a` for Debian/Docker. Media-adjacent
+  Windows, and `lsw1310-d48df578bc43` for Debian/Docker. Media-adjacent
   indexes are not used.
   See the [source-index transaction](current-architecture.md#shared-caches-and-decoder-indexes).
 - Analysis is skipped automatically when `dark_frame_count`, `bright_frame_count`,
