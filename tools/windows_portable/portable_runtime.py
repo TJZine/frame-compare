@@ -56,7 +56,13 @@ EXPORT = (
     "--format",
     "requirements.txt",
 )
-TRIM = (125, 360021633)
+# The excluded file set is specific to the locked PySide6-WebEngine wheel.
+# Local v2 manifests can also be supplied alongside current application sources.
+WEBENGINE_TRIM = {
+    (2, "6.12.0.140"): (125, 359295997),
+    (2, "6.12.1.140"): (125, 360021633),
+    (3, "6.12.1.140"): (125, 360021633),
+}
 NATIVE_DESTINATIONS = {"ffmpeg", "python", "vs/core"}
 PYTHON_SQLITE_BINARIES = frozenset({"_sqlite3.pyd", "sqlite3.dll"})
 QT_FFMPEG_FILES = {
@@ -409,7 +415,7 @@ def _install_runtime_wheels(
         )
 
 
-def _trim_webengine(site: Path) -> list[Path]:
+def _trim_webengine(site: Path, expected: tuple[int, int]) -> list[Path]:
     qt = site / "PySide6"
     chromium = {"icudtl.dat", "v8_context_snapshot.bin", "v8_context_snapshot.debug.bin"}
     excluded = [
@@ -422,7 +428,7 @@ def _trim_webengine(site: Path) -> list[Path]:
         )
     ]
     size = sum(path.stat().st_size for path in excluded)
-    if (len(excluded), size) != TRIM:
+    if (len(excluded), size) != expected:
         raise ValueError(
             f"Unexpected Qt WebEngine deployment surface: files={len(excluded)} bytes={size}"
         )
@@ -432,7 +438,9 @@ def _trim_webengine(site: Path) -> list[Path]:
     return excluded
 
 
-def _trim_site_packages(site: Path, *, exclude_qt_ffmpeg: bool) -> None:
+def _trim_site_packages(
+    site: Path, *, webengine_trim: tuple[int, int], exclude_qt_ffmpeg: bool
+) -> None:
     # uv's dependency entry-point launchers refer to the build interpreter.
     # Frame Compare ships its own relocatable launchers at the bundle root.
     # The Qt wheels also contain bytecode for a different Python version.
@@ -449,7 +457,7 @@ def _trim_site_packages(site: Path, *, exclude_qt_ffmpeg: bool) -> None:
         path.unlink()
     for directory in [*script_dirs, *site.rglob("__pycache__")]:
         shutil.rmtree(directory)
-    excluded = _trim_webengine(site)
+    excluded = _trim_webengine(site, webengine_trim)
     if exclude_qt_ffmpeg:
         excluded.extend(
             path
@@ -516,6 +524,10 @@ def assemble(root: Path, manifest: bytes, lock: bytes, requirements: bytes, cach
         raise ValueError("Portable manifest must pin an exact CPython version")
     python_tag = version[1] + version[2]
     pinned = _locked_inputs(lock, requirements, python_tag)
+    webengine = pinned.get("pyside6-webengine")
+    webengine_trim = WEBENGINE_TRIM.get((manifest_version, webengine[0])) if webengine else None
+    if webengine_trim is None:
+        raise ValueError("Unsupported PySide6-WebEngine wheel for portable manifest")
     artifacts = configuration["artifacts"]
     destinations = set()
     manifest_wheels = set()
@@ -564,7 +576,9 @@ def assemble(root: Path, manifest: bytes, lock: bytes, requirements: bytes, cach
     site = root / SITE
     if not (site / "vapoursynth/libvapoursynth.dll").is_file():
         raise ValueError("VapourSynth wheel lacks the managed package DLL")
-    _trim_site_packages(site, exclude_qt_ffmpeg=manifest_version == 3)
+    _trim_site_packages(
+        site, webengine_trim=webengine_trim, exclude_qt_ffmpeg=manifest_version == 3
+    )
     _python_licenses(root)
     for source, name in (("ffmpeg/LICENSE.txt", "ffmpeg"), ("python/LICENSE.txt", "python")):
         shutil.copyfile(root / source, root / f"licenses/{name}-LICENSE.txt")
@@ -615,7 +629,9 @@ def export(repo: Path, commit: str, output: Path) -> bytes:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("assemble", "anitopy-wheel", "snapshot-manifest"))
+    parser.add_argument(
+        "mode", choices=("assemble", "anitopy-wheel", "snapshot-manifest", "snapshot-smoke")
+    )
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--commit-sha", required=True)
     parser.add_argument("--cache", type=Path)
@@ -626,6 +642,13 @@ def main() -> None:
     commit = args.commit_sha
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         parser.error("--commit-sha must be a complete lowercase 40-character commit SHA")
+    if args.mode == "snapshot-smoke":
+        if args.output is None or not args.output.is_dir():
+            parser.error("snapshot-smoke requires a bundle directory")
+        Layout(args.output).generate(
+            "runtime-smoke.py", git_blob(repo, commit, OWNER / "runtime_smoke.py")
+        )
+        return
     if args.mode == "snapshot-manifest":
         if args.output is None or not args.output.is_dir() or any(args.output.iterdir()):
             parser.error("snapshot-manifest requires an empty reserved output directory")

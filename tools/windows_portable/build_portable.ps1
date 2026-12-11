@@ -458,7 +458,7 @@ function Invoke-VSViewOffscreenLaunchProof(
   Write-Host "WINDOWS_BUNDLE_PROOF vsview_gui_launch=ok platform=offscreen timeout=expected cleanup=ok"
 }
 
-function Assert-BundleRuntime([string]$BundleRoot) {
+function Assert-BundleRuntime([string]$BundleRoot, [int]$ManifestVersion, [string]$CommitSha) {
   $python = Join-Path $BundleRoot "python\python.exe"
   if (!(Test-Path -LiteralPath $python)) {
     throw "Embedded python not found for runtime validation: $python"
@@ -484,6 +484,15 @@ function Assert-BundleRuntime([string]$BundleRoot) {
   $smokePath = Join-Path $BundleRoot "runtime-smoke.py"
   $locationPushed = $false
   try {
+    if ($ManifestVersion -eq 2) {
+      # Local v2 proofs import private app helpers and check that commit's dependency pins.
+      & $HostPython -B -I -S (Join-Path $PSScriptRoot "portable_runtime.py") snapshot-smoke `
+        --repo $RepoRoot --commit-sha $CommitSha --output $BundleRoot
+      Assert-LastExitCode -CommandLabel "project selected runtime smoke"
+    } else {
+      $smokeSource = Join-Path $PSScriptRoot "runtime_smoke.py"
+      Copy-Item -LiteralPath $smokeSource -Destination $smokePath -Force
+    }
     Set-BundleRuntimeEnvironment -BundleRoot $BundleRoot
     Push-Location -LiteralPath $BundleRoot
     $locationPushed = $true
@@ -496,8 +505,6 @@ function Assert-BundleRuntime([string]$BundleRoot) {
     Copy-Item -LiteralPath $mediaPath -Destination $comparisonOneMediaPath
     Copy-Item -LiteralPath $mediaPath -Destination $comparisonTwoMediaPath
 
-    $smokeSource = Join-Path $PSScriptRoot "runtime_smoke.py"
-    Copy-Item -LiteralPath $smokeSource -Destination $smokePath -Force
     Invoke-BundleRuntimeProof -Python $python -SmokePath $smokePath -Phase "package_imports" -MediaPath $mediaPath -Required $true
     Invoke-BundleRuntimeProof -Python $python -SmokePath $smokePath -Phase "runtime_contract" -MediaPath $mediaPath -Required $true
     Invoke-BundleRuntimeProof -Python $python -SmokePath $smokePath -Phase "vapoursynth_environment" -MediaPath $mediaPath -Required $true
@@ -746,7 +753,7 @@ function Main() {
     $artifacts = @(Get-RequiredProperty -Object $manifest -Name "artifacts" -Context "manifest")
     Copy-Licenses -BundleRoot $OutDir -ManifestDir (Split-Path -Parent $selectedManifestPath) -Artifacts $artifacts
     Assert-RequiredPySideLicenseMetadata -BundleRoot $OutDir
-    Assert-BundleRuntime -BundleRoot $OutDir
+    Assert-BundleRuntime -BundleRoot $OutDir -ManifestVersion $manifest.manifest_version -CommitSha $commitSha
     Remove-PythonBytecodeCaches -BundleRoot $OutDir
     Write-BundleInventory -BundleRoot $OutDir -CommitSha $commitSha
 

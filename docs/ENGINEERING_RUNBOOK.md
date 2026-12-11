@@ -108,7 +108,10 @@ installer and shims. The inventory lists scripts from the selected commit and
 hashes the files actually shipped. Record the selected SHA and worktree
 differences for a local build of an older commit. Version 2 manifests remain
 available for local builds with matching application source, the original
-embedded Python files and wheel-provided Qt FFmpeg. Version 3 omits the optional Python SQLite binaries and Qt's FFmpeg
+embedded Python files and wheel-provided Qt FFmpeg. Version 2 uses the runtime
+smoke script from the selected application commit to match its dependencies and
+internal APIs. The installer and shims still come from the working tree.
+Version 3 omits the optional Python SQLite binaries and Qt's FFmpeg
 plugin and DLLs. It selects Qt's native Windows media backend. Hosted builds
 require version 3. `-ReleaseBuild` also requires
 a clean worktree at the selected commit before reserving output.

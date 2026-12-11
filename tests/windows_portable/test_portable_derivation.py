@@ -244,14 +244,16 @@ def test_portable_assembly_is_inert_and_safely_packaged(
         "1",
         {"vapoursynth/plugins/LSMASHSource.dll": b"native"},
     )
+    webengine_version = "6.12.0.140" if manifest_version == 2 else "6.12.1.140"
+    webengine_dist = f"pyside6_webengine-{webengine_version}.dist-info"
     qt = _wheel(
-        tmp_path / "pyside6_webengine-1-py3-none-win_amd64.whl",
+        tmp_path / f"pyside6_webengine-{webengine_version}-py3-none-win_amd64.whl",
         "pyside6-webengine",
-        "1",
+        webengine_version,
         {
             "PySide6/QtWebEngine.dll": b"trim",
             "PySide6/__pycache__/example.cpython-310.pyc": b"old",
-            "pyside6_webengine-1.dist-info/licenses/LICENSE": b"notice",
+            f"{webengine_dist}/licenses/LICENSE": b"notice",
         },
     )
     qt_addons = _wheel(
@@ -307,7 +309,7 @@ def test_portable_assembly_is_inert_and_safely_packaged(
     packages = [
         ("vapoursynth", "81", vs_wheel),
         ("vapoursynth-lsmas", "1", lsmas),
-        ("pyside6-webengine", "1", qt),
+        ("pyside6-webengine", webengine_version, qt),
         ("pyside6-addons", "1", qt_addons),
         ("sample", "1", demo),
     ]
@@ -397,7 +399,20 @@ def test_portable_assembly_is_inert_and_safely_packaged(
     run_runtime("snapshot-manifest", "--output", str(snapshot))
     assert (snapshot / runtime.MANIFEST.name).read_bytes() == manifest
     assert (snapshot / "licenses" / "TEST.txt").read_bytes() == older_notice
-    monkeypatch.setattr(runtime, "TRIM", (1, 4))
+    # Only substitute the fixture wheel's size for the matching deployment profile.
+    profile = manifest_version, webengine_version
+    assert runtime.WEBENGINE_TRIM[profile] == (
+        125,
+        359295997 if manifest_version == 2 else 360021633,
+    )
+    with pytest.raises(ValueError, match="Unexpected Qt WebEngine deployment surface"):
+        runtime.assemble(tmp_path / "wrong-size", manifest, lock, requirements, cache)
+    monkeypatch.setitem(runtime.WEBENGINE_TRIM, profile, (1, 4))
+    if manifest_version == 2:
+        with pytest.raises(ValueError, match="Unsupported PySide6-WebEngine wheel"):
+            runtime.assemble(
+                tmp_path / "wrong-profile", live_manifest.read_bytes(), lock, requirements, cache
+            )
     output = tmp_path / "runtime"
     custom = tmp_path / "custom"
     for destination, manifest_input in (
@@ -427,7 +442,7 @@ def test_portable_assembly_is_inert_and_safely_packaged(
     assert not list(site.rglob("direct_url.json"))
     assert not list(site.rglob("*.pyc"))
     assert not (site / "PySide6/QtWebEngine.dll").exists()
-    assert "QtWebEngine.dll" not in (site / "pyside6_webengine-1.dist-info/RECORD").read_text()
+    assert "QtWebEngine.dll" not in (site / webengine_dist / "RECORD").read_text()
     record_path = "pyside6_addons-1.dist-info/RECORD"
     with zipfile.ZipFile(qt_addons) as original_wheel:
         original_record = {
@@ -470,7 +485,7 @@ def test_portable_assembly_is_inert_and_safely_packaged(
     assert (output / "python/_ssl.pyd").read_bytes() == b"retained extension"
     assert (output / "licenses/python-LICENSE.txt").read_bytes() == b"license"
     assert (
-        output / "licenses/python/pyside6_webengine-1.dist-info__licenses/LICENSE"
+        output / f"licenses/python/{webengine_dist}__licenses/LICENSE"
     ).read_bytes() == b"notice"
 
     inventory = output / "bundle_inventory.json"
