@@ -192,7 +192,7 @@ remaining evidence gaps once.
 Host-specific model identifiers, effort settings, permissions, and tool mappings
 belong in host configuration. Optional executor presets in `.codex/agents/*.toml`
 retain the `explorer`, `docs_researcher`, `monitor`, `planner`, `worker_luna`,
-`worker`, `reviewer`, and `deep_reviewer` shortcuts. Read the selected TOML for
+`worker`, and `reviewer` shortcuts. Read the selected TOML for
 its exact model and reasoning; these presets do not require an agent pipeline.
 For user-requested separate-chat delegation, use `orchestrate-implementation-chats`
 and pass the preset's model/effort explicitly to `create_thread`. A new chat does
