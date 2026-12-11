@@ -7,7 +7,6 @@ from _pytest.monkeypatch import MonkeyPatch
 
 from frame_compare.cli.entry import app
 from frame_compare.cli.errors import ExitCode
-from frame_compare.cli.run_command import RunCliOptions, build_run_request_from_cli
 from frame_compare.config.loader import get_default_config
 from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.config.schema import OverlayMode, ToneCurve, TonemapPreset
@@ -88,18 +87,10 @@ def test_run_builds_run_request_with_typed_choice_overrides(
 
 
 def test_cli_and_runtime_share_the_complete_config_overrides() -> None:
-    options = RunCliOptions(
-        root=Path("/workspace"),
-        config_path=Path("/workspace/config/config.toml"),
-        no_cache=True,
-        from_cache_only=False,
-        skip_analysis=False,
-        skip_metadata=True,
-        json_output=True,
-        no_color=True,
-        quiet=True,
-        verbose=False,
-        config_overrides=CLIConfigOverrides(
+    root = Path("/workspace")
+    inputs = acquire_run_config(
+        root=root,
+        overrides=CLIConfigOverrides(
             input_dir=Path("external-input"),
             no_upload=True,
             tm_preset=TonemapPreset.SPLINE,
@@ -115,24 +106,13 @@ def test_cli_and_runtime_share_the_complete_config_overrides() -> None:
             overlay_mode=OverlayMode.DIAGNOSTIC,
             force_interactive_alignment=True,
         ),
+        load_config_fn=lambda config_path=None, overrides=None: get_default_config(),
     )
-    request = build_run_request_from_cli(
-        options,
-        acquire_run_config(
-            root=options.root,
-            config_path=options.config_path,
-            overrides=options.config_overrides,
-            load_config_fn=lambda config_path=None, overrides=None: get_default_config(),
-        ),
-    )
-    assert request.inputs.config.analysis.user_frames == [3, 5]
-    assert request.inputs.config.slowpics.auto_upload is False
-    assert (
-        resolve_run_workspace(request.inputs).input_dir
-        == (options.root / "external-input").resolve()
-    )
+    assert inputs.config.analysis.user_frames == [3, 5]
+    assert inputs.config.slowpics.auto_upload is False
+    assert resolve_run_workspace(inputs).input_dir == (root / "external-input").resolve()
 
-    config = request.inputs.config
+    config = inputs.config
     assert config.color.preset == TonemapPreset.SPLINE
     assert config.color.target_nits == 203
     assert config.color.tonemap_speed is TonemapSpeed.FAST
@@ -148,36 +128,17 @@ def test_cli_and_runtime_share_the_complete_config_overrides() -> None:
 
 
 def test_cli_and_runtime_preserve_absent_and_explicit_empty_overrides() -> None:
-    options = RunCliOptions(
-        root=Path("/workspace"),
-        config_path=Path("/workspace/config/config.toml"),
-        no_cache=False,
-        from_cache_only=False,
-        skip_analysis=False,
-        skip_metadata=False,
-        json_output=False,
-        no_color=False,
-        quiet=False,
-        verbose=False,
-        config_overrides=CLIConfigOverrides(user_frames=[]),
-    )
+    root = Path("/workspace")
     config = get_default_config()
     config.analysis.user_frames = [7]
-    request = build_run_request_from_cli(
-        options,
-        acquire_run_config(
-            root=options.root,
-            config_path=options.config_path,
-            overrides=options.config_overrides,
-            load_config_fn=lambda config_path=None, overrides=None: config,
-        ),
+    inputs = acquire_run_config(
+        root=root,
+        overrides=CLIConfigOverrides(user_frames=[]),
+        load_config_fn=lambda config_path=None, overrides=None: config,
     )
-    assert request.inputs.config.analysis.user_frames == []
-    assert request.inputs.config.slowpics.auto_upload is False
-    assert (
-        resolve_run_workspace(request.inputs).input_dir
-        == (options.root / "comparison_videos").resolve()
-    )
+    assert inputs.config.analysis.user_frames == []
+    assert inputs.config.slowpics.auto_upload is False
+    assert resolve_run_workspace(inputs).input_dir == (root / "comparison_videos").resolve()
 
 
 def test_run_builds_run_request_with_input_dir(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:

@@ -35,14 +35,6 @@ class TextWriter(Protocol):
     def __call__(self, path: Path, content: str, *, encoding: str) -> None: ...
 
 
-class LoadConfigFn(Protocol):
-    def __call__(
-        self,
-        config_path: Path | None = None,
-        overrides: dict[str, object] | None = None,
-    ) -> ConfigSchema: ...
-
-
 class WriteConfigFn(Protocol):
     def __call__(self, path: Path, config: ConfigSchema) -> None: ...
 

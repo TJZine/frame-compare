@@ -8,7 +8,6 @@ import typer
 
 from frame_compare.cli.errors import ExitCode
 from frame_compare.cli.run_command import (
-    RunCliOptions,
     build_run_request_from_cli,
     coerce_cli_choice,
     handle_diagnose_paths,
@@ -45,25 +44,22 @@ from .run_command_test_support import (
 
 
 def test_build_run_request_from_cli_maps_all_runtime_options(tmp_path: Path) -> None:
-    options = RunCliOptions(
-        root=tmp_path,
-        config_path=tmp_path / "config/config.toml",
-        config_overrides=CLIConfigOverrides(no_upload=True),
+    args = replace(
+        _base_args(),
         no_cache=True,
         from_cache_only=True,
         skip_analysis=True,
         skip_metadata=True,
         json_output=True,
-        no_color=True,
         quiet=True,
         verbose=True,
     )
     inputs = acquire_run_config(
         root=tmp_path,
-        overrides=options.config_overrides,
+        overrides=CLIConfigOverrides(no_upload=True),
         load_config_fn=lambda config_path=None, overrides=None: get_default_config(),
     )
-    request = build_run_request_from_cli(options, inputs)
+    request = build_run_request_from_cli(args, inputs, no_color=True)
     assert request.inputs is inputs
     assert request.no_cache and request.from_cache_only and request.skip_analysis
     assert request.skip_metadata and request.json_output and request.no_color

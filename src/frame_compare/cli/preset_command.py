@@ -11,10 +11,10 @@ import typer
 from frame_compare.config.schema import ConfigSchema
 from frame_compare.errors import FrameCompareError
 from frame_compare.orchestration.preflight import validate_and_normalize_config_paths
-from frame_compare.orchestration.run_inputs import select_run_config_path
+from frame_compare.orchestration.run_inputs import LoadConfigFn, select_run_config_path
 from frame_compare.utils.terminal_theme import glyphs_for_stream
 
-from .cli_helpers import HandleErrorFn, LoadConfigFn, WriteConfigFn
+from .cli_helpers import HandleErrorFn, WriteConfigFn
 
 
 class ListPresetsFn(Protocol):

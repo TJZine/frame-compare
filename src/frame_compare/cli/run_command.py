@@ -34,6 +34,7 @@ from frame_compare.config.schema_enums import TonemapSpeed
 from frame_compare.errors import FrameCompareError
 from frame_compare.orchestration.run_inputs import (
     AcquiredRunConfig,
+    LoadConfigFn,
     acquire_run_config,
     refresh_report_auto_open_preference,
     select_run_config_path,
@@ -55,7 +56,7 @@ from frame_compare.utils.terminal_theme import (
     print_with_paths,
 )
 
-from .cli_helpers import HandleErrorFn, LoadConfigFn, WriteConfigFn, format_enum_expected
+from .cli_helpers import HandleErrorFn, WriteConfigFn, format_enum_expected
 from .run_contracts import (
     report_confirmed_slowpics_enabled,
     validate_cache_flag_contract,
@@ -200,40 +201,6 @@ def coerce_cli_choice[CliChoiceT: Enum](
 
 
 @dataclass(frozen=True)
-class RunCliOptions:
-    """Typed, parsed CLI options for the run command."""
-
-    root: Path
-    config_path: Path
-    config_overrides: CLIConfigOverrides
-    no_cache: bool
-    from_cache_only: bool
-    skip_analysis: bool
-    skip_metadata: bool
-    json_output: bool
-    no_color: bool
-    quiet: bool
-    verbose: bool
-
-
-def build_run_request_from_cli(options: RunCliOptions, inputs: AcquiredRunConfig) -> RunRequest:
-    """Build the single CLI-to-runtime request mapping used by run branches."""
-    from frame_compare.orchestration.coordinator import RunRequest
-
-    return RunRequest(
-        inputs=inputs,
-        no_cache=options.no_cache,
-        from_cache_only=options.from_cache_only,
-        skip_analysis=options.skip_analysis,
-        skip_metadata=options.skip_metadata,
-        json_output=options.json_output,
-        no_color=options.no_color,
-        quiet=options.quiet,
-        verbose=options.verbose,
-    )
-
-
-@dataclass(frozen=True)
 class RunCliRawArgs:
     resolved_root: Path
     config_path: Path
@@ -262,6 +229,25 @@ class RunCliRawArgs:
     verbose: bool
     dry_run: bool = False
     tm_speed: str | None = None
+
+
+def build_run_request_from_cli(
+    args: RunCliRawArgs, inputs: AcquiredRunConfig, *, no_color: bool
+) -> RunRequest:
+    """Build the single CLI-to-runtime request mapping used by run branches."""
+    from frame_compare.orchestration.types import RunRequest
+
+    return RunRequest(
+        inputs=inputs,
+        no_cache=args.no_cache,
+        from_cache_only=args.from_cache_only,
+        skip_analysis=args.skip_analysis,
+        skip_metadata=args.skip_metadata,
+        json_output=args.json_output,
+        no_color=no_color,
+        quiet=args.quiet,
+        verbose=args.verbose,
+    )
 
 
 @run_output_spacing()
@@ -296,11 +282,10 @@ def handle_run(args: RunCliRawArgs, deps: RunCommandDeps) -> None:
 
     try:
         select_run_config_path(args.config_path, args.resolved_root)
-        run_options = parse_run_options(args, no_color=effective_no_color)
         inputs = acquire_run_config(
             root=args.resolved_root,
             config_path=args.config_path,
-            overrides=run_options.config_overrides,
+            overrides=parse_config_overrides(args),
             load_config_fn=deps.load_config,
         )
         config = inputs.config
@@ -337,7 +322,7 @@ def handle_run(args: RunCliRawArgs, deps: RunCommandDeps) -> None:
 
         validate_run_contracts(args, deps, config)
         validate_cache_flag_contract(args)
-        request = build_run_request_from_cli(run_options, inputs)
+        request = build_run_request_from_cli(args, inputs, no_color=effective_no_color)
 
         if not args.json_output and not args.quiet:
             print_run_preview(console, args, inputs)
@@ -544,7 +529,7 @@ def build_confirm_slowpics_upload_callback(
     return _confirm_slowpics_upload
 
 
-def parse_run_options(args: RunCliRawArgs, *, no_color: bool) -> RunCliOptions:
+def parse_config_overrides(args: RunCliRawArgs) -> CLIConfigOverrides:
     parsed_tm_preset = coerce_cli_choice(
         args.tm_preset, TonemapPreset, ("color", "preset"), flag="--tm-preset"
     )
@@ -558,49 +543,37 @@ def parse_run_options(args: RunCliRawArgs, *, no_color: bool) -> RunCliOptions:
         args.overlay, OverlayMode, ("screenshots", "overlay_mode"), flag="--overlay"
     )
 
-    return RunCliOptions(
-        root=args.resolved_root,
-        config_path=args.config_path,
-        no_cache=args.no_cache,
-        from_cache_only=args.from_cache_only,
-        skip_analysis=args.skip_analysis,
-        skip_metadata=args.skip_metadata,
-        json_output=args.json_output,
-        no_color=no_color,
-        quiet=args.quiet,
-        verbose=args.verbose,
-        config_overrides=CLIConfigOverrides(
-            input_dir=args.input_dir,
-            no_upload=args.no_upload,
-            tm_preset=parsed_tm_preset,
-            tm_speed=parsed_tm_speed,
-            tm_target_nits=args.tm_target,
-            tm_curve=parsed_tm_curve,
-            user_frames=parse_frame_list(args.frames),
-            random_frame_count=parse_non_negative_int_option(
-                args.random_frame_count,
-                option_name="--random-frame-count",
-                loc=("analysis", "random_frame_count"),
-            ),
-            dark_frame_count=parse_non_negative_int_option(
-                args.dark_frame_count,
-                option_name="--dark-frame-count",
-                loc=("analysis", "dark_frame_count"),
-            ),
-            bright_frame_count=parse_non_negative_int_option(
-                args.bright_frame_count,
-                option_name="--bright-frame-count",
-                loc=("analysis", "bright_frame_count"),
-            ),
-            motion_frame_count=parse_non_negative_int_option(
-                args.motion_frame_count,
-                option_name="--motion-frame-count",
-                loc=("analysis", "motion_frame_count"),
-            ),
-            seed=args.seed,
-            overlay_mode=parsed_overlay,
-            force_interactive_alignment=args.force_interactive_alignment,
+    return CLIConfigOverrides(
+        input_dir=args.input_dir,
+        no_upload=args.no_upload,
+        tm_preset=parsed_tm_preset,
+        tm_speed=parsed_tm_speed,
+        tm_target_nits=args.tm_target,
+        tm_curve=parsed_tm_curve,
+        user_frames=parse_frame_list(args.frames),
+        random_frame_count=parse_non_negative_int_option(
+            args.random_frame_count,
+            option_name="--random-frame-count",
+            loc=("analysis", "random_frame_count"),
         ),
+        dark_frame_count=parse_non_negative_int_option(
+            args.dark_frame_count,
+            option_name="--dark-frame-count",
+            loc=("analysis", "dark_frame_count"),
+        ),
+        bright_frame_count=parse_non_negative_int_option(
+            args.bright_frame_count,
+            option_name="--bright-frame-count",
+            loc=("analysis", "bright_frame_count"),
+        ),
+        motion_frame_count=parse_non_negative_int_option(
+            args.motion_frame_count,
+            option_name="--motion-frame-count",
+            loc=("analysis", "motion_frame_count"),
+        ),
+        seed=args.seed,
+        overlay_mode=parsed_overlay,
+        force_interactive_alignment=args.force_interactive_alignment,
     )
 
 
