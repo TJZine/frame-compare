@@ -1300,7 +1300,7 @@ shared implementation/algorithm/control projection, excluding clip-specific peak
 causes. Identity includes applied output facts and excludes requested settings and
 fallback causes in both clip and rendering projections. Resolved source-peak origin,
 tonemap speed, and frame policy participate in applied report identity; reports note
-when fast mode uses the default peak because no HDR peak metadata was available.
+when fast mode supplies the default 1000-nit input hint because MaxCLL is unavailable.
 Stage labels show the control name plus muted resolution and size, adding an
 HDR/SDR word only when the name has none; toolbar selects cap at `20rem` with an
 end ellipsis and carry the full name on each option. Canonical clip labels key

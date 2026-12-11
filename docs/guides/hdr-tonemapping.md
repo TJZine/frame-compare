@@ -38,8 +38,9 @@ source-peak default. Still preparation can therefore share one stateless native
 mapper, and the report records `shared_stateless` as
 **Shared (metadata peak, no per-frame measurement)**. This is faster and reproducible,
 but it can look different from `quality`, which measures each frame independently;
-inspect scenes where the source peak changes. If no HDR peak metadata is available,
-the report calls out use of the default 1000-nit peak and the run log warns about it.
+inspect scenes where the source peak changes. When no usable MaxCLL or configured peak is
+available, the report and run log identify the default 1000-nit input hint.
+Other metadata, such as mastering display luminance, can still affect the output.
 The setting is independent of the tone curve, target, and preset, and the degraded
 fallback continues to ignore it.
 

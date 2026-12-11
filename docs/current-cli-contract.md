@@ -1165,8 +1165,8 @@ without a separate `Visibility` row. The question inside the rail is
   the `independent_frames` still policy; `fast` disables dynamic peak detection and
   uses the `shared_stateless` policy, labeled `Shared (metadata peak, no per-frame
   measurement)`. The per-clip applied facts disclose the resolved source-peak origin.
-  When fast mode uses the `default` origin, the report notes that no HDR peak metadata
-  was found and the default 1000-nit peak was used.
+  When fast mode uses the `default` origin, the report explains that no usable MaxCLL
+  was available and Frame Compare supplied a 1000-nit input hint.
 - The report toolbar combines the comparison title, frame navigation, view modes,
   mode-specific controls, and report actions. It uses one row on wide screens,
   two rows at intermediate widths, and a stack on narrow screens. Native source

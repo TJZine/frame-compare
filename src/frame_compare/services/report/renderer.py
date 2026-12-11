@@ -400,8 +400,8 @@ def _render_tonemap_details(rendering: object, clips: object = ()) -> str:
         rows.append(
             "<div><dt>Source peak note</dt><dd>"
             + _esc_text(
-                "Fast mode used the default 1000-nit source peak because no HDR peak "
-                "metadata was found."
+                "Fast mode used the default 1000-nit input hint because no usable MaxCLL "
+                "was available."
             )
             + "</dd></div>"
         )

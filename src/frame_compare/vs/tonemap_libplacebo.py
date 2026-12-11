@@ -144,8 +144,10 @@ def apply_libplacebo(
     source_peak = resolve_source_peak(settings, inputs.hdr_metadata)
     if not settings.dynamic_peak_detection and source_peak.origin == "default":
         log.warning(
-            "fast_tonemap_no_hdr_peak_metadata_using_default",
-            message="No HDR peak metadata was found; using the default source peak.",
+            "fast_tonemap_no_usable_max_cll_using_default",
+            message=(
+                f"No usable MaxCLL was available. Using the default {source_peak.nits}-nit input hint."
+            ),
             source_peak_nits=source_peak.nits,
         )
 

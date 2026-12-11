@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
+from unittest.mock import patch
 
 import pytest
 import vapoursynth as vs
@@ -280,7 +281,10 @@ def test_libplacebo_uses_probed_hdr_signal_for_untagged_yuv_conversion() -> None
     assert placebo.calls[0]["src_csp"] == 1
 
 
-def test_apply_libplacebo_fast_still_uses_one_shared_stateless_node() -> None:
+@pytest.mark.parametrize(("max_cll", "expected_peak"), [(609, 609), (None, 1000)])
+def test_apply_libplacebo_fast_still_uses_one_shared_stateless_node(
+    max_cll: int | None, expected_peak: int
+) -> None:
     clip = _Clip(
         props={
             "_Transfer": 16,
@@ -290,13 +294,15 @@ def test_apply_libplacebo_fast_still_uses_one_shared_stateless_node() -> None:
     placebo = _Placebo([clip])
     core = SimpleNamespace(placebo=placebo)
 
-    result = apply_libplacebo(
-        cast("VideoNode", clip),
-        TonemapSettings(tonemap_speed=TonemapSpeed.FAST, dynamic_peak_detection=False),
-        cast("Core", core),
-        HDRMetadata(None, 1000, 400, 9, 16, 9),
-        still_image=True,
-    )
+    metadata = HDRMetadata("G(13250,34500)L(40000000,50)", max_cll, None, 9, 16, 9)
+    with patch("frame_compare.vs.tonemap_libplacebo.log.warning") as warning:
+        result = apply_libplacebo(
+            cast("VideoNode", clip),
+            TonemapSettings(tonemap_speed=TonemapSpeed.FAST, dynamic_peak_detection=False),
+            cast("Core", core),
+            metadata,
+            still_image=True,
+        )
 
     assert isinstance(result, TonemapResult)
     assert len(placebo.calls) == 1
@@ -304,6 +310,17 @@ def test_apply_libplacebo_fast_still_uses_one_shared_stateless_node() -> None:
     assert result.applied is not None
     assert isinstance(result.applied.transform, LibplaceboTonemap)
     assert result.applied.transform.frame_policy == "shared_stateless"
+    assert placebo.calls[0]["src_max"] == expected_peak
+    if max_cll is None:
+        assert result.applied.transform.source_peak.origin == "default"
+        warning.assert_called_once_with(
+            "fast_tonemap_no_usable_max_cll_using_default",
+            message="No usable MaxCLL was available. Using the default 1000-nit input hint.",
+            source_peak_nits=1000,
+        )
+    else:
+        assert result.applied.transform.source_peak.origin == "max_cll"
+        warning.assert_not_called()
 
 
 @pytest.mark.parametrize(

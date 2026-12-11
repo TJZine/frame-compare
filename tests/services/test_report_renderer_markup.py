@@ -539,7 +539,14 @@ def test_build_html_discloses_fast_default_peak_note(
             },
         },
     }
-    payload["clips"][0]["presentation"] = {
+    clip = payload["clips"][1]
+    clip["signal"]["hdr_static"] = {
+        "mastering_min_nits": 0.005,
+        "mastering_max_nits": 4000.0,
+        "max_cll": None,
+        "max_fall": None,
+    }
+    clip["presentation"] = {
         "state": "hdr_tonemapped",
         "tonemap": {
             "implementation": "libplacebo",
@@ -561,7 +568,7 @@ def test_build_html_discloses_fast_default_peak_note(
     pairs = parse_definition_pairs(details)
     assert pairs["Frame processing"] == "Shared (metadata peak, no per-frame measurement)"
     assert pairs["Source peak note"] == (
-        "Fast mode used the default 1000-nit source peak because no HDR peak metadata was found."
+        "Fast mode used the default 1000-nit input hint because no usable MaxCLL was available."
     )
 
 
