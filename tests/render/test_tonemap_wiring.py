@@ -15,7 +15,12 @@ from frame_compare.render.prepare import (
     prepare_clip_for_render,
     resolve_tonemap_settings,
 )
-from frame_compare.vs.errors import PluginNotFoundError, SourceLoadError, VapourSynthNotFoundError
+from frame_compare.vs.errors import (
+    PluginNotFoundError,
+    SourceLoadError,
+    TonemapError,
+    VapourSynthNotFoundError,
+)
 from frame_compare.vs.types import TonemapSettings
 
 
@@ -43,6 +48,21 @@ def test_preparation_propagates_load_errors_and_wraps_others() -> None:
             excinfo.value.context.message == "Final render composition failed: RuntimeError: boom"
         )
         assert excinfo.value.__cause__ is error
+
+
+def test_preparation_preserves_tonemap_validation_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    variable = "FRAME_COMPARE_EXPERIMENTAL_NATIVE_STILLS"
+    monkeypatch.setenv(variable, "invalid-opt-in")
+    loader = MagicMock()
+    loader.load.return_value.is_hdr = True
+
+    with pytest.raises(TonemapError) as error:
+        prepare_clip_for_render(Path("hdr.mkv"), get_default_config(), vs_loader=loader)
+
+    assert error.value.code == "FC-4003"
+    assert error.value.name == "TONEMAP_ERROR"
+    assert error.value.context.details == {"reason": f"Invalid {variable} value"}
+    assert error.value.hint and f"Unset {variable}" in error.value.hint
 
 
 @pytest.mark.parametrize(

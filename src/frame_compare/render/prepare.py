@@ -78,6 +78,7 @@ def prepare_clip_for_render(
     from frame_compare.vs.errors import (
         PluginNotFoundError,
         SourceLoadError,
+        TonemapError,
         VapourSynthNotFoundError,
     )
 
@@ -94,7 +95,7 @@ def prepare_clip_for_render(
         prepared_clip, tonemap = _apply_vs_tonemap_and_labeling(
             source_info.clip, source_info, config
         )
-    except (VapourSynthNotFoundError, PluginNotFoundError, SourceLoadError):
+    except (VapourSynthNotFoundError, PluginNotFoundError, SourceLoadError, TonemapError):
         raise
     except Exception as e:
         raise RenderError(reason=f"{type(e).__name__}: {e}") from e
