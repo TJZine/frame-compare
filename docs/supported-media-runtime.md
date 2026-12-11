@@ -90,7 +90,7 @@ and Frame Compare-owned indexes before reuse.
 
 ### Debian Trixie / Docker
 
-- CPython 3.13.18 slim-trixie image, with uv 0.13.12 pinned by image digest.
+- CPython 3.13.18 slim-trixie image, with uv 0.13.14 pinned by image digest.
   Both images publish native AMD64 and ARM64 variants.
 - VapourSynth R82 manylinux wheel.
 - L-SMASH-Works 1310 built from source against VapourSynth API 4 and the Debian

@@ -538,7 +538,7 @@ the same jobs with their planned SHA and `release_build: true`.
 #### Portable runtime input authority
 
 Use the candidate's committed `uv.lock` and Windows runtime manifest with the
-workflow's pinned Windows host Python 3.13.17 and uv 0.13.12. Review changed archive pins,
+workflow's pinned Windows host Python 3.13.17 and uv 0.13.14. Review changed archive pins,
 native provenance, Qt WebEngine exclusions and notices at the candidate commit.
 The assembler authenticates the exact Windows Python dependencies against the
 frozen lock and stages them in a local wheelhouse. It converts the authenticated
