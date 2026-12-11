@@ -22,6 +22,7 @@ from frame_compare.utils.child_environment import (
     diagnostic_secrets,
     sanitize_diagnostic,
 )
+from frame_compare.utils.subproc_errors import SubprocessCleanupError
 
 PROBE_STDOUT_BYTES = 256 * 1024
 PROBE_STDERR_BYTES = 64 * 1024
@@ -198,10 +199,6 @@ class SubprocessOutputLimitExceeded(SubprocessError):
         super().__init__(f"Child {stream} exceeded its {limit:,}-byte limit")
 
 
-class SubprocessCleanupError(Exception):
-    """The child or its process tree could not be cleaned up after escalation."""
-
-
 @dataclass(slots=True)
 class OutputBudget:
     """Count raw bytes and retain only small diagnostic edges, even when streaming."""
@@ -273,10 +270,24 @@ class OwnedProcessTree:
         finally:
             if self._windows_job is not None and not self._stopped:
                 # Retry a failed job close even if the leader was reaped.
+                self._windows_job.close_after_failure()
+
+
+def _reap_and_close_pipes(process: Popen[bytes], process_tree: OwnedProcessTree) -> None:
+    """Attempt both closes even after a failed reap, preserving the first cleanup failure."""
+    close_error: BaseException | None = None
+    try:
+        process_tree.reap(process)
+    finally:
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
                 try:
-                    self._windows_job.close()
-                except OSError as exc:
-                    raise SubprocessCleanupError("could not close child process job") from exc
+                    stream.close()
+                except BaseException as exc:
+                    if close_error is None:
+                        close_error = exc
+    if close_error is not None:
+        raise SubprocessCleanupError("could not close child output pipe") from close_error
 
 
 def spawn_owned_process(
@@ -314,19 +325,13 @@ def spawn_owned_process(
         return process, process_tree
     except BaseException:
         if process is not None:
-            try:
-                if job is not None:
-                    # Assignment can fail before the job owns the leader.
-                    with suppress(BaseException):
-                        process.kill()
-                process_tree.reap(process)
-            finally:
-                for stream in (process.stdout, process.stderr):
-                    if stream is not None:
-                        with suppress(BaseException):
-                            stream.close()
+            if job is not None:
+                # Assignment can fail before the job owns the leader.
+                with suppress(BaseException):
+                    process.kill()
+            _reap_and_close_pipes(process, process_tree)
         elif job is not None:
-            job.close()
+            job.close_after_failure()
         raise
 
 
@@ -464,15 +469,7 @@ def run_subprocess(
         exc.stderr = stderr_budget.diagnostics()
         raise
     finally:
-        try:
-            process_tree.reap(process)
-        finally:
-            try:
-                if process.stdout is not None:
-                    process.stdout.close()
-            finally:
-                if process.stderr is not None:
-                    process.stderr.close()
+        _reap_and_close_pipes(process, process_tree)
 
     assert process.returncode is not None
     if process.returncode:

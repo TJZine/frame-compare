@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from frame_compare.utils.subproc_errors import SubprocessCleanupError
+
 
 class WindowsJob:
     """Own a Windows process tree even after its original leader exits."""
@@ -76,7 +78,7 @@ class WindowsJob:
             ):
                 raise ctypes.WinError(ctypes.get_last_error())
         except BaseException:
-            self.close()
+            self.close_after_failure()
             raise
 
     def assign(self, pid: int) -> None:
@@ -93,7 +95,16 @@ class WindowsJob:
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
             if not kernel32.CloseHandle(process_handle):
-                raise ctypes.WinError(ctypes.get_last_error())
+                raise SubprocessCleanupError("could not close child process handle") from (
+                    ctypes.WinError(ctypes.get_last_error())
+                )
+
+    def close_after_failure(self) -> None:
+        """Report a failed final close separately from the operation that triggered it."""
+        try:
+            self.close()
+        except OSError as exc:
+            raise SubprocessCleanupError("could not close child process job") from exc
 
     def close(self) -> None:
         import ctypes

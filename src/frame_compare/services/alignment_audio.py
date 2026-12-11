@@ -212,7 +212,7 @@ def _load_ffprobe_json(argv: list[str], *, operation: str) -> dict[str, object]:
         )
     except SubprocessCleanupError as exc:
         raise AudioAlignmentCleanupError(
-            f"could not reap ffprobe while {operation}",
+            f"ffprobe cleanup failed while {operation}",
             category="cleanup_failed",
             stage="audio_probe",
         ) from exc
@@ -440,7 +440,7 @@ def measure_selected_audio_duration(
         parser.finish()
     except SubprocessCleanupError as exc:
         raise AudioAlignmentCleanupError(
-            "could not reap the selected audio packet probe",
+            "selected audio packet probe cleanup failed",
             category="cleanup_failed",
             stage="audio_probe",
         ) from exc

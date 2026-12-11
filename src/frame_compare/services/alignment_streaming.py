@@ -13,6 +13,7 @@ from typing import BinaryIO, cast
 import numpy as np
 
 from frame_compare.services.alignment_evidence import AudioPairSide, CollectionFailureCategory
+from frame_compare.services.errors import AudioAlignmentCleanupError
 from frame_compare.utils.child_environment import (
     child_environment,
     diagnostic_secrets,
@@ -21,6 +22,7 @@ from frame_compare.utils.child_environment import (
 from frame_compare.utils.subproc import (
     OutputBudget,
     OwnedProcessTree,
+    SubprocessCleanupError,
     SubprocessOutputLimitExceeded,
     resolve_executable,
     spawn_owned_process,
@@ -437,7 +439,15 @@ class _ChildStream:
         self.stdout_budget = OutputBudget("stdout", self.limit_samples * _FLOAT32_BYTES)
 
     def spawn(self) -> None:
-        self.process, self.process_tree = _spawn_child(self.argv)
+        try:
+            self.process, self.process_tree = _spawn_child(self.argv)
+        except SubprocessCleanupError as exc:
+            raise AudioAlignmentCleanupError(
+                f"paired audio {self.name} child cleanup failed during startup",
+                category="cleanup_failed",
+                stage="collection",
+                role=self.name,
+            ) from exc
         self.stdout = cast(BinaryIO, self.process.stdout)
         self.stderr = cast(BinaryIO, self.process.stderr)
 

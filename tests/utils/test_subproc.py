@@ -448,6 +448,35 @@ def test_run_subprocess_streaming_consumes_all_bytes(
     assert streaming_children[0].poll() == 0
 
 
+@pytest.mark.parametrize("fail_reap", [False, True], ids=["close", "reap-and-close"])
+def test_capture_cleanup_preserves_first_failure_and_closes_both_pipes(
+    monkeypatch: pytest.MonkeyPatch, fail_reap: bool
+) -> None:
+    process = MagicMock()
+    process.stdout.fileno.side_effect = OSError("failed to set up capture")
+    close_error = OSError("failed to close stdout")
+    process.stdout.close.side_effect = close_error
+    process.stderr.close.side_effect = OSError("failed to close stderr")
+    tree = MagicMock()
+    reap_error = SubprocessCleanupError("failed to reap child")
+    if fail_reap:
+        tree.reap.side_effect = reap_error
+    monkeypatch.setattr(
+        subproc_module, "spawn_owned_process", MagicMock(return_value=(process, tree))
+    )
+
+    with pytest.raises(SubprocessCleanupError) as caught:
+        run_subprocess([sys.executable, "-V"])
+
+    if fail_reap:
+        assert caught.value is reap_error
+    else:
+        assert caught.value.__cause__ is close_error
+    tree.reap.assert_called_once_with(process)
+    process.stdout.close.assert_called_once_with()
+    process.stderr.close.assert_called_once_with()
+
+
 def test_run_subprocess_reports_failed_final_wait(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -998,6 +1027,35 @@ def test_windows_failed_assignment_stops_and_reaps_child(
     process.stdout.close.assert_called_once_with()
     process.stderr.close.assert_called_once_with()
     assert windows_kernel.CloseHandle.call_args_list == [call(456), call(789)]
+
+
+@pytest.mark.parametrize("failure", ["setup", "launch", "assignment-handle", "pipe"])
+def test_windows_failed_spawn_reports_unreleased_resources(
+    monkeypatch: pytest.MonkeyPatch, windows_kernel: MagicMock, failure: str
+) -> None:
+    process = MagicMock(pid=123)
+    launch = MagicMock(return_value=process)
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    if failure == "setup":
+        windows_kernel.SetInformationJobObject.return_value = False
+        windows_kernel.CloseHandle.return_value = False
+    elif failure == "launch":
+        launch.side_effect = OSError("launch failed")
+        windows_kernel.CloseHandle.return_value = False
+    elif failure == "assignment-handle":
+        windows_kernel.CloseHandle.side_effect = [False, True]
+    else:
+        windows_kernel.AssignProcessToJobObject.return_value = False
+        process.stdout.close.side_effect = OSError("pipe close failed")
+
+    with pytest.raises(SubprocessCleanupError):
+        subproc_module.spawn_owned_process(["example.exe"], env={}, capture_output=True)
+
+    assert windows_kernel.CloseHandle.call_args == call(789)
+    if failure in {"assignment-handle", "pipe"}:
+        process.wait.assert_called_once_with(timeout=1.0)
+        process.stdout.close.assert_called_once_with()
+        process.stderr.close.assert_called_once_with()
 
 
 def test_windows_reports_job_close_failure_after_reaping_leader(

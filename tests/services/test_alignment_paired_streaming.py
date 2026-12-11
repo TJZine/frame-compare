@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import os
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -34,6 +35,8 @@ from frame_compare.services.alignment_streaming import (
     paired_collection_timeout_seconds,
     paired_output_limit_samples,
 )
+from frame_compare.services.errors import AudioAlignmentCleanupError
+from frame_compare.utils.subproc import SubprocessCleanupError
 
 _FLOAT32_DTYPE = np.dtype("<f4")
 
@@ -623,6 +626,40 @@ def test_second_child_spawn_failure_still_cleans_the_first() -> None:
     assert failed.reference_cleanup.process_exited
     assert failed.reference_cleanup.termination_requested
     assert failed.comparison_cleanup.completed
+
+
+@pytest.mark.parametrize("side", ["reference", "comparison"])
+def test_spawn_cleanup_failure_is_fatal_and_reaps_started_peer(
+    monkeypatch: pytest.MonkeyPatch, side: str
+) -> None:
+    spawn = alignment_streaming.spawn_owned_process
+    started: list[subprocess.Popen[bytes]] = []
+    failure = SubprocessCleanupError("failed to clean up launch")
+
+    def fail_spawn(command: Sequence[str], **kwargs: Any) -> Any:
+        if side == "reference" or started:
+            raise failure
+        child, tree = spawn(command, **kwargs)
+        started.append(child)
+        return child, tree
+
+    monkeypatch.setattr(alignment_streaming, "spawn_owned_process", fail_spawn)
+    with pytest.raises(AudioAlignmentCleanupError) as caught:
+        collect_paired_audio_chunks(
+            _child_argv(delay_seconds=5),
+            _child_argv(),
+            **_paired_kwargs(_StrictAccumulator()),
+        )
+
+    assert caught.value.__cause__ is failure
+    assert caught.value.category == "cleanup_failed"
+    assert caught.value.stage == "collection"
+    assert caught.value.role == side
+    assert len(started) == (1 if side == "comparison" else 0)
+    for child in started:
+        assert child.poll() is not None
+        assert child.stdout is not None and child.stdout.closed
+        assert child.stderr is not None and child.stderr.closed
 
 
 def test_paired_collection_finishes_when_descendant_inherits_pipe(
