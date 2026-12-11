@@ -141,8 +141,10 @@ fi
 tmp_log="$(mktemp)"
 production_log="$(mktemp)"
 proof_dir=""
+media_fixture="$(mktemp -d "$PWD/.docker-proof-media.XXXXXX")"
 cleanup() {
   rm -f "$tmp_log" "$production_log"
+  rm -rf -- "$media_fixture"
   if [[ "$proof_dir" == generated/.docker-integration-proof.* && -d "$proof_dir" ]]; then
     rm -rf -- "$proof_dir"
   fi
@@ -158,7 +160,7 @@ if ! test_host_uid="$(id -u)" || ! test_host_gid="$(id -g)"; then
   echo "ERROR: unable to determine the invoking user's UID/GID for the Docker test run" >&2
   exit 2
 fi
-docker_cmd+=(--user "$test_host_uid:$test_host_gid")
+docker_cmd+=(--user "$test_host_uid:$test_host_gid" -v "$media_fixture:/proof-media")
 
 docker_env_args=(
   -e HOME=/tmp/framecompare-home
@@ -214,6 +216,19 @@ cleanup_runtime_proof() {
   fi
 }
 trap cleanup_runtime_proof EXIT
+
+# Prepare the production inputs here so the production container can mount them read-only.
+media_dir=/proof-media
+ffmpeg -hide_banner -loglevel error \
+  -f lavfi -i testsrc2=size=32x32:rate=2:duration=2 \
+  -frames:v 4 -c:v mpeg4 -pix_fmt yuv420p -y "$media_dir/reference.mp4"
+ffmpeg -hide_banner -loglevel error \
+  -f lavfi -i testsrc2=size=32x32:rate=2:duration=2 \
+  -vf hue=h=20 -frames:v 4 -c:v mpeg4 -pix_fmt yuv420p -y "$media_dir/comparison.mp4"
+
+for clip in "$media_dir"/*.mp4; do
+  printf 'legacy index\n' > "$clip.lwi"
+done
 
 frame-compare --help >/dev/null
 FRAME_COMPARE_PROOF_VERSION="$(frame-compare version)"
@@ -371,12 +386,13 @@ cleanup_workspace() {
 }
 trap cleanup_workspace EXIT
 
-media_dir="$workspace_dir/comparison_videos"
+media_dir=/proof-media
+if [[ -w "$media_dir" ]]; then echo "ERROR: production media is writable" >&2; exit 7; fi
 config_dir="$workspace_dir/config"
-mkdir -p "$media_dir" "$config_dir"
+mkdir -p "$config_dir"
 cat > "$config_dir/config.toml" <<CONFIG
 [paths]
-input_dir = "comparison_videos"
+input_dir = "$media_dir"
 generated_dir = "$generated_root"
 config_dir = "config"
 
@@ -408,13 +424,14 @@ enable = true
 auto_open = false
 CONFIG
 
-ffmpeg -hide_banner -loglevel error \
-  -f lavfi -i testsrc2=size=32x32:rate=2:duration=2 \
-  -frames:v 4 -c:v mpeg4 -pix_fmt yuv420p -y "$media_dir/reference.mp4"
-ffmpeg -hide_banner -loglevel error \
-  -f lavfi -i testsrc2=size=32x32:rate=2:duration=2 \
-  -vf hue=h=20 -frames:v 4 -c:v mpeg4 -pix_fmt yuv420p -y "$media_dir/comparison.mp4"
-
+snapshot_media() {
+  (cd "$media_dir" && shopt -s dotglob && stat -c '%n %y' -- * && sha256sum -- *)
+}
+for clip in reference.mp4 comparison.mp4; do
+  test -s "$media_dir/$clip" && test -s "$media_dir/$clip.lwi" || exit 7
+done
+initial_media="$(snapshot_media)"
+printf 'DOCKER_PROOF read_only_media=ok\n%s\n' "$initial_media"
 frame-compare run \
   --root "$workspace_dir" \
   --config "$config_dir/config.toml" \
@@ -470,6 +487,44 @@ if ! analysis_cache_path="$(
   echo "ERROR: no non-empty shared analysis cache found under $generated_root/cache/analysis" >&2
   exit 9
 fi
+# Observe the arguments at the native boundary while decoding from both CLI-built indexes.
+python - "$generated_root" "$media_dir" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from frame_compare.vs import source
+from frame_compare.vs.loader import DefaultVSLoader
+from frame_compare.vs.source_index_cache import ManagedSourceIndexCache
+
+cache = ManagedSourceIndexCache(Path(sys.argv[1]))
+loader = DefaultVSLoader(index_cache=cache)
+plugin = Mock(wraps=source._resolve_lwlibav_loader(loader.ensure_core()))
+
+def snapshot(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns
+
+for name in ("reference.mp4", "comparison.mp4"):
+    clip = Path(sys.argv[2]) / name
+    index = cache.validated_index(clip)
+    if index is None:
+        raise SystemExit(f"No managed index created for {clip}")
+    before = snapshot(index)
+    with patch.object(source, "_resolve_lwlibav_loader", return_value=plugin):
+        with loader.load(clip).clip.get_frame(0):
+            pass
+    plugin.LWLibavSource.assert_called_once()
+    args = plugin.LWLibavSource.call_args.kwargs
+    if args["cache"] != 0 or args["cachefile"] != str(index) or snapshot(index) != before:
+        raise SystemExit(f"Failed to reuse managed index for {clip}")
+    print(f"DOCKER_PROOF index_reuse=ok clip={name} cache=0 sha256={before[0]} mtime_ns={before[1]}")
+    plugin.reset_mock()
+PY
+if [[ "$(snapshot_media)" != "$initial_media" ]]; then
+  echo "ERROR: source media or legacy indexes changed" >&2
+  exit 9
+fi
 echo "DOCKER_PROOF application_run=ok"
 EOF
 )
@@ -478,7 +533,7 @@ container_proof_cmd="${container_proof_cmd//PROOF_NAME/$proof_name}"
 if ! env \
   FRAME_COMPARE_HOST_UID="$host_uid" \
   FRAME_COMPARE_HOST_GID="$host_gid" \
-  docker compose run --rm --entrypoint /bin/bash frame-compare-run -lc "$container_proof_cmd" \
+  docker compose run --rm -v "$media_fixture:/proof-media:ro" --entrypoint /bin/bash frame-compare-run -lc "$container_proof_cmd" \
     | tee "$production_log"; then
   echo "ERROR: generated-data bind-mount proof failed" >&2
   exit 5
