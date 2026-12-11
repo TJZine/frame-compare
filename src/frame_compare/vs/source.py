@@ -66,10 +66,13 @@ def load_source(
     *,
     decoder_options: LWLibavSourceOptions | None = None,
     index_cache: ManagedSourceIndexCache | None = None,
+    required_index: Path | None = None,
     scan_frame_geometry: bool = False,
     abort_check: Callable[[], None] = raise_if_cancelling,
 ) -> SourceInfo:
     """Load video source with automatic format detection.
+
+    A required index must reopen under the cache lease without any indexing fallback.
 
     Raises:
         PluginNotFoundError: If the L-SMASH Works plugin is unavailable (FC-2003).
@@ -107,6 +110,7 @@ def load_source(
             loader_kwargs=loader_kwargs,
             admission=admission,
             index_cache=index_cache,
+            required_index=required_index,
             scan_frame_geometry=scan_frame_geometry,
             abort_check=abort_check,
         )
@@ -152,6 +156,7 @@ def _load_lwlibav_source(
     loader_kwargs: dict[str, int | str],
     admission: SourceAdmission,
     index_cache: ManagedSourceIndexCache | None,
+    required_index: Path | None,
     scan_frame_geometry: bool,
     abort_check: Callable[[], None],
 ) -> vs.VideoNode:
@@ -160,6 +165,21 @@ def _load_lwlibav_source(
         if source.suffix.lower() == ".lwi":
             raise SourceLoadError(path, "an L-SMASH index cannot be used as source media")
         return loader.LWLibavSource(str(source), cache=cache, cachefile=str(index), **loader_kwargs)
+
+    if required_index is not None:
+        if index_cache is None:
+            raise SourceLoadError(path, "a required index needs its managed source index cache")
+        clip = index_cache.try_open_validated(
+            path,
+            required_index,
+            open_source,
+            admission=admission,
+            scan_frame_geometry=scan_frame_geometry,
+            abort_check=abort_check,
+        )
+        if clip is None:
+            raise SourceLoadError(path, "could not reopen the required managed source index")
+        return clip
 
     if index_cache is not None:
         clip = index_cache.try_load(

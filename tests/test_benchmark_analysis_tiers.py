@@ -821,15 +821,42 @@ def test_main_rejects_legacy_indexes_for_warm_requirement(
         )
 
 
+@pytest.mark.parametrize(
+    "failure",
+    ["corrupt", "removed", "missing-scan", "stale-probe", "unavailable-probe", "rejected"],
+)
 def test_main_rejects_unusable_owned_index(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    failure: str,
 ) -> None:
     script = _load_script()
     video = tmp_path / "clip.mkv"
     video.write_bytes(b"video")
     index = _seed_index(script, tmp_path, video)
-    index.write_bytes(b"corrupt index")
+    config = get_default_config()
+    if failure == "corrupt":
+        index.write_bytes(b"corrupt index")
+    elif failure == "removed":
+        discover = script.ManagedSourceIndexCache.validated_index
+
+        def remove_after_discovery(*args: object, **kwargs: object) -> Path:
+            hint = discover(*args, **kwargs)
+            assert hint == index
+            index.unlink()
+            return index
+
+        monkeypatch.setattr(
+            script.ManagedSourceIndexCache, "validated_index", remove_after_discovery
+        )
+    elif failure == "missing-scan":
+        config.sources.scan_frame_geometry = True
+    token = {"stale-probe": "b" * 64, "unavailable-probe": None}.get(failure, "a" * 64)
+    decoder = _mock_warm_decoder(monkeypatch, token)
+    if failure == "rejected":
+        decoder.side_effect = RuntimeError("decoder rejected the index")
+    trials = Mock()
+    monkeypatch.setattr(script, "_run_benchmark", trials)
     config_path = tmp_path / "config.toml"
     config_path.write_text("", encoding="utf-8")
     source = script.BenchmarkAnalysisSource(
@@ -849,9 +876,9 @@ def test_main_rejects_unusable_owned_index(
         source_fps=Fraction(24),
     )
 
-    monkeypatch.setattr(script, "load_config", lambda _path: get_default_config())
+    monkeypatch.setattr(script, "load_config", lambda _path: config)
     monkeypatch.setattr(script, "_resolve_benchmark_analysis_source", lambda **_kwargs: source)
-    with pytest.raises(SystemExit, match="warm source index was required"):
+    with pytest.raises(SystemExit, match="warm source index"):
         script.main(
             [
                 "--root",
@@ -868,6 +895,14 @@ def test_main_rejects_unusable_owned_index(
                 str(video),
             ]
         )
+
+    trials.assert_not_called()
+    if failure == "rejected":
+        decoder.assert_called_once()
+        assert decoder.call_args.kwargs["cache"] == 0
+        assert decoder.call_args.kwargs["cachefile"] == str(index)
+    else:
+        decoder.assert_not_called()
 
 
 def test_nondefault_domain_requires_explicit_selection_token(tmp_path: Path) -> None:
@@ -987,7 +1022,7 @@ def test_main_writes_expected_production_report(
     captured: dict[str, object] = {}
     monkeypatch.setattr(script, "load_config", lambda _path: config)
     monkeypatch.setattr(script, "_resolve_benchmark_analysis_source", lambda **_kwargs: source)
-    monkeypatch.setattr(script.DefaultVSLoader, "load", lambda _self, _path: None)
+    decoder = _mock_warm_decoder(monkeypatch, "a" * 64)
 
     def run_benchmark(**kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
         captured.update(kwargs)
@@ -1025,6 +1060,9 @@ def test_main_writes_expected_production_report(
     )
 
     assert result == 0
+    decoder.assert_called_once()
+    assert decoder.call_args.kwargs["cache"] == 0
+    assert decoder.call_args.kwargs["cachefile"] == str(expected_index)
     assert captured["reference_fps"] == Fraction(24)
     assert captured["metric_frame_range"] == MetricFrameRange(100, 9, 29)
     assert cast(dict[str, object], captured["probe_window"])["window_start"] == 9
@@ -1052,6 +1090,23 @@ def test_main_writes_expected_production_report(
     assert "quality_category_pool_retention" in comparison
     assert comparison["timing_comparison"]["speedup"] == pytest.approx(2.0)
     assert capsys.readouterr().out.strip() == output.as_posix()
+
+
+def _mock_warm_decoder(monkeypatch: pytest.MonkeyPatch, token: str | None) -> Mock:
+    admission = Mock(spec=source_admission.SourceAdmission, geometry_probe_token=token)
+    monkeypatch.setattr("frame_compare.vs.source.admit_source", lambda *_args, **_kwargs: admission)
+    clip = SimpleNamespace(
+        width=1280,
+        height=720,
+        num_frames=100,
+        fps=Fraction(24),
+        format=None,
+        get_frame=lambda _n: SimpleNamespace(props={"_Transfer": 1}),
+    )
+    decoder = Mock(return_value=clip)
+    core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=decoder))
+    monkeypatch.setattr("frame_compare.vs.loader.ensure_vs_environment", lambda: core)
+    return decoder
 
 
 def _seed_index(script: ModuleType, root: Path, media: Path) -> Path:

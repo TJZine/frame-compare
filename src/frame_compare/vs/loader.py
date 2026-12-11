@@ -38,9 +38,11 @@ class DefaultVSLoader:
         *,
         index_cache: ManagedSourceIndexCache | None = None,
         scan_frame_geometry: bool = False,
+        required_index: Path | None = None,
     ) -> None:
         self._memory_limit_mb = memory_limit_mb
         self._index_cache = index_cache
+        self._required_index = required_index
         self.scan_frame_geometry = scan_frame_geometry
         self._core: vs.Core | None = None
 
@@ -59,6 +61,7 @@ class DefaultVSLoader:
             path,
             core,
             index_cache=self._index_cache,
+            required_index=self._required_index,
             scan_frame_geometry=self.scan_frame_geometry,
             abort_check=abort_check,
         )

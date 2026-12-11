@@ -186,18 +186,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     index_cache = ManagedSourceIndexCache(workspace.generated_root)
+    scan_frame_geometry = config.sources.scan_frame_geometry
+    indexes = {
+        path: index_cache.validated_index(path, scan_frame_geometry=scan_frame_geometry)
+        for path in analysis_source.ordered_paths
+    }
+    source_indexes = _source_index_facts(indexes)
+    required_index = indexes[analysis_source.path] if args.require_warm_source_index else None
+    if args.require_warm_source_index and required_index is None:
+        raise SystemExit(
+            "A warm source index was required but no Frame Compare-owned, "
+            "runtime-versioned L-SMASH-Works index passed validation for "
+            f"{analysis_source.path.as_posix()}"
+        )
     vs_loader = DefaultVSLoader(
-        memory_limit_mb=config.runtime.memory_limit_mb, index_cache=index_cache
+        memory_limit_mb=config.runtime.memory_limit_mb,
+        index_cache=index_cache,
+        scan_frame_geometry=scan_frame_geometry,
+        required_index=required_index,
     )
-    source_indexes = _source_index_facts(analysis_source.ordered_paths, index_cache)
-    selected_index = source_indexes[analysis_source.path.as_posix()]
-    if args.require_warm_source_index:
-        if not selected_index["detected"]:
-            raise SystemExit(
-                "A warm source index was required but no Frame Compare-owned, "
-                "runtime-versioned L-SMASH-Works index passed validation for "
-                f"{analysis_source.path.as_posix()}"
-            )
+    if required_index is not None:
         try:
             vs_loader.load(analysis_source.path)
         except SourceLoadError as error:
@@ -1085,17 +1093,20 @@ def _small_text_command(argv: Sequence[str], stdout_limit: int) -> str | None:
     return output.decode() if len(output) <= stdout_limit else None
 
 
-def _source_index_facts(
-    paths: Sequence[Path], index_cache: ManagedSourceIndexCache
-) -> dict[str, JsonObject]:
+def _source_index_facts(indexes: Mapping[Path, Path | None]) -> dict[str, JsonObject]:
     facts: dict[str, JsonObject] = {}
-    for path in paths:
-        index = index_cache.validated_index(path)
+    for path, index in indexes.items():
+        try:
+            sizes = [index.stat().st_size] if index is not None else []
+        except OSError:
+            # Discovery releases the lease. An index may disappear before reporting.
+            index = None
+            sizes = []
         facts[path.as_posix()] = {
             "detected": index is not None,
             "expected_path": index.as_posix() if index is not None else None,
             "paths": [index.as_posix()] if index is not None else [],
-            "sizes_bytes": [index.stat().st_size] if index is not None else [],
+            "sizes_bytes": sizes,
         }
     return facts
 

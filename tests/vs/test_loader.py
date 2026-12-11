@@ -27,6 +27,7 @@ def test_default_vs_loader_load_calls_load_source(tmp_path: Path) -> None:
             path,
             mock_core,
             index_cache=cache,
+            required_index=None,
             scan_frame_geometry=True,
             abort_check=raise_if_cancelling,
         )
