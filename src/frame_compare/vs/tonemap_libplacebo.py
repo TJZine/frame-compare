@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import structlog
 
 from frame_compare.config.schema import ToneCurve
 from frame_compare.utils.cancellation import raise_if_cancelling
+from frame_compare.vs import tonemap_runtime
 from frame_compare.vs.errors import TonemapError
 from frame_compare.vs.props import detect_hdr
 from frame_compare.vs.tonemap_conversion import (
@@ -15,11 +16,20 @@ from frame_compare.vs.tonemap_conversion import (
     apply_post_processing,
     convert_non_rgb_with_matrix_hint,
     deduce_src_csp_hint,
+    libplacebo_output_to_srgb,
     normalize_rgb_props,
+    reject_limited_rgb,
     resolve_hdr_tonemap_inputs,
+    resolve_source_peak,
     validate_target_nits,
 )
-from frame_compare.vs.types import HDRMetadata, TonemapSettings
+from frame_compare.vs.types import (
+    AppliedTonemap,
+    HDRMetadata,
+    LibplaceboTonemap,
+    TonemapResult,
+    TonemapSettings,
+)
 
 if TYPE_CHECKING:
     import vapoursynth as vs
@@ -37,6 +47,7 @@ def convert_for_libplacebo(clip: vs.VideoNode, inputs: HdrTonemapInputs) -> vs.V
     import vapoursynth as vs
 
     try:
+        reject_limited_rgb(clip, inputs.props)
         if clip.format.bits_per_sample == 16 and clip.format.color_family == vs.RGB:
             return clip
         if clip.format.color_family == vs.RGB:
@@ -54,6 +65,8 @@ def convert_for_libplacebo(clip: vs.VideoNode, inputs: HdrTonemapInputs) -> vs.V
             props=props,
             detected_is_hdr=detected_is_hdr,
         )
+    except TonemapError:
+        raise
     except Exception as e:
         raise TonemapError(reason=f"Failed to convert to RGB48: {e}") from e
 
@@ -64,10 +77,7 @@ def build_libplacebo_tonemap_kwargs(
     target_nits: int,
     inputs: HdrTonemapInputs,
 ) -> dict[str, object]:
-    src_max = settings.source_peak
-    if src_max is None:
-        metadata = inputs.hdr_metadata
-        src_max = metadata.max_cll if metadata and metadata.max_cll else 1000
+    src_max = resolve_source_peak(settings, inputs.hdr_metadata).nits
 
     src_csp = deduce_src_csp_hint(inputs.transfer, inputs.primaries)
     tm_kwargs: dict[str, object] = {
@@ -75,9 +85,9 @@ def build_libplacebo_tonemap_kwargs(
         "dst_max": target_nits,
         "tone_mapping_function_s": TONE_CURVE_STRING_MAP[settings.tone_curve],
         "tone_mapping_param": settings.knee_offset,
-        # SDR output targeting BT.709 (legacy default).
+        # SDR output targeting BT.709.
         "dst_csp": 0,
-        "dst_prim": 1,
+        "dst_prim": 3,
         "dst_min": settings.dst_min_nits,
         "dynamic_peak_detection": int(settings.dynamic_peak_detection),
         "smoothing_period": settings.smoothing_period,
@@ -112,7 +122,10 @@ def apply_libplacebo(
     settings: TonemapSettings,
     core: vs.Core,
     hdr_metadata: HDRMetadata | None = None,
-) -> vs.VideoNode | None:
+    *,
+    still_image: bool = False,
+    verified_identity: tonemap_runtime.LibplaceboPluginIdentity | None = None,
+) -> TonemapResult:
     """Apply tonemapping using libplacebo."""
     import vapoursynth as vs
 
@@ -127,33 +140,131 @@ def apply_libplacebo(
     inputs = resolve_hdr_tonemap_inputs(clip, hdr_metadata)
     clip = convert_for_libplacebo(clip, inputs)
 
+    source_peak = resolve_source_peak(settings, inputs.hdr_metadata)
+    if not settings.dynamic_peak_detection and source_peak.origin == "default":
+        log.warning(
+            "fast_tonemap_no_usable_max_cll_using_default",
+            message=(
+                f"No usable MaxCLL was available. Using the default {source_peak.nits}-nit input hint."
+            ),
+            source_peak_nits=source_peak.nits,
+        )
+
     try:
         clip = normalize_rgb_props(clip, transfer=inputs.transfer, primaries=inputs.primaries)
     except Exception as e:
         raise TonemapError(reason=f"Failed to normalize RGB props for tonemap: {e}") from e
 
+    tm_kwargs = build_libplacebo_tonemap_kwargs(
+        settings=settings,
+        target_nits=target_nits,
+        inputs=inputs,
+    )
+    raise_if_cancelling()
     try:
-        tm_kwargs = build_libplacebo_tonemap_kwargs(
-            settings=settings,
-            target_nits=target_nits,
-            inputs=inputs,
+        clip = (
+            _still_frame_tonemap(clip, core, tm_kwargs, verified_identity=verified_identity)
+            if still_image and settings.dynamic_peak_detection
+            else core.placebo.Tonemap(clip, **tm_kwargs)
         )
-        raise_if_cancelling()
-        clip = core.placebo.Tonemap(clip, **tm_kwargs)  # type: ignore[misc]
     except TypeError as e:
         raise TonemapError(reason=f"Invalid libplacebo Tonemap arguments: {e}") from e
     except Exception as e:
+        raise_if_cancelling()
         if isinstance(e, TonemapError | AttributeError | KeyError | AssertionError):
             raise
-        log.warning(
-            "libplacebo_tonemap_runtime_failure_falling_back",
-            error=f"{type(e).__name__}: {e}",
-        )
-        return None
+        raise TonemapError(reason=f"libplacebo Tonemap failed: {e}") from e
 
     raise_if_cancelling()
     clip = clip.resize.Point(format=vs.RGBS)
 
     clip = apply_post_processing(clip, settings)
+    clip = libplacebo_output_to_srgb(clip, black_nits=settings.dst_min_nits, white_nits=target_nits)
     raise_if_cancelling()
-    return clip.std.SetFrameProps(_Tonemapped=1, _FrameCompareExpandRange=1)
+    return TonemapResult(
+        clip,
+        AppliedTonemap(
+            settings,
+            LibplaceboTonemap(
+                settings.tone_curve,
+                settings,
+                source_peak,
+                frame_policy=(
+                    "shared_stateless"
+                    if still_image and not settings.dynamic_peak_detection
+                    else "independent_frames"
+                    if still_image
+                    else "sequence"
+                ),
+            ),
+        ),
+    )
+
+
+def _still_frame_tonemap(
+    clip: vs.VideoNode,
+    core: vs.Core,
+    kwargs: dict[str, object],
+    *,
+    verified_identity: tonemap_runtime.LibplaceboPluginIdentity | None,
+) -> vs.VideoNode:
+    """Use verified experimental reuse only for its admitted native input class."""
+    if tonemap_runtime.experimental_native_stills_enabled():
+        import vapoursynth as vs
+
+        fmt = cast("vs.VideoFormat | None", clip.format)
+        admitted = (
+            fmt is not None
+            and clip.width > 0
+            and clip.height > 0
+            and fmt.id == vs.RGB48
+            and fmt.color_family == vs.RGB
+            and fmt.sample_type == vs.INTEGER
+            and fmt.bits_per_sample == 16
+            and fmt.num_planes == 3
+            and fmt.subsampling_w == 0
+            and fmt.subsampling_h == 0
+            and kwargs.get("src_csp") == 1
+            and kwargs.get("dst_csp") == 0
+            and "dovi_el" not in kwargs
+        )
+        if (
+            admitted
+            and verified_identity is not None
+            and verified_identity == tonemap_runtime.experimental_native_still_plugin(core)
+        ):
+            log.debug(
+                "native_still_backend_selected",
+                backend="experimental_independent",
+                plugin_path=verified_identity.path,
+                plugin_sha256=verified_identity.sha256,
+            )
+            return core.placebo.Tonemap(clip, **kwargs, independent=1)
+        log.debug(
+            "native_still_backend_selected",
+            backend="fresh_per_frame",
+            reason="capability_unverified" if admitted else "unsupported_input",
+        )
+    return _independent_frame_tonemap(clip, core, kwargs)
+
+
+def _independent_frame_tonemap(
+    clip: vs.VideoNode, core: vs.Core, kwargs: dict[str, object]
+) -> vs.VideoNode:
+    """Give each original frame its own native peak-detector/renderer state.
+
+    Zero smoothing alone still retains epsilon-sized history in the native
+    detector. Each mapper here sees only one source frame, even for helper reads,
+    out-of-order requests and cache eviction. Loop AFTER Tonemap so the mapper
+    always receives local frame zero. FrameEval owns transient node lifetimes;
+    there is no Python cache retaining a renderer per screenshot.
+    """
+    # Admit the backend eagerly so the first constructor failure is reported by the mapper.
+    first = core.placebo.Tonemap(clip[0], **kwargs).std.Loop(times=clip.num_frames)
+
+    def evaluate(n: int) -> vs.VideoNode:
+        if n == 0:
+            return first
+        return core.placebo.Tonemap(clip[n], **kwargs).std.Loop(times=clip.num_frames)
+
+    return core.std.FrameEval(first, eval=evaluate, clip_src=[clip])

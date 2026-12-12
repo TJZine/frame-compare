@@ -55,24 +55,32 @@ def _movie_result(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "filename",
+    ("filename", "year_tolerance", "expected_id"),
     [
-        "The.VVitch.A.New-England.Folktale.2015.2160p.mkv",
-        "The.Witch.2015.2160p.UHD.BDRip.DV.HDR10.x265.mkv",
+        ("The.VVexmoor.A.Fen-Country.Folktale.2015.2160p.mkv", 2, 815002),
+        ("The.Wexmoor.2015.2160p.UHD.BDRip.DV.HDR10.x265.mkv", 2, 815002),
+        ("The.Wexmoor.2015.2160p.UHD.BDRip.DV.HDR10.x265.mkv", 0, 815001),
     ],
 )
-async def test_resolve_metadata_vvitch_alias(
-    async_client_factory: AsyncClientFactory, filename: str
+async def test_resolve_metadata_word_initial_vv_alias(
+    async_client_factory: AsyncClientFactory,
+    filename: str,
+    year_tolerance: int,
+    expected_id: int,
 ) -> None:
+    alias_requests: list[str] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if path.endswith("/alternative_titles"):
+            alias_requests.append(path)
         if path.endswith("/search/multi"):
             return httpx.Response(
                 200,
                 json={
                     "results": [
-                        _movie_result(526667, "The Witch", "2015-01-23", popularity=35.0),
-                        _movie_result(310131, "The Witch", "2016-02-19", popularity=30.0),
+                        _movie_result(815001, "The Wexmoor", "2015-03-06", popularity=35.0),
+                        _movie_result(815002, "The Wexmoor", "2016-04-15", popularity=30.0),
                     ]
                 },
             )
@@ -82,16 +90,16 @@ async def test_resolve_metadata_vvitch_alias(
                 json={
                     "results": [
                         _movie_result(
-                            526667,
-                            "The Witch",
-                            "2015-01-23",
+                            815001,
+                            "The Wexmoor",
+                            "2015-03-06",
                             media_type=None,
                             popularity=35.0,
                         ),
                         _movie_result(
-                            310131,
-                            "The Witch",
-                            "2016-02-19",
+                            815002,
+                            "The Wexmoor",
+                            "2016-04-15",
                             media_type=None,
                             popularity=30.0,
                         ),
@@ -100,16 +108,16 @@ async def test_resolve_metadata_vvitch_alias(
             )
         if path.endswith("/search/tv"):
             return httpx.Response(200, json={"results": []})
-        if path.endswith("/movie/310131/alternative_titles"):
+        if path.endswith("/movie/815002/alternative_titles"):
             return httpx.Response(
                 200,
-                json={"titles": [{"title": "The VVitch: A New-England Folktale"}]},
+                json={"titles": [{"title": "The VVexmoor: A Fen-Country Folktale"}]},
             )
-        if path.endswith("/movie/526667/alternative_titles"):
-            return httpx.Response(200, json={"titles": [{"title": "The Witch"}]})
+        if path.endswith("/movie/815001/alternative_titles"):
+            return httpx.Response(200, json={"titles": [{"title": "The Wexmoor"}]})
         return httpx.Response(200, json={"results": []})
 
-    config = MetadataConfig(api_key="a" * 32)
+    config = MetadataConfig(api_key="a" * 32, year_tolerance=year_tolerance)
     async with async_client_factory(httpx.MockTransport(handler)) as client:
         result = await resolve_metadata(
             [filename],
@@ -118,7 +126,47 @@ async def test_resolve_metadata_vvitch_alias(
         )
 
     assert result is not None
-    assert result.tmdb_id == 310131
+    assert result.tmdb_id == expected_id
+    assert ("/3/movie/815002/alternative_titles" in alias_requests) is (year_tolerance > 0)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("known_year_endpoint", ["multi", "movie"])
+async def test_conflicting_year_excludes_movie_even_when_another_endpoint_omits_date(
+    async_client_factory: AsyncClientFactory, known_year_endpoint: str
+) -> None:
+    alias_requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/alternative_titles"):
+            alias_requests.append(path)
+            titles = [{"title": "The Wexmoor Chronicle"}] if "/movie/1/" in path else []
+            return httpx.Response(200, json={"titles": titles})
+        endpoint = path.rsplit("/", 1)[-1]
+        if endpoint == "tv":
+            return httpx.Response(200, json={"results": []})
+        assert endpoint in {"multi", "movie"}, path
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    _movie_result(
+                        1, "The Wexmoor", "2016-01-01" if endpoint == known_year_endpoint else ""
+                    ),
+                    _movie_result(2, "The Wexmoor", "2015-01-01"),
+                ]
+            },
+        )
+
+    parsed = ParsedMetadata(title="The Wexmoor", year=2015)
+    config = MetadataConfig(api_key="a" * 32, year_tolerance=0)
+    async with async_client_factory(httpx.MockTransport(handler)) as client:
+        outcome = await resolve_tmdb_match(parsed, config, client)
+
+    assert outcome.selected is not None and outcome.selected.tmdb_id == 2
+    assert [candidate.tmdb_id for candidate in outcome.candidates] == [2]
+    assert alias_requests == ["/3/movie/2/alternative_titles"]
 
 
 @pytest.mark.anyio
@@ -157,8 +205,8 @@ async def test_resolve_metadata_returns_none_for_ambiguous_unattended_match(
                 200,
                 json={
                     "results": [
-                        _movie_result(10, "The Witch", "2015-01-01", popularity=20.0),
-                        _movie_result(11, "The Witch", "2016-01-01", popularity=19.0),
+                        _movie_result(10, "The Wexmoor", "2015-01-01", popularity=20.0),
+                        _movie_result(11, "The Wexmoor", "2016-01-01", popularity=19.0),
                     ]
                 },
             )
@@ -167,20 +215,20 @@ async def test_resolve_metadata_returns_none_for_ambiguous_unattended_match(
                 200,
                 json={
                     "results": [
-                        _movie_result(10, "The Witch", "2015-01-01", media_type=None),
-                        _movie_result(11, "The Witch", "2016-01-01", media_type=None),
+                        _movie_result(10, "The Wexmoor", "2015-01-01", media_type=None),
+                        _movie_result(11, "The Wexmoor", "2016-01-01", media_type=None),
                     ]
                 },
             )
         if path.endswith("/search/tv"):
             return httpx.Response(200, json={"results": []})
         if path.endswith("/alternative_titles"):
-            return httpx.Response(200, json={"titles": [{"title": "The Witch"}]})
+            return httpx.Response(200, json={"titles": [{"title": "The Wexmoor"}]})
         return httpx.Response(200, json={"results": []})
 
     config = MetadataConfig(api_key="a" * 32)
     async with async_client_factory(httpx.MockTransport(handler)) as client:
-        result = await resolve_metadata(["The.Witch.2015.mkv"], config, client)
+        result = await resolve_metadata(["The.Wexmoor.2015.mkv"], config, client)
 
     assert result is None
 
@@ -230,8 +278,8 @@ async def test_resolve_tmdb_match_returns_ranked_candidates_when_unresolved(
                 200,
                 json={
                     "results": [
-                        _movie_result(10, "The Witch", "2015-01-01", popularity=20.0),
-                        _movie_result(11, "The Witch", "2016-01-01", popularity=19.0),
+                        _movie_result(10, "The Wexmoor", "2015-01-01", popularity=20.0),
+                        _movie_result(11, "The Wexmoor", "2016-01-01", popularity=19.0),
                     ]
                 },
             )
@@ -240,19 +288,19 @@ async def test_resolve_tmdb_match_returns_ranked_candidates_when_unresolved(
                 200,
                 json={
                     "results": [
-                        _movie_result(10, "The Witch", "2015-01-01", media_type=None),
-                        _movie_result(11, "The Witch", "2016-01-01", media_type=None),
+                        _movie_result(10, "The Wexmoor", "2015-01-01", media_type=None),
+                        _movie_result(11, "The Wexmoor", "2016-01-01", media_type=None),
                     ]
                 },
             )
         if path.endswith("/search/tv"):
             return httpx.Response(200, json={"results": []})
         if path.endswith("/alternative_titles"):
-            return httpx.Response(200, json={"titles": [{"title": "The Witch"}]})
+            return httpx.Response(200, json={"titles": [{"title": "The Wexmoor"}]})
         return httpx.Response(200, json={"results": []})
 
     config = MetadataConfig(api_key="a" * 32)
-    parsed = ParsedMetadata(title="The Witch", year=2015)
+    parsed = ParsedMetadata(title="The Wexmoor", year=2015)
     async with async_client_factory(httpx.MockTransport(handler)) as client:
         outcome = await resolve_tmdb_match(parsed, config, client)
 
@@ -352,7 +400,7 @@ async def test_resolve_tmdb_match_searches_variants_with_bounded_concurrency(
         return httpx.Response(200, json={"results": []})
 
     config = MetadataConfig(api_key="a" * 32)
-    parsed = ParsedMetadata(title="The VVitch IV: Chapter 2", year=2024)
+    parsed = ParsedMetadata(title="The VVexmoor IV: Chapter 2", year=2024)
     async with async_client_factory(httpx.MockTransport(handler)) as client:
         outcome = await resolve_tmdb_match(parsed, config, client)
 

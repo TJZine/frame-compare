@@ -1,8 +1,6 @@
-"""Analysis module data types."""
-
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -11,18 +9,17 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-CacheLoadReason = Literal["not_found", "corrupted", "version_mismatch", "mismatched_inputs"]
+CacheLoadReason = Literal["not_found", "corrupted", "mismatched_inputs"]
 ActiveRectSource = Literal[
     "explicit",
-    "metadata",
     "dimension-derived",
     "aspect-ratio-derived",
     "content-derived",
     "full-frame",
 ]
 ActiveRectDetectionMode = Literal["provided", "dimension", "aspect_ratio", "auto"]
-ActiveRectAlgorithmId = Literal["active_rect_resolution_v2"]
-type SelectionDetailsByFrame = dict[int, SelectionDetail]
+ActiveRectAlgorithmId = Literal["active_rect_resolution_v3"]
+type SelectionCategory = Literal["user", "quantile_dark", "quantile_bright", "motion", "random"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,20 +30,15 @@ class ClipIdentity:
         path: Original input path
         size: File size in bytes
         mtime: Modification time
-        sha1: Legacy optional serialized diagnostic. Current analysis key generation
-            neither populates nor consults this field.
     """
 
     path: str
     size: int
     mtime: float
-    sha1: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class MetricActiveRect:
-    """Analysis-owned active image rectangle in source-frame coordinates."""
-
     x: int
     y: int
     width: int
@@ -55,8 +47,6 @@ class MetricActiveRect:
 
 @dataclass(frozen=True, slots=True)
 class MetricFrameRange:
-    """Contiguous eligible source-frame domain represented by a metric set."""
-
     source_frame_count: int
     start: int
     end_exclusive: int
@@ -76,15 +66,13 @@ class MetricFrameRange:
 
 @dataclass(frozen=True, slots=True)
 class MetricCacheRequest:
-    """Complete requested identity for metric-array cache lookup and validation."""
-
     analysis_source_path: Path | None
     metric_frame_range: MetricFrameRange | None = None
     effective_fps: Fraction | None = None
     metric_active_rect: MetricActiveRect | None = None
     active_rect_source: ActiveRectSource = "full-frame"
     active_rect_detection_mode: ActiveRectDetectionMode = "aspect_ratio"
-    active_rect_algorithm_id: ActiveRectAlgorithmId = "active_rect_resolution_v2"
+    active_rect_algorithm_id: ActiveRectAlgorithmId = "active_rect_resolution_v3"
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +81,7 @@ class MetricsMetadata:
 
     Fields:
         frame_count: Number of stored metric samples
-        fps: Source video framerate
+        fps: Effective framerate (configured override when present, otherwise source FPS)
         config_fingerprint: Hash of analysis configuration
         clips: List of clip identities involved (usually just one)
         source_frame_count: Original analysis source frame count
@@ -108,7 +96,6 @@ class MetricsMetadata:
         active_rect_source: Provenance for the metric active rectangle
         active_rect_detection_mode: Active-rect detection mode used by preparation
         active_rect_algorithm_id: Resolver algorithm ID used by preparation
-        version: Cache schema version
     """
 
     frame_count: int
@@ -126,11 +113,9 @@ class MetricsMetadata:
     metric_active_rect: MetricActiveRect | None = None
     active_rect_source: ActiveRectSource = "full-frame"
     active_rect_detection_mode: ActiveRectDetectionMode = "aspect_ratio"
-    active_rect_algorithm_id: ActiveRectAlgorithmId = "active_rect_resolution_v2"
-    version: int = 8
+    active_rect_algorithm_id: ActiveRectAlgorithmId = "active_rect_resolution_v3"
 
     def __post_init__(self) -> None:
-        """Normalize legacy in-memory constructors to a full-source metric domain."""
         if self.source_frame_count == -1:
             object.__setattr__(self, "source_frame_count", self.frame_count)
         if self.metric_source_end_exclusive == -1:
@@ -163,7 +148,6 @@ class FrameMetrics:
     sampled_source_frames: Sequence[int] | None = None
 
     def __post_init__(self) -> None:
-        """Validate dense and sparse metric domains at their shared boundary."""
         if (
             len(self.luminance) != self.metadata.frame_count
             or len(self.motion) != self.metadata.frame_count
@@ -196,11 +180,9 @@ class FrameMetrics:
 
     @property
     def eligible_frame_count(self) -> int:
-        """Return the complete contiguous selection domain represented by the metrics."""
         return self.metadata.metric_source_end_exclusive - self.metadata.metric_source_start
 
     def source_frames(self) -> range | Sequence[int]:
-        """Map each metric entry to its absolute analysis-source frame."""
         if self.sampled_source_frames is not None:
             return self.sampled_source_frames
         return range(
@@ -211,71 +193,57 @@ class FrameMetrics:
 
 @dataclass(frozen=True, slots=True)
 class MetricsAcquisition:
-    """Metrics and the disposition of the acquisition that supplied them."""
-
     metrics: FrameMetrics
     disposition: Literal["hit", "computed"]
 
 
 @dataclass(frozen=True, slots=True)
 class SelectionBreakdown:
-    """Breakdown of which frames were selected by which criteria.
+    """Disjoint category buckets in one frame coordinate system."""
 
-    Fields:
-        user: Explicit user-selected frames
-        quantile_dark: Frames selected for lowest luminance
-        quantile_bright: Frames selected for highest luminance
-        motion: Frames selected for scene changes/motion
-        random: Frames selected for uniform distribution
-    """
+    user: tuple[int, ...] = ()
+    quantile_dark: tuple[int, ...] = ()
+    quantile_bright: tuple[int, ...] = ()
+    motion: tuple[int, ...] = ()
+    random: tuple[int, ...] = ()
 
-    user: Sequence[int] = field(default_factory=list[int])
-    quantile_dark: Sequence[int] = field(default_factory=list[int])
-    quantile_bright: Sequence[int] = field(default_factory=list[int])
-    motion: Sequence[int] = field(default_factory=list[int])
-    random: Sequence[int] = field(default_factory=list[int])
+    def categories(self) -> tuple[tuple[SelectionCategory, tuple[int, ...]], ...]:
+        return (
+            ("user", self.user),
+            ("quantile_dark", self.quantile_dark),
+            ("quantile_bright", self.quantile_bright),
+            ("motion", self.motion),
+            ("random", self.random),
+        )
 
+    def __len__(self) -> int:
+        return sum(len(frames) for _, frames in self.categories())
 
-@dataclass(frozen=True, slots=True)
-class SelectionDetail:
-    """Typed per-frame selection metadata in the reference source-frame domain."""
+    @property
+    def frames(self) -> tuple[int, ...]:
+        return tuple(sorted(frame for _, frames in self.categories() for frame in frames))
 
-    frame_index: int
-    label: str
-    source: str
-    timecode: str | None = None
-    score: float | None = None
-    clip_role: str | None = None
-    notes: str | None = None
+    def offset(self, frames: int) -> SelectionBreakdown:
+        return SelectionBreakdown(
+            user=tuple(frame + frames for frame in self.user),
+            quantile_dark=tuple(frame + frames for frame in self.quantile_dark),
+            quantile_bright=tuple(frame + frames for frame in self.quantile_bright),
+            motion=tuple(frame + frames for frame in self.motion),
+            random=tuple(frame + frames for frame in self.random),
+        )
 
-
-@dataclass(frozen=True, slots=True)
-class FrameSelection:
-    """Final list of selected frame numbers and metadata.
-
-    Fields:
-        frames: Sorted list of unique frame numbers
-        seed: Random seed used
-        breakdown: Details of selection sources
-        selection_details: Source-frame keyed typed metadata
-    """
-
-    frames: Sequence[int]
-    seed: int
-    breakdown: SelectionBreakdown
-    selection_details: SelectionDetailsByFrame = field(default_factory=dict[int, "SelectionDetail"])
+    def within(self, source_range: range) -> SelectionBreakdown:
+        return SelectionBreakdown(
+            user=tuple(frame for frame in self.user if frame in source_range),
+            quantile_dark=tuple(frame for frame in self.quantile_dark if frame in source_range),
+            quantile_bright=tuple(frame for frame in self.quantile_bright if frame in source_range),
+            motion=tuple(frame for frame in self.motion if frame in source_range),
+            random=tuple(frame for frame in self.random if frame in source_range),
+        )
 
 
 @dataclass(frozen=True, slots=True)
 class CacheLoadResult:
-    """Result of attempting to load metrics from cache.
-
-    Fields:
-        success: Whether load was successful
-        metrics: The loaded metrics if success=True
-        reason: Why load failed (miss, invalid, stale) if success=False
-    """
-
     success: bool
     metrics: FrameMetrics | None = None
     reason: CacheLoadReason | None = None

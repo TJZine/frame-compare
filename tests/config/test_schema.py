@@ -26,6 +26,7 @@ from frame_compare.config.schema_enums import (
     ScreenshotAlignedScalePolicy,
     ScreenshotGeometryMode,
     SourceMatchFpsMode,
+    TonemapSpeed,
     Visibility,
     VsScreenshotWriter,
 )
@@ -41,6 +42,31 @@ from frame_compare.config.schema_models import (
     TmdbConfig,
 )
 from frame_compare.config.schema_sources import TomlConfigSettingsSourceNoBOM
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "accepted"),
+    [
+        (7680, 4320, True),
+        (4320, 7680, True),
+        (7681, 2, False),
+        (7680, 4322, False),
+        (10**1000, 2, False),
+    ],
+)
+def test_aligned_canvas_size_limits(width: int, height: int, accepted: bool) -> None:
+    config = {
+        "geometry_mode": "aligned",
+        "aligned_scale_policy": "explicit_size",
+        "aligned_target_width": width,
+        "aligned_target_height": height,
+    }
+    if accepted:
+        validated = ScreenshotsConfig.model_validate(config)
+        assert (validated.aligned_target_width, validated.aligned_target_height) == (width, height)
+    else:
+        with pytest.raises(ValidationError, match="7,680 pixels per axis and 33,177,600"):
+            ScreenshotsConfig.model_validate(config)
 
 
 @pytest.mark.parametrize(
@@ -70,7 +96,7 @@ def test_analysis_rejects_nonfinite_exclusions(field_name: str, value: float) ->
         AnalysisConfig.model_validate({field_name: value})
 
 
-@pytest.mark.parametrize("field_name", ["input_dir", "generated_dir", "config_dir"])
+@pytest.mark.parametrize("field_name", ["input_dir", "generated_dir"])
 @pytest.mark.parametrize(
     "value",
     [
@@ -99,6 +125,20 @@ def test_color_target_nits_rejects_out_of_bounds(value: int, message: str) -> No
     with pytest.raises(ValidationError) as exc:
         ColorConfig(target_nits=value)
     assert message in str(exc.value)
+
+
+@pytest.mark.parametrize("value", ["quality", "fast"])
+def test_color_tonemap_speed_accepts_supported_values(value: str) -> None:
+    assert ColorConfig.model_validate({"tonemap_speed": value}).tonemap_speed is TonemapSpeed(value)
+
+
+def test_color_tonemap_speed_defaults_to_quality() -> None:
+    assert ColorConfig().tonemap_speed is TonemapSpeed.QUALITY
+
+
+def test_color_tonemap_speed_rejects_unknown_value() -> None:
+    with pytest.raises(ValidationError):
+        ColorConfig.model_validate({"tonemap_speed": "turbo"})
 
 
 @pytest.mark.parametrize(
@@ -184,7 +224,6 @@ def test_schema_model_section_defaults_are_representative() -> None:
     assert paths.model_dump() == {
         "input_dir": "comparison_videos",
         "generated_dir": "generated",
-        "config_dir": "config",
     }
     assert analysis.user_frames == []
     assert analysis.random_frame_count == 10
@@ -209,7 +248,6 @@ def test_schema_model_section_defaults_are_representative() -> None:
     assert audio.comparison_streams == {}
     assert screenshots.overlay_mode == OverlayMode.STANDARD
     assert screenshots.png_compression == 6
-    assert screenshots.ffmpeg_timeout_seconds == 30.0
     assert screenshots.geometry_mode == ScreenshotGeometryMode.NATIVE
     assert screenshots.active_rect_detection == ScreenshotActiveRectDetection.AUTO
     assert screenshots.aligned_scale_policy == ScreenshotAlignedScalePolicy.LARGEST_ACTIVE
@@ -220,9 +258,11 @@ def test_schema_model_section_defaults_are_representative() -> None:
     assert color.enable_tonemap is True
     assert color.contrast_recovery == 0.3
     assert color.preset == "reference"
+    assert color.tonemap_speed is TonemapSpeed.QUALITY
     assert sources.reference is None
     assert sources.analysis_source == "reference"
     assert sources.match_fps == SourceMatchFpsMode.DISABLED
+    assert sources.scan_frame_geometry is False
     assert sources.overrides == {}
     assert tmdb.enabled is True
     assert tmdb.api_key is None
@@ -236,24 +276,13 @@ def test_schema_model_section_defaults_are_representative() -> None:
     assert logging.format == LogFormat.CONSOLE
 
 
-def test_root_config_ignores_unknown_keys() -> None:
-    config = ConfigSchema.model_validate({"unknown_future_section": {"enabled": True}})
+@pytest.mark.parametrize("section", ["unknown_future_section", "diagnostics"])
+def test_root_config_rejects_unknown_and_retired_sections(section: str) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        ConfigSchema.model_validate({section: {"enabled": True}})
 
-    assert "unknown_future_section" not in config.model_fields_set
-
-
-def test_root_config_ignores_removed_diagnostics_section() -> None:
-    config = ConfigSchema.model_validate({"diagnostics": {"per_frame_nits": True}})
-
-    assert "diagnostics" not in config.model_fields_set
-    assert not hasattr(config, "diagnostics")
-
-
-def test_screenshot_ffmpeg_timeout_keeps_five_second_minimum() -> None:
-    assert ScreenshotsConfig(ffmpeg_timeout_seconds=5.0).ffmpeg_timeout_seconds == 5.0
-
-    with pytest.raises(ValidationError, match="greater than or equal to 5"):
-        ScreenshotsConfig(ffmpeg_timeout_seconds=4.9)
+    errors = exc_info.value.errors()
+    assert [(error["loc"], error["type"]) for error in errors] == [((section,), "extra_forbidden")]
 
 
 @pytest.mark.parametrize("mode", ["majority", "nearest"])
@@ -548,7 +577,7 @@ def test_audio_alignment_new_config_controls_validate_and_reject_unknown_values(
             "use_vsview": True,
             "force_interactive": True,
             "cache_results": False,
-            "previous_offsets": "always",
+            "previous_offsets": "disabled",
             "channel_strategy": "best_channel",
             "reference_stream": 1,
             "comparison_streams": {"encode": 2},
@@ -560,7 +589,7 @@ def test_audio_alignment_new_config_controls_validate_and_reject_unknown_values(
     assert audio.use_vsview is True
     assert audio.force_interactive is True
     assert audio.cache_results is False
-    assert audio.previous_offsets == "always"
+    assert audio.previous_offsets == "disabled"
     assert audio.channel_strategy == "best_channel"
     assert audio.reference_stream == 1
     assert audio.comparison_streams == {"encode": 2}
@@ -571,6 +600,8 @@ def test_audio_alignment_new_config_controls_validate_and_reject_unknown_values(
         {"max_offset_seconds": 0.5},
         {"reference_stream": -1},
         {"previous_offsets": "reuse"},
+        {"previous_offsets": "prompt", "cache_results": False},
+        {"previous_offsets": "always", "force_interactive": True},
         {"comparison_streams": {"encode": -1}},
     ):
         with pytest.raises(ValidationError):
@@ -632,3 +663,17 @@ def test_runtime_memory_limit_defaults_and_integer_boundaries() -> None:
 def test_runtime_memory_limit_rejects_invalid_values(value: object) -> None:
     with pytest.raises(ValidationError):
         RuntimeConfig.model_validate({"memory_limit_mb": value})
+
+
+@pytest.mark.parametrize(
+    "model, field",
+    [
+        (SlowpicsConfig, "timeout_seconds"),
+        (SlowpicsConfig, "image_upload_timeout_seconds"),
+        (TmdbConfig, "timeout_seconds"),
+    ],
+)
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+def test_operation_timeouts_require_finite_values(model, field: str, value: float) -> None:
+    with pytest.raises(ValidationError):
+        model(**{field: value})

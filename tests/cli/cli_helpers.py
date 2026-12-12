@@ -51,7 +51,6 @@ MINIMAL_CONFIG = """\
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 """
 
 

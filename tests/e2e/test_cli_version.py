@@ -4,10 +4,22 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
-from tests.e2e.harness import CommandResult, Workspace
+from tests.e2e.harness import CommandResult, Workspace, resolve_entry_point
+
+
+def test_entry_point_ignores_other_installations_on_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("frame-compare", "frame-compare.exe"):
+        launcher = tmp_path / name
+        launcher.touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    assert resolve_entry_point().parent != tmp_path
 
 
 @pytest.mark.e2e

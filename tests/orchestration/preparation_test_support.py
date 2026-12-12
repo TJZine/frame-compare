@@ -8,13 +8,11 @@ MINIMAL_CONFIG = """\
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [audio_alignment]
 enable = false
 
 [screenshots]
-use_ffmpeg = true
 active_rect_detection = "aspect_ratio"
 
 [report]
@@ -42,13 +40,11 @@ ALIGNMENT_CONFIG = """\
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [audio_alignment]
 enable = true
 
 [screenshots]
-use_ffmpeg = true
 active_rect_detection = "aspect_ratio"
 
 [report]

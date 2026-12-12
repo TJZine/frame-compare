@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 from pathlib import Path
 from typing import Literal
 
@@ -14,6 +15,36 @@ from frame_compare.services.errors import TmdbError, TmdbRateLimitedError
 from frame_compare.services.tmdb_cache import TmdbCache
 from frame_compare.services.types import MetadataConfig, ParsedMetadata, TmdbMetadata
 from frame_compare.utils.logging import configure_logging
+
+
+@pytest.mark.anyio
+async def test_tmdb_api_key_is_hidden_from_httpx_logs(caplog: pytest.LogCaptureFixture) -> None:
+    api_key = "a" * 32
+    config = MetadataConfig(api_key=api_key)
+    unrelated_url = "https://example.com/health"
+    tmdb_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url == unrelated_url:
+            return httpx.Response(204)
+        assert request.url.host == "api.themoviedb.org"
+        assert request.url.params["api_key"] == api_key
+        tmdb_paths.append(request.url.path)
+        if request.url.path == "/3/search/multi":
+            return httpx.Response(200, json={"results": []})
+        assert request.url.path == "/3/movie/42/alternative_titles"
+        return httpx.Response(200, json={"titles": []})
+
+    caplog.set_level(logging.INFO, logger="httpx")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await tmdb_lookup.search_tmdb(ParsedMetadata(title="Arrival"), config, client)
+        await tmdb_lookup.fetch_tmdb_alternative_titles(42, "movie", config, client)
+        await client.get(unrelated_url)
+
+    assert tmdb_paths == ["/3/search/multi", "/3/movie/42/alternative_titles"]
+    messages = [record.getMessage() for record in caplog.records if record.name == "httpx"]
+    assert all(api_key not in message for message in messages)
+    assert any(unrelated_url in message for message in messages)
 
 
 @pytest.mark.anyio
@@ -45,8 +76,6 @@ from frame_compare.utils.logging import configure_logging
                     year=2016,
                     media_type="movie",
                     original_language="en",
-                    poster_url="https://image.tmdb.org/t/p/original/poster.jpg",
-                    backdrop_url=None,
                 )
             ],
         ),
@@ -73,8 +102,6 @@ from frame_compare.utils.logging import configure_logging
                     original_title="Severance",
                     year=2022,
                     media_type="tv",
-                    poster_url="https://image.tmdb.org/t/p/original/poster.jpg",
-                    backdrop_url="https://image.tmdb.org/t/p/original/backdrop.jpg",
                 )
             ],
         ),
@@ -234,7 +261,8 @@ def test_tmdb_lookup_direct_module_validates_api_key_shape() -> None:
 
 
 @pytest.mark.anyio
-async def test_tmdb_lookup_skips_malformed_search_result_items() -> None:
+@pytest.mark.parametrize("missing_date", [None, ""])
+async def test_tmdb_lookup_skips_malformed_search_result_items(missing_date: str | None) -> None:
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(
             lambda request: httpx.Response(
@@ -249,7 +277,7 @@ async def test_tmdb_lookup_skips_malformed_search_result_items() -> None:
                             "id": "42",
                             "name": "Valid Show",
                             "original_name": "Valid Show Original",
-                            "first_air_date": 2020,
+                            "first_air_date": missing_date,
                             "media_type": "tv",
                             "poster_path": 123,
                         },
@@ -271,8 +299,6 @@ async def test_tmdb_lookup_skips_malformed_search_result_items() -> None:
             original_title="Valid Show Original",
             year=0,
             media_type="tv",
-            poster_url=None,
-            backdrop_url=None,
         )
     ]
 
@@ -311,13 +337,12 @@ async def test_search_tmdb_cache_hit_reuses_ordered_response_across_api_keys(
                     {
                         "id": 2,
                         "title": "Second",
-                        "original_title": "Second",
                         "release_date": "2020-01-01",
                     },
                     {
                         "id": 1,
                         "title": "First",
-                        "original_title": "First",
+                        "original_title": "  ",
                         "release_date": "2019-01-01",
                     },
                 ]
@@ -336,11 +361,12 @@ async def test_search_tmdb_cache_hit_reuses_ordered_response_across_api_keys(
             ParsedMetadata(title="Ordered"),
             MetadataConfig(api_key="b" * 32),
             client,
-            cache=cache,
+            cache=TmdbCache(cache.path),
         )
 
     assert second == first
     assert [item.tmdb_id for item in second] == [2, 1]
+    assert [item.original_title for item in second] == ["", ""]
     assert request_count == 1
 
 
@@ -377,6 +403,15 @@ async def test_search_tmdb_invalid_utf8_cache_falls_back_to_network(tmp_path: Pa
         "malformed-result",
         {"id": 1.5, "title": "Float ID", "release_date": "2020-01-01"},
         {"title": "Missing ID", "release_date": "2020-01-01"},
+        {"id": "²", "title": "Unsupported ID"},
+        {"id": "9" * 5000, "title": "Oversized ID"},
+        {"id": -1, "title": "Negative ID"},
+        {"id": "0", "title": "Zero ID"},
+        {"id": 2, "title": "Invalid Year", "release_date": "²²²²-01-01"},
+        {"id": 2, "title": "Nontext Date", "release_date": 2020},
+        {"id": 2, "title": "Date With Trailing Junk", "release_date": "2020junk"},
+        {"id": 2, "title": "Year Zero", "release_date": "0000-01-01"},
+        {"id": 2, "title": "Invalid Day", "release_date": "2020-02-30"},
     ],
 )
 async def test_lookup_does_not_cache_malformed_success_response(
@@ -401,6 +436,46 @@ async def test_lookup_does_not_cache_malformed_success_response(
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         result = await tmdb_lookup.search_tmdb_movie(
             ParsedMetadata(title="Malformed"),
+            MetadataConfig(api_key="a" * 32),
+            client,
+            cache=cache,
+        )
+
+    assert [item.tmdb_id for item in result] == [1]
+    assert not cache_path.exists()
+
+
+@pytest.mark.anyio
+async def test_lookup_skips_original_title_only_exact_match_and_keeps_valid_neighbors(
+    tmp_path: Path,
+) -> None:
+    cache_path = tmp_path / "tmdb.toml"
+    cache = TmdbCache(cache_path)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "id": 329865,
+                        "original_title": "Arrival",
+                        "release_date": "2016-11-10",
+                    },
+                    {
+                        "id": 1,
+                        "title": "Neighbor",
+                        "original_title": "Neighbor",
+                        "release_date": "2020-01-01",
+                    },
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = await tmdb_lookup.search_tmdb_movie(
+            ParsedMetadata(title="Arrival"),
             MetadataConfig(api_key="a" * 32),
             client,
             cache=cache,
@@ -458,6 +533,8 @@ async def test_multi_search_can_cache_while_ignoring_person_results(tmp_path: Pa
     [
         {"media_type": "person", "name": "Missing ID"},
         {"id": 1.5, "media_type": "person", "name": "Float ID"},
+        {"id": "²", "media_type": "person", "name": "Unsupported ID"},
+        {"id": -9, "media_type": "person", "name": "Negative ID"},
         {"id": 9, "media_type": "person"},
         {"id": 9, "media_type": "person", "name": "  "},
     ],

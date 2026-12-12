@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import tomllib
+from asyncio import CancelledError
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -11,11 +14,10 @@ from typer.testing import CliRunner
 
 from frame_compare.cli.entry import app
 from frame_compare.services.run_result_record import (
-    CompletedRunFacts,
-    completed_record,
+    build_run_record,
+    read_run_result,
     write_run_result,
 )
-from frame_compare.utils.types import WorkspacePaths
 
 runner = CliRunner()
 
@@ -23,7 +25,6 @@ CONFIG = """\
 [paths]
 input_dir = "inputs-that-no-longer-exist"
 generated_dir = "generated"
-config_dir = "config"
 
 [report]
 enable = true
@@ -31,26 +32,6 @@ enable = true
 [audio_alignment]
 enable = false
 """
-
-
-def _workspace(
-    root: Path,
-    run_dir: Path,
-    *,
-    generated_root: Path | None = None,
-) -> WorkspacePaths:
-    resolved_generated_root = generated_root or root / "generated"
-    return WorkspacePaths(
-        root=root,
-        input_dir=root / "inputs-that-no-longer-exist",
-        generated_root=resolved_generated_root,
-        run_dir=run_dir,
-        screenshots_dir=run_dir / "screenshots",
-        generated_dir=run_dir / "generated",
-        config_dir=root / "config",
-        config_file=root / "config" / "config.toml",
-        analysis_cache_dir=resolved_generated_root / "cache" / "analysis",
-    )
 
 
 def _setup_config(root: Path, *, generated_root: Path | None = None) -> None:
@@ -78,21 +59,17 @@ def _setup(
     report = run_dir / "report.html"
     report.write_text("report", encoding="utf-8")
     started = datetime(2026, 7, 14, 12, tzinfo=UTC)
-    record = completed_record(
-        workspace=_workspace(root, run_dir, generated_root=resolved_generated_root),
-        facts=CompletedRunFacts(
-            report_path=report,
-            screenshot_dir=run_dir / "screenshots",
-            clip_count=2,
-            selected_frame_count=4,
-            warnings=[],
-            metrics_cache_status="miss",
-            phase_timings={"render": 1.0},
-            slowpics_url=None,
-            slowpics_confirmation_status="not_applicable",
-        ),
+    record = build_run_record(
+        run_dir=run_dir,
+        report_path=report,
+        screenshot_dir=run_dir / "screenshots",
+        clip_count=2,
+        selected_frame_count=4,
+        metrics_cache_status="miss",
+        phase_timings={"render": 1.0},
         started_at=started,
         completed_at=started + timedelta(seconds=5),
+        duration_seconds=5.0,
     )
     write_run_result(run_dir, record)
     return report
@@ -106,6 +83,22 @@ def _invoke(root: Path, args: list[str]):
         terminal_width=200,
         env={"NO_COLOR": "1", "TERM": "dumb"},
     )
+
+
+def _make_directory_redirect(path: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        junction = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(path), str(target)],
+            capture_output=True,
+            check=False,
+        )
+        if junction.returncode:
+            pytest.skip("Could not create a Windows directory junction")
+        return
+    try:
+        path.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Directory symlinks are unavailable")
 
 
 def test_history_list_json_is_exact_allowlisted_object_without_inputs(tmp_path: Path) -> None:
@@ -205,14 +198,139 @@ def test_history_list_omits_recordless_folder(tmp_path: Path) -> None:
     assert "Recordless" not in result.stderr
 
 
-def test_history_list_human_exposes_concise_fields(tmp_path: Path) -> None:
-    _setup(tmp_path)
+def test_history_list_marks_recordless_redirect_unavailable(tmp_path: Path) -> None:
+    report = _setup(tmp_path)
+    target = tmp_path / "empty-target"
+    target.mkdir()
+    redirected = report.parent.with_name("Redirected Recordless")
+    _make_directory_redirect(redirected, target)
+
+    result = _invoke(tmp_path, ["list", "--json"])
+
+    assert result.exit_code == 0
+    entries = json.loads(result.stdout)["runs"]
+    assert [(entry["name"], entry["status"], entry["report_available"]) for entry in entries] == [
+        (report.parent.name, "completed", True),
+        (redirected.name, "unavailable", False),
+    ]
+    assert redirected.name in result.stderr
+
+
+def test_history_list_human_preserves_rows_with_pre_epoch_timestamp(tmp_path: Path) -> None:
+    report = _setup(tmp_path)
+    completed = read_run_result(report.parent / "run_result.toml")
+    historical = report.parent.with_name("Historical Run")
+    historical.mkdir()
+    start = datetime(1900, 1, 1, tzinfo=UTC)
+    end = start + timedelta(seconds=5)
+    write_run_result(
+        historical,
+        completed.model_copy(
+            update={"started_at": start, "completed_at": end, "report_path": None}
+        ),
+    )
+
+    human = _invoke(tmp_path, ["list"])
+    machine = _invoke(tmp_path, ["list", "--json"])
+
+    assert human.exit_code == machine.exit_code == 0
+    normal_row, historical_row = human.stdout.splitlines()[1:]
+    assert normal_row.startswith("Exact Run")
+    assert historical_row.startswith("Historical Run")
+    try:
+        expected_time = end.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except (OSError, OverflowError, ValueError):
+        expected_time = "1900-01-01 00:00:05 UTC"
+    assert expected_time in historical_row
+    historical_json = json.loads(machine.stdout)["runs"][1]
+    assert historical_json["started_at"] == "1900-01-01T00:00:00Z"
+    assert historical_json["completed_at"] == "1900-01-01T00:00:05Z"
+
+
+def test_history_list_human_exposes_local_time_counts_and_status(tmp_path: Path) -> None:
+    report = _setup(tmp_path)
+    generated_root = report.parent.parent
+    completed = read_run_result(report.parent / "run_result.toml")
+    for name, record in [
+        (
+            "Warned",
+            completed.model_copy(
+                update={
+                    "status": "completed_with_warnings",
+                    "warning_count": 1,
+                    "warning_summaries": ("A run warning was reported.",),
+                    "report_path": None,
+                }
+            ),
+        ),
+        (
+            "Interrupted",
+            build_run_record(
+                error=CancelledError(),
+                started_at=completed.started_at,
+                completed_at=completed.completed_at,
+                clip_count=2,
+                duration_seconds=5.0,
+            ),
+        ),
+        (
+            "Failed",
+            build_run_record(
+                error=RuntimeError(),
+                started_at=completed.started_at,
+                completed_at=completed.completed_at,
+                duration_seconds=5.0,
+            ),
+        ),
+    ]:
+        folder = generated_root / name
+        folder.mkdir()
+        write_run_result(folder, record)
+    broken = generated_root / "Broken"
+    broken.mkdir()
+    (broken / "run_result.toml").write_text("version = 99\n", encoding="utf-8")
+
+    human = _invoke(tmp_path, ["list"])
+    machine = _invoke(tmp_path, ["list", "--json"])
+
+    assert human.exit_code == machine.exit_code == 0
+    when = datetime(2026, 7, 14, 12, 0, 5, tzinfo=UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    assert human.stdout.splitlines() == [
+        "Name         When                 Sources  Frames  Status                   Report",
+        f"Exact Run    {when}        2       4  completed                yes",
+        f"Failed       {when}        0       0  failed                   no",
+        f"Interrupted  {when}        2       0  interrupted              no",
+        f"Warned       {when}        2       4  completed with warnings  no",
+        "Broken       unknown                               unavailable              no",
+    ]
+    assert human.stderr == machine.stderr
+    assert "Broken: A run result record is unreadable or unsupported." in human.stderr
+    interrupted_json = next(
+        item for item in json.loads(machine.stdout)["runs"] if item["name"] == "Interrupted"
+    )
+    assert interrupted_json == {
+        "name": "Interrupted",
+        "status": "failed",
+        "started_at": "2026-07-14T12:00:00Z",
+        "completed_at": "2026-07-14T12:00:05Z",
+        "duration_seconds": 5.0,
+        "report_available": False,
+    }
+
+
+def test_history_list_human_omits_counts_when_all_records_are_unavailable(tmp_path: Path) -> None:
+    _setup_config(tmp_path)
+    broken = tmp_path / "generated" / "Broken"
+    broken.mkdir(parents=True)
+    (broken / "run_result.toml").write_text("version = 99\n", encoding="utf-8")
 
     result = _invoke(tmp_path, ["list"])
 
     assert result.exit_code == 0
-    assert result.stdout == "Exact Run\tcompleted\t2026-07-14T12:00:05Z\treport=yes\n"
-    assert result.stderr == ""
+    assert (
+        result.stdout == "Name    When     Status       Report\nBroken  unknown  unavailable  no\n"
+    )
+    assert "unreadable or unsupported" in result.stderr
 
 
 @pytest.mark.parametrize("external", [False, True], ids=["contained", "external"])
@@ -288,6 +406,55 @@ def test_history_open_uses_exact_recorded_report(
         assert result.stdout[:2] in ("✓ ", "+ ")
 
 
+@pytest.mark.parametrize("redirected", ["report.html", "run_result.toml", "run directory"])
+def test_history_refuses_redirected_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, redirected: str
+) -> None:
+    root = tmp_path / "workspace"
+    report = _setup(root)
+    run_dir = report.parent
+    target = tmp_path / "copied-artifact"
+    if redirected == "run directory":
+        run_dir.rename(target)
+        _make_directory_redirect(run_dir, target)
+    else:
+        artifact = run_dir / redirected
+        artifact.rename(target)
+        try:
+            artifact.symlink_to(target)
+        except (OSError, NotImplementedError):
+            pytest.skip("File symlinks are unavailable")
+
+    opened: list[Path] = []
+
+    def open_report(path: Path) -> bool:
+        opened.append(path)
+        return True
+
+    monkeypatch.setattr("frame_compare.cli.entry._maybe_open_report", open_report)
+    listed = _invoke(root, ["list", "--json"])
+    assert listed.exit_code == 0
+    (entry,) = json.loads(listed.stdout)["runs"]
+    assert entry["report_available"] is False
+    assert entry["status"] == ("completed" if redirected == "report.html" else "unavailable")
+
+    assert _invoke(root, ["open", run_dir.name]).exit_code != 0
+    assert opened == []
+
+    if redirected == "run directory":
+        if sys.platform == "win32":
+            run_dir.rmdir()
+        else:
+            run_dir.unlink()
+        target.rename(run_dir)
+    else:
+        artifact = run_dir / redirected
+        artifact.unlink()
+        target.rename(artifact)
+    assert _invoke(root, ["open", run_dir.name]).exit_code == 0
+    assert opened == [report.resolve()]
+
+
 @pytest.mark.parametrize("outcome", [False, RuntimeError("browser secret")])
 def test_history_open_browser_false_or_exception_is_typed_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: object
@@ -330,3 +497,32 @@ def test_history_open_rejects_nonexact_name(tmp_path: Path) -> None:
 
     assert result.exit_code == 4
     assert "Run was not found" in result.stderr
+
+
+@pytest.mark.parametrize("command", ["list", "open"])
+def test_history_uses_environment_selected_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    root = tmp_path / "workspace"
+    report = _setup(root)
+    selected = root / "config" / "config.toml"
+    literal = root / "$FC_TEST_CONFIG"
+    literal.write_text(CONFIG.replace('"generated"', '"wrong-generated"'), encoding="utf-8")
+    (root / "wrong-generated").mkdir()
+    opened: list[Path] = []
+
+    def open_report(path: Path) -> bool:
+        opened.append(path)
+        return True
+
+    monkeypatch.setattr("frame_compare.cli.entry._maybe_open_report", open_report)
+    for value in (selected.relative_to(root), selected.resolve()):
+        monkeypatch.setenv("FC_TEST_CONFIG", str(value))
+        arguments = ["list", "--json"] if command == "list" else ["open", "Exact Run"]
+        result = _invoke(root, [*arguments, "--config", literal.name])
+        assert result.exit_code == 0, result.stderr
+        if command == "list":
+            assert [entry["name"] for entry in json.loads(result.stdout)["runs"]] == ["Exact Run"]
+        else:
+            assert opened.pop() == report.resolve()
+            assert opened == []

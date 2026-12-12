@@ -1,34 +1,40 @@
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Literal, cast
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
-from vapoursynth import Core, VideoFormat, VideoNode
+from vapoursynth import Core
 
 import frame_compare.vs.source as source_module
+import frame_compare.vs.source_admission as admission_module
+from frame_compare.utils.canvas import MAX_CANVAS_PIXELS
+from frame_compare.utils.file_lock import exclusive_file_lock
 from frame_compare.vs.errors import PluginNotFoundError, SourceLoadError
-from frame_compare.vs.source import (
-    LWLibavSourceOptions,
-    apply_trim,
-    load_source,
-    source_index_path,
-    validate_source_index,
-)
-from frame_compare.vs.types import SourceInfo
+from frame_compare.vs.source import load_source
+from frame_compare.vs.source_index_cache import ManagedSourceIndexCache
 
 
 @pytest.fixture(autouse=True)
-def _stub_hdr_probe(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", lambda _path: None)
+def admitted_headers(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> MagicMock:
+    admission = MagicMock(
+        spec=admission_module.SourceAdmission,
+        video_stream={"width": 1920, "height": 1080},
+        geometry_probe_token="a" * 64,
+    )
+    if request.node.get_closest_marker("vs_required") is not None:
+        return admission
+    monkeypatch.setattr(source_module, "admit_source", lambda _path, **_kwargs: admission)
+    return admission
 
 
 class MockClip:
-    """Mock VS clip that supports slicing via __getitem__."""
+    """Mock VS clip with source frame properties."""
 
     def __init__(
         self,
@@ -48,19 +54,6 @@ class MockClip:
 
     def get_frame(self, n: int) -> SimpleNamespace:
         return SimpleNamespace(props=self._frame_props)
-
-    def __getitem__(self, s: slice) -> "MockClip":
-        """Return sliced clip with updated num_frames."""
-        start = s.start or 0
-        stop = s.stop if s.stop is not None else self.num_frames
-        return MockClip(
-            width=self.width,
-            height=self.height,
-            num_frames=stop - start,
-            fps_num=self.fps.numerator,
-            fps_den=self.fps.denominator,
-            frame_props=self._frame_props,
-        )
 
 
 def make_mock_core(with_lsmas: bool = True, fail_load: bool = False) -> SimpleNamespace:
@@ -84,8 +77,14 @@ def make_mock_core(with_lsmas: bool = True, fail_load: bool = False) -> SimpleNa
     return core
 
 
-def _index_kwargs(path: str | Path) -> dict[str, object]:
-    return {"cachefile": str(source_index_path(Path(path)))}
+def _assert_cache_free(kwargs: dict[str, object]) -> None:
+    cachefile = Path(cast(str, kwargs.pop("cachefile")))
+    assert cachefile.is_absolute() and cachefile.name == "disabled.lwi"
+    assert not cachefile.parent.exists()
+    assert kwargs == {
+        "cache": 0,
+        "ff_options": f"max_pixels={MAX_CANVAS_PIXELS}",
+    }
 
 
 def test_load_source_returns_source_info():
@@ -102,7 +101,7 @@ def test_load_source_extracts_fps():
     assert source.fps == Fraction(24, 1)
 
 
-def test_load_source_default_does_not_forward_decoder_kwargs():
+def test_load_source_default_enforces_decoder_pixel_limit():
     calls: list[tuple[str, dict[str, object]]] = []
 
     def loader(path: str, **kwargs: object) -> MockClip:
@@ -113,102 +112,9 @@ def test_load_source_default_does_not_forward_decoder_kwargs():
 
     load_source(Path("video.mkv"), cast(Core, core))
 
-    assert calls == [("video.mkv", _index_kwargs("video.mkv"))]
-
-
-def test_validate_source_index_opens_existing_index_without_mutating_it(tmp_path: Path) -> None:
-    video = tmp_path / "video.mkv"
-    index = source_index_path(video)
-    index.write_bytes(b"ready index")
-    calls: list[tuple[str, dict[str, object]]] = []
-
-    def loader(path: str, **kwargs: object) -> MockClip:
-        calls.append((path, kwargs))
-        return MockClip()
-
-    core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
-
-    validate_source_index(video, cast(Core, core))
-
-    assert calls == [(str(video), {"cachefile": str(index)})]
-    assert index.read_bytes() == b"ready index"
-
-
-def test_validate_source_index_rejects_index_rebuilt_during_probe(tmp_path: Path) -> None:
-    video = tmp_path / "video.mkv"
-    index = source_index_path(video)
-    index.write_bytes(b"rejected index")
-
-    def loader(_path: str, **_kwargs: object) -> MockClip:
-        index.write_bytes(b"rebuilt index")
-        return MockClip()
-
-    core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
-
-    with pytest.raises(SourceLoadError, match="changed during validation"):
-        validate_source_index(video, cast(Core, core))
-
-
-def test_load_source_forwards_explicit_decoder_options():
-    calls: list[tuple[str, dict[str, object]]] = []
-
-    def loader(path: str, **kwargs: object) -> MockClip:
-        calls.append((path, kwargs))
-        return MockClip()
-
-    core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
-
-    load_source(
-        Path("video.mkv"),
-        cast(Core, core),
-        decoder_options=LWLibavSourceOptions(
-            threads=12,
-            ff_options="skip_loop_filter=all",
-            prefer_hw=1,
-        ),
-    )
-
-    assert calls == [
-        (
-            "video.mkv",
-            {
-                **_index_kwargs("video.mkv"),
-                "threads": 12,
-                "ff_options": "skip_loop_filter=all",
-                "prefer_hw": 1,
-            },
-        )
-    ]
-
-
-@pytest.mark.parametrize("threads", [-1, True, "4", 1.5])
-def test_lwlibav_source_options_reject_invalid_thread_count(threads: object) -> None:
-    with pytest.raises(
-        ValueError,
-        match="thread count must be a non-negative integer or None",
-    ):
-        LWLibavSourceOptions(threads=cast("int", threads))
-
-
-def test_lwlibav_source_options_accept_boundary_values() -> None:
-    defaults = LWLibavSourceOptions()
-    explicit = LWLibavSourceOptions(threads=0, prefer_hw=1)
-
-    assert (defaults.threads, defaults.ff_options, defaults.prefer_hw) == (None, None, None)
-    assert (explicit.threads, explicit.prefer_hw) == (0, 1)
-
-
-@pytest.mark.parametrize("prefer_hw", [0, 2, -1, True, 1.0, "1", [1]])
-def test_lwlibav_source_options_reject_invalid_hardware_preference(
-    prefer_hw: object,
-) -> None:
-    with pytest.raises(
-        ValueError,
-        match=r"prefer_hw must be the integer 1 \(NVIDIA CUVID\) or None",
-    ):
-        LWLibavSourceOptions(
-            prefer_hw=cast("Literal[1]", prefer_hw),
-        )
+    [(path, kwargs)] = calls
+    assert path == "video.mkv"
+    _assert_cache_free(kwargs)
 
 
 def test_load_source_missing_lsmas_raises_plugin_not_found():
@@ -231,125 +137,12 @@ def test_load_source_file_error_raises_source_load_error(tmp_path: Path) -> None
         load_source(tmp_path / "video.mkv", cast(Core, core))
 
     assert exc.value.code == "FC-4015"
-    assert calls == [_index_kwargs(tmp_path / "video.mkv")]
-
-
-def test_load_source_recovers_by_rebuilding_owned_index(tmp_path: Path) -> None:
-    video_path = tmp_path / "video.mkv"
-    index_path = source_index_path(video_path)
-    index_path.write_bytes(b"unusable index")
-    calls: list[dict[str, object]] = []
-
-    def loader(_path: str, **kwargs: object) -> MockClip:
-        calls.append(kwargs)
-        if len(calls) == 1:
-            raise RuntimeError("lsmas: failed to construct index for video.mkv")
-        return MockClip()
-
-    core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
-
-    source = load_source(
-        video_path,
-        cast(Core, core),
-        decoder_options=LWLibavSourceOptions(
-            threads=12,
-            ff_options="skip_loop_filter=all",
-            prefer_hw=1,
-        ),
-    )
-
-    assert source.num_frames == 1000
-    expected = {
-        **_index_kwargs(video_path),
-        "threads": 12,
-        "ff_options": "skip_loop_filter=all",
-        "prefer_hw": 1,
-    }
-    assert calls == [expected, expected]
-    assert not index_path.exists()
-
-
-def test_load_source_does_not_retry_unrelated_loader_failure_with_adjacent_index(
-    tmp_path: Path,
-) -> None:
-    video_path = tmp_path / "video.mkv"
-    source_index_path(video_path).write_bytes(b"existing index")
-    calls: list[dict[str, object]] = []
-
-    def loader(_path: str, **kwargs: object) -> MockClip:
-        calls.append(kwargs)
-        raise RuntimeError("decoder initialization failed")
-
-    core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
-
-    with pytest.raises(SourceLoadError, match="decoder initialization failed"):
-        load_source(video_path, cast(Core, core))
-
-    assert calls == [_index_kwargs(video_path)]
-
-
-def test_load_source_preserves_original_error_when_index_retry_fails(tmp_path: Path) -> None:
-    video_path = tmp_path / "video.mkv"
-    source_index_path(video_path).write_bytes(b"unusable index")
-    calls: list[dict[str, object]] = []
-
-    def loader(_path: str, **kwargs: object) -> MockClip:
-        calls.append(kwargs)
-        if len(calls) == 1:
-            raise RuntimeError("lsmas: failed to construct index for video.mkv")
-        raise RuntimeError("cache-free retry also failed")
-
-    core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
-
-    with pytest.raises(SourceLoadError, match="failed to construct index") as exc_info:
-        load_source(video_path, cast(Core, core))
-
-    original_error = exc_info.value.__cause__
-    assert isinstance(original_error, RuntimeError)
-    assert "failed to construct index" in str(original_error)
-    assert isinstance(original_error.__cause__, RuntimeError)
-    assert str(original_error.__cause__) == "cache-free retry also failed"
-    assert calls == [_index_kwargs(video_path), _index_kwargs(video_path), {"cache": 0}]
-
-
-def test_load_source_warns_when_rejected_index_cannot_be_removed(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    video_path = tmp_path / "video.mkv"
-    index_path = source_index_path(video_path)
-    index_path.write_bytes(b"unusable index")
-    calls: list[dict[str, object]] = []
-
-    def loader(_path: str, **kwargs: object) -> MockClip:
-        calls.append(kwargs)
-        if len(calls) == 1:
-            raise RuntimeError("lsmas: failed to construct index for video.mkv")
-        return MockClip()
-
-    original_unlink = Path.unlink
-
-    def fail_owned_index_unlink(self: Path, missing_ok: bool = False) -> None:
-        if self == index_path:
-            raise PermissionError("index is locked")
-        original_unlink(self, missing_ok=missing_ok)
-
-    monkeypatch.setattr(Path, "unlink", fail_owned_index_unlink)
-    core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
-
-    with caplog.at_level(logging.WARNING, logger="frame_compare.vs.source"):
-        source = load_source(video_path, cast(Core, core))
-
-    assert source.num_frames == 1000
-    assert calls == [_index_kwargs(video_path), {"cache": 0}]
-    assert "Could not remove rejected L-SMASH index" in caplog.text
-    assert "retrying without an index cache" in caplog.text
+    [kwargs] = calls
+    _assert_cache_free(kwargs)
 
 
 def test_load_source_does_not_retry_frame_read_failure(tmp_path: Path) -> None:
     video_path = tmp_path / "video.mkv"
-    source_index_path(video_path).write_bytes(b"existing index")
     calls: list[dict[str, object]] = []
 
     class FrameReadFailureClip(MockClip):
@@ -366,45 +159,130 @@ def test_load_source_does_not_retry_frame_read_failure(tmp_path: Path) -> None:
         load_source(video_path, cast(Core, core))
 
     assert exc.value.code == "FC-4015"
-    assert calls == [_index_kwargs(video_path)]
+    [kwargs] = calls
+    _assert_cache_free(kwargs)
 
 
-def test_load_source_ignores_legacy_unversioned_index(tmp_path: Path) -> None:
+def test_load_source_ignores_legacy_adjacent_indexes(tmp_path: Path) -> None:
     video_path = tmp_path / "video.mkv"
+    video_path.write_bytes(b"source")
+    cache = ManagedSourceIndexCache(tmp_path.resolve() / "generated")
     legacy_index = Path(f"{video_path}.lwi")
     legacy_index.write_bytes(b"legacy")
+    canary = tmp_path / "canary"
+    canary.write_bytes(b"keep")
+    adjacent = Path(f"{video_path}.frame-compare-{cache.runtime_token}.lwi")
+    try:
+        adjacent.symlink_to(canary)
+    except OSError as error:
+        pytest.skip(f"symlink creation unavailable: {error}")
     calls: list[dict[str, object]] = []
 
     def loader(_path: str, **kwargs: object) -> MockClip:
         calls.append(kwargs)
+        index = Path(cast(str, kwargs["cachefile"]))
+        if kwargs["cache"] == 1:
+            assert not index.exists()
+            index.write_bytes(b"managed index")
         return MockClip()
 
     core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
     load_source(video_path, cast(Core, core))
+    load_source(video_path, cast(Core, core), index_cache=cache)
+    load_source(video_path, cast(Core, core), index_cache=cache)
 
-    assert calls == [_index_kwargs(video_path)]
+    [standalone, managed, warm] = calls
+    _assert_cache_free(standalone)
+    assert managed["cache"] == 1
+    stable = cache.validated_index(video_path)
+    assert stable is not None
+    assert warm == {
+        "cache": 0,
+        "cachefile": str(stable),
+        "ff_options": f"max_pixels={MAX_CANVAS_PIXELS}",
+    }
     assert legacy_index.read_bytes() == b"legacy"
+    assert adjacent.is_symlink()
+    assert canary.read_bytes() == b"keep"
+
+
+def test_load_source_rejects_an_index_as_media_before_probing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = MagicMock()
+    monkeypatch.setattr(source_module, "admit_source", probe)
+    with pytest.raises(SourceLoadError, match="cannot be used as source media"):
+        load_source(tmp_path / "video.mkv.lwi")
+    probe.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "failure", ["construction", "lock-timeout", "missing-root", "no-probe-identity"]
+)
+def test_load_source_retries_cache_failures_using_controlled_nonexistent_leaf(
+    tmp_path: Path,
+    failure: str,
+    monkeypatch: pytest.MonkeyPatch,
+    encode_source: Callable[[Path, int], None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    video = tmp_path / "video.mp4"
+    encode_source(video, 64)
+    monkeypatch.setattr(source_module, "admit_source", admission_module.admit_source)
+    scan = MagicMock(wraps=admission_module._scan_video_frames)
+    monkeypatch.setattr(admission_module, "_scan_video_frames", scan)
+    generated = tmp_path.resolve() / "generated"
+    cache = ManagedSourceIndexCache(generated, lock_timeout_seconds=0)
+    lock: AbstractContextManager[None] = nullcontext()
+    if failure == "lock-timeout":
+        assert cache.try_load(
+            video,
+            lambda _source, _mode, index: index.write_bytes(b"index"),
+            admission=admission_module.admit_source(video, abort_check=lambda: None),
+        )
+        stable = cache.validated_index(video)
+        assert stable is not None
+        lock = exclusive_file_lock(stable.with_suffix(".lock"))
+    elif failure == "missing-root":
+        generated.touch()
+    elif failure == "no-probe-identity":
+        monkeypatch.setattr(admission_module, "_probe_token", lambda *_args: None)
+
+    calls: list[dict[str, object]] = []
+    scan.reset_mock()
+
+    def loader(_path: str, **kwargs: object) -> MockClip:
+        calls.append(kwargs)
+        assert scan.call_count == 1
+        index = Path(cast(str, kwargs["cachefile"]))
+        assert index.parent.is_dir() and not index.exists()
+        if kwargs["cache"] == 1:
+            index.write_bytes(b"partial")
+            raise RuntimeError("failed to construct index")
+        return MockClip()
+
+    core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
+    with caplog.at_level(logging.WARNING, logger=source_module.__name__), lock:
+        load_source(video, cast(Core, core), index_cache=cache, scan_frame_geometry=True)
+    assert [call["cache"] for call in calls] == ([1, 0] if failure == "construction" else [0])
+    _assert_cache_free(calls[-1])
+    assert not list(cache.root.glob(".stage-*"))
+    warning = (
+        f"Loading {video} without the managed L-SMASH index cache; indexing in memory for this run"
+    )
+    if failure == "construction":
+        assert [record.getMessage() for record in caplog.records] == [warning]
+    elif failure == "no-probe-identity":
+        assert warning not in [record.getMessage() for record in caplog.records]
 
 
 # HDR Detection Tests
 
 
-def test_load_source_falls_back_to_ffprobe_for_absent_hdr_props(
-    monkeypatch: pytest.MonkeyPatch,
+def test_load_source_uses_admitted_headers_for_absent_hdr_props(
+    admitted_headers: MagicMock,
 ) -> None:
-    from frame_compare.vs.types import HDRMetadata
-
-    probe_hdr_metadata = MagicMock(
-        return_value=HDRMetadata(
-            mastering_display=None,
-            max_cll=None,
-            max_fall=None,
-            color_primaries=9,
-            transfer=16,
-            matrix=9,
-        )
-    )
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", probe_hdr_metadata)
+    admitted_headers.video_stream.update(color_transfer="smpte2084", color_primaries="bt2020")
 
     source = load_source(Path("video.mkv"), cast(Core, make_mock_core()))
 
@@ -412,22 +290,37 @@ def test_load_source_falls_back_to_ffprobe_for_absent_hdr_props(
     assert source.hdr_metadata is not None
     assert source.hdr_metadata.transfer == 16
     assert source.hdr_metadata.color_primaries == 9
-    probe_hdr_metadata.assert_called_once_with(Path("video.mkv"))
 
 
-def test_load_source_falls_back_to_ffprobe_for_unspecified_hdr_props(
+def test_load_source_stops_before_native_loader_when_admission_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from frame_compare.vs.types import HDRMetadata
+    monkeypatch.setattr(
+        source_module,
+        "admit_source",
+        MagicMock(side_effect=ValueError("ffprobe is required to verify source dimensions")),
+    )
 
+    loader = MagicMock()
+    with pytest.raises(SourceLoadError, match="required to verify source dimensions") as exc_info:
+        load_source(
+            Path("video.mkv"),
+            cast(Core, SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))),
+        )
+
+    assert exc_info.value.code == "FC-4015"
+    loader.assert_not_called()
+
+
+def test_load_source_uses_admitted_headers_for_unspecified_hdr_props(
+    admitted_headers: MagicMock,
+) -> None:
     props = {"_Transfer": 2, "_Primaries": 2}
     core = SimpleNamespace(
         lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
     )
-    monkeypatch.setattr(
-        source_module,
-        "probe_hdr_metadata",
-        lambda _path: HDRMetadata(None, None, None, 9, 18, 9),
+    admitted_headers.video_stream.update(
+        color_transfer="arib-std-b67", color_primaries="bt2020", color_space="bt2020nc"
     )
 
     source = load_source(Path("video.mkv"), cast(Core, core))
@@ -437,8 +330,33 @@ def test_load_source_falls_back_to_ffprobe_for_unspecified_hdr_props(
     assert source.hdr_metadata.transfer == 18
 
 
+@pytest.mark.parametrize(
+    "invalid_transfer",
+    [
+        pytest.param(1.9, id="non_integral_float"),
+        pytest.param(True, id="boolean"),
+        pytest.param(b"1", id="bytes"),
+        pytest.param("1", id="text"),
+    ],
+)
+def test_load_source_backfills_unusable_color_signal(
+    admitted_headers: MagicMock, invalid_transfer: object
+) -> None:
+    props = {"_Transfer": invalid_transfer, "_Primaries": 9}
+    core = SimpleNamespace(
+        lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
+    )
+    admitted_headers.video_stream["color_transfer"] = "smpte2084"
+
+    source = load_source(Path("video.mkv"), cast(Core, core))
+
+    assert source.is_hdr is True
+    assert source.hdr_metadata is not None
+    assert source.hdr_metadata.transfer == 16
+
+
 def test_load_source_merges_partial_frame_signal_before_hdr_classification(
-    monkeypatch: pytest.MonkeyPatch,
+    admitted_headers: MagicMock,
 ) -> None:
     from frame_compare.vs.types import HDRMetadata
 
@@ -453,10 +371,8 @@ def test_load_source_merges_partial_frame_signal_before_hdr_classification(
     core = SimpleNamespace(
         lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
     )
-    monkeypatch.setattr(
-        source_module,
-        "probe_hdr_metadata",
-        lambda _path: HDRMetadata("probe mastering", 900, 350, 9, 1, 1),
+    admitted_headers.video_stream.update(
+        color_transfer="bt709", color_primaries="bt2020", color_space="bt709"
     )
 
     source = load_source(Path("video.mkv"), cast(Core, core))
@@ -465,64 +381,28 @@ def test_load_source_merges_partial_frame_signal_before_hdr_classification(
     assert source.hdr_metadata == HDRMetadata("frame mastering", 1000, 400, 9, 16, 9)
 
 
-@pytest.mark.parametrize(
-    ("props", "probed_metadata"),
-    [
-        (
-            {"_Transfer": 16, "_Primaries": 2, "_Matrix": 9},
-            (9, 2, 2),
-        ),
-        (
-            {"_Transfer": 2, "_Primaries": 9, "_Matrix": 9},
-            (2, 16, 2),
-        ),
-    ],
-)
-def test_load_source_combines_partial_frame_and_probe_signal_for_hdr(
-    monkeypatch: pytest.MonkeyPatch,
-    props: dict[str, object],
-    probed_metadata: tuple[int, int, int],
-) -> None:
-    from frame_compare.vs.types import HDRMetadata
-
-    core = SimpleNamespace(
-        lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
-    )
-    primaries, transfer, matrix = probed_metadata
-    monkeypatch.setattr(
-        source_module,
-        "probe_hdr_metadata",
-        lambda _path: HDRMetadata(None, None, None, primaries, transfer, matrix),
-    )
-
-    source = load_source(Path("video.mkv"), cast(Core, core))
-
-    assert source.is_hdr is True
-    assert source.hdr_metadata == HDRMetadata(None, None, None, 9, 16, 9)
-
-
 def test_load_source_backfills_malformed_matrix_without_overriding_explicit_signal(
-    monkeypatch: pytest.MonkeyPatch,
+    admitted_headers: MagicMock,
 ) -> None:
     from frame_compare.vs.types import HDRMetadata
 
-    props = {"_Transfer": b"16", "_Primaries": "9", "_Matrix": "malformed"}
+    props = {"_Transfer": 16, "_Primaries": 9, "_Matrix": "malformed"}
     core = SimpleNamespace(
         lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
     )
-    probe = MagicMock(return_value=HDRMetadata(None, None, None, 1, 1, 9))
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", probe)
+    admitted_headers.video_stream.update(
+        color_transfer="bt709", color_primaries="bt709", color_space="bt2020nc"
+    )
 
     source = load_source(Path("video.mkv"), cast(Core, core))
 
     assert source.is_hdr is True
     assert source.hdr_metadata == HDRMetadata(None, None, None, 9, 16, 9)
-    probe.assert_called_once_with(Path("video.mkv"))
 
 
 @pytest.mark.parametrize("matrix", [None, "malformed"])
-def test_load_source_keeps_explicit_sdr_without_ffprobe(
-    monkeypatch: pytest.MonkeyPatch,
+def test_load_source_keeps_explicit_sdr(
+    admitted_headers: MagicMock,
     matrix: object,
 ) -> None:
     props: dict[str, object] = {"_Transfer": 1, "_Primaries": 1}
@@ -531,53 +411,12 @@ def test_load_source_keeps_explicit_sdr_without_ffprobe(
     core = SimpleNamespace(
         lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
     )
-    probe_hdr_metadata = MagicMock(side_effect=RuntimeError("ffprobe failed"))
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", probe_hdr_metadata)
+    admitted_headers.video_stream.update(color_transfer="smpte2084", color_primaries="bt2020")
 
     source = load_source(Path("video.mkv"), cast(Core, core))
 
     assert source.is_hdr is False
     assert source.hdr_metadata is None
-    probe_hdr_metadata.assert_not_called()
-
-
-def test_load_source_wraps_malformed_ffprobe_metadata(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from frame_compare.utils.ffmpeg_errors import FFmpegError
-
-    def fail_probe(_path: Path) -> None:
-        raise FFmpegError("ffprobe returned invalid json", 0)
-
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", fail_probe)
-
-    with pytest.raises(SourceLoadError) as exc_info:
-        load_source(Path("video.mkv"), cast(Core, make_mock_core()))
-
-    assert exc_info.value.code == "FC-4015"
-
-
-# Apply Trim Tests
-
-
-@pytest.mark.parametrize(
-    "end, expected_frames", [(200, 101), (None, 900)], ids=["inclusive_end", "to_end"]
-)
-def test_apply_trim_frame_count(end: int | None, expected_frames: int) -> None:
-    clip = MockClip(num_frames=1000)
-    source = SourceInfo(
-        clip=cast(VideoNode, clip),
-        width=1920,
-        height=1080,
-        num_frames=1000,
-        fps=Fraction(24, 1),
-        format=cast(VideoFormat, SimpleNamespace()),
-        frame_props={},
-        is_hdr=False,
-        hdr_metadata=None,
-    )
-    trimmed = apply_trim(source, 100, end)
-    assert trimmed.num_frames == expected_frames
 
 
 @pytest.mark.parametrize(
@@ -633,15 +472,26 @@ def test_load_source_hdr_cases(
             assert getattr(source.hdr_metadata, field) == value
 
 
-@pytest.mark.parametrize("stage", ["load", "frame", "index_retry"])
+@pytest.mark.parametrize(
+    ("stage", "signaled_sdr"),
+    [
+        pytest.param("load", False, id="load"),
+        pytest.param("index_retry", False, id="index-retry"),
+        pytest.param("frame", False, id="frame-unspecified"),
+        pytest.param("frame", True, id="frame-sdr"),
+    ],
+)
 def test_load_source_stops_native_admission_after_interruption(
-    stage: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    stage: str,
+    signaled_sdr: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from frame_compare.utils.cancellation import _RunInterrupt, cancellation_checkpoint
 
     video_path = tmp_path / "video.mkv"
-    index_path = source_index_path(video_path)
-    index_path.write_bytes(b"existing-index")
+    video_path.touch()
+    cache = ManagedSourceIndexCache(tmp_path.resolve() / "generated")
     calls: list[str] = []
 
     async def run() -> None:
@@ -657,23 +507,294 @@ def test_load_source_stops_native_admission_after_interruption(
 
         def loader(_path: str, **_kwargs: object) -> MockClip:
             calls.append("load")
+            if _kwargs["cache"] == 1:
+                Path(cast(str, _kwargs["cachefile"])).write_bytes(b"staged")
             if stage in {"load", "index_retry"}:
                 task.cancel()
             if stage == "index_retry":
                 raise RuntimeError("failed to construct index")
-            return InterruptingClip()
+            return InterruptingClip(
+                frame_props={"_Primaries": 1, "_Transfer": 1, "_Matrix": 1} if signaled_sdr else {}
+            )
 
-        def probe(_path: Path) -> None:
-            calls.append("probe")
+        def read_signal(_stream: object) -> None:
+            calls.append("signal")
 
-        monkeypatch.setattr(source_module, "probe_hdr_metadata", probe)
+        monkeypatch.setattr(source_module, "hdr_metadata_from_stream", read_signal)
         core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
         with pytest.raises(_RunInterrupt):
-            load_source(video_path, cast(Core, core))
+            load_source(video_path, cast(Core, core), index_cache=cache)
         assert calls == (["load", "frame"] if stage == "frame" else ["load"])
-        assert index_path.read_bytes() == b"existing-index"
+        assert not list(cache.root.glob(".stage-*"))
+        assert bool(list(cache.root.glob("*.lwi"))) == (stage == "frame")
         assert task.cancelling() == 1
         await cancellation_checkpoint()
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(run())
+
+
+@pytest.mark.vs_required
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "multiple-video",
+        "attached-cover",
+        "no-ffprobe",
+        "no-ffprobe-untagged",
+        "multiple-override",
+        "cover-override",
+        "invalid-override",
+    ],
+)
+def test_load_source_real_video_stream_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    import json
+    import shutil
+
+    import vapoursynth as vs
+    from PIL import Image
+
+    from frame_compare.utils.subproc import run_subprocess
+
+    if isinstance(cast(object, vs), MagicMock) or not hasattr(vs.core, "lsmas"):
+        pytest.skip("native VapourSynth with L-SMASH is unavailable")
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        pytest.skip("FFmpeg tools are unavailable")
+    ffprobe = shutil.which("ffprobe")
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffprobe is not None and ffmpeg is not None
+    video = tmp_path / "streams.mp4"
+    if mode in {"no-ffprobe", "no-ffprobe-untagged"}:
+        color_tags = (
+            [
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-colorspace",
+                "bt709",
+                "-x264-params",
+                "colorprim=bt709:transfer=bt709:colormatrix=bt709",
+            ]
+            if mode == "no-ffprobe"
+            else []
+        )
+        run_subprocess(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=white:s=32x24:r=2",
+                "-frames:v",
+                "2",
+                "-c:v",
+                "libx264",
+                *color_tags,
+                str(video),
+            ],
+            timeout_seconds=15,
+        )
+        monkeypatch.delenv("FRAME_COMPARE_FFPROBE_EXECUTABLE", raising=False)
+        monkeypatch.setenv("PATH", "")
+        with pytest.raises(SourceLoadError, match="required to verify source dimensions"):
+            load_source(video)
+        return
+    if mode in {"multiple-video", "multiple-override", "invalid-override"}:
+        inputs = [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=64x48:r=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=white:s=32x24:r=2",
+        ]
+        encoding = ["-c:v", "libx264", "-frames:v", "2"]
+    else:
+        cover = tmp_path / "cover.png"
+        Image.new("RGB", (64, 48), (255, 0, 0)).save(cover)
+        # Map the cover first; the MP4 demuxer may expose cover art after tracks.
+        inputs = ["-i", str(cover), "-f", "lavfi", "-i", "color=white:s=32x24:r=2"]
+        encoding = [
+            "-c:v:0",
+            "png",
+            "-disposition:v:0",
+            "attached_pic",
+            "-c:v:1",
+            "libx264",
+            "-frames:v:1",
+            "2",
+            "-x264-params:v:1",
+            "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+            "-color_primaries:v:1",
+            "bt2020",
+            "-color_trc:v:1",
+            "smpte2084",
+            "-colorspace:v:1",
+            "bt2020nc",
+        ]
+    run_subprocess(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            *inputs,
+            "-map",
+            "0:v",
+            "-map",
+            "1:v",
+            *encoding,
+            str(video),
+        ],
+        timeout_seconds=15,
+    )
+    if mode.endswith("-override"):
+        monkeypatch.setenv("PATH", "")
+        monkeypatch.setenv("FRAME_COMPARE_FFPROBE_EXECUTABLE", ffprobe)
+        monkeypatch.setenv("FRAME_COMPARE_FFMPEG_EXECUTABLE", ffmpeg)
+    if mode == "invalid-override":
+        monkeypatch.setenv("FRAME_COMPARE_FFPROBE_EXECUTABLE", str(tmp_path / "missing-ffprobe"))
+        with pytest.raises(SourceLoadError):
+            load_source(video)
+        assert not list(tmp_path.glob("*.lwi"))
+        return
+    if mode in {"multiple-video", "multiple-override"}:
+        with pytest.raises(SourceLoadError, match="multiple video streams are not supported"):
+            load_source(video)
+        assert not list(tmp_path.glob("*.lwi"))
+        return
+    # This generated MP4 has one track and cover metadata at the end of moov.
+    # Put udta before trak so the demuxer discovers the attached picture first.
+    # Atom byte counts stay unchanged, preserving every media chunk offset.
+    data = video.read_bytes()
+    moov_start = data.index(b"moov") - 4
+    moov_size = int.from_bytes(data[moov_start : moov_start + 4], "big")
+    assert moov_size >= 8 and moov_start + moov_size == len(data)
+    children: list[bytes] = []
+    cursor = moov_start + 8
+    while cursor < len(data):
+        size = int.from_bytes(data[cursor : cursor + 4], "big")
+        assert 8 <= size <= len(data) - cursor
+        children.append(data[cursor : cursor + size])
+        cursor += size
+    assert [child[4:8] for child in children] == [b"mvhd", b"trak", b"udta"]
+    video.write_bytes(data[: moov_start + 8] + children[0] + children[2] + children[1])
+    stream_probe = run_subprocess(
+        ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(video)],
+        timeout_seconds=15,
+    )
+    streams = json.loads(stream_probe.stdout)["streams"]
+    assert [(stream["index"], stream["disposition"]["attached_pic"]) for stream in streams] == [
+        (0, 1),
+        (1, 0),
+    ]
+    source = load_source(video)
+    assert (source.width, source.height) == (32, 24)
+    assert source.is_hdr is True
+    metadata = source.hdr_metadata
+    assert metadata is not None
+    assert (metadata.color_primaries, metadata.transfer, metadata.matrix) == (9, 16, 9)
+
+
+@pytest.fixture
+def encode_source() -> Callable[[Path, int], None]:
+    import shutil
+
+    from frame_compare.utils.subproc import run_subprocess
+
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        pytest.skip("FFmpeg tools are unavailable")
+
+    def encode(path: Path, size: int) -> None:
+        run_subprocess(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"testsrc2=size={size}x{size}:rate=4",
+                "-frames:v",
+                "4",
+                "-c:v",
+                "libx264",
+                "-g",
+                "1",
+                str(path),
+            ],
+            timeout_seconds=15,
+        )
+
+    return encode
+
+
+@pytest.mark.integration
+def test_real_concat_manifest_is_refused_before_native_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encode_source: Callable[[Path, int], None]
+) -> None:
+    from frame_compare.utils.subproc import run_subprocess
+
+    first, second = tmp_path / "first.mp4", tmp_path / "second.mp4"
+    encode_source(first, 64)
+    encode_source(second, 64)
+    manifest = tmp_path / "input.mp4"
+    manifest.write_text("ffconcat version 1.0\nfile first.mp4\nfile second.mp4\n", encoding="ascii")
+    detected = run_subprocess(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=format_name",
+            "-of",
+            "csv=p=0",
+            str(manifest),
+        ],
+        timeout_seconds=15,
+    )
+    assert detected.stdout.strip() == b"concat"
+    cache = ManagedSourceIndexCache(tmp_path.resolve() / "generated")
+    monkeypatch.setattr(source_module, "admit_source", admission_module.admit_source)
+    scan = MagicMock(side_effect=AssertionError("concat must be refused before scanning"))
+    monkeypatch.setattr(admission_module, "_scan_video_frames", scan)
+    loader = MagicMock()
+    core = SimpleNamespace(lsmas=loader)
+
+    with pytest.raises(SourceLoadError, match="container format is not supported") as error:
+        load_source(manifest, cast(Core, core), index_cache=cache)
+
+    assert error.value.context.code == "FC-4015"
+    scan.assert_not_called()
+    loader.LWLibavSource.assert_not_called()
+    assert not cache.root.exists()
+
+
+@pytest.mark.vs_required
+def test_self_contained_mp4_reuses_managed_geometry_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encode_source: Callable[[Path, int], None]
+) -> None:
+    import vapoursynth as vs
+
+    if isinstance(cast(object, vs), MagicMock) or not hasattr(vs.core, "lsmas"):
+        pytest.skip("native VapourSynth with L-SMASH is unavailable")
+    video = tmp_path / "input.mp4"
+    encode_source(video, 64)
+    cache = ManagedSourceIndexCache(tmp_path.resolve() / "generated")
+    assert load_source(video, index_cache=cache, scan_frame_geometry=True).num_frames == 4
+    assert cache.validated_index(video, scan_frame_geometry=True) is not None
+
+    def unexpected_scan(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("The warm managed open repeated the full scan")
+
+    monkeypatch.setattr(admission_module.SourceAdmission, "scan", unexpected_scan)
+    assert load_source(video, index_cache=cache, scan_frame_geometry=True).num_frames == 4

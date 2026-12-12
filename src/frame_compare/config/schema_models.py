@@ -28,12 +28,14 @@ from frame_compare.config.schema_enums import (
     SourceMatchFpsMode,
     ToneCurve,
     TonemapPreset,
+    TonemapSpeed,
     ViewerMode,
     Visibility,
     VsScreenshotWriter,
 )
 from frame_compare.config.slowpics import validate_slowpics_title_template
-from frame_compare.config.text_validation import reject_control_characters
+from frame_compare.config.text_validation import reject_control_characters, reject_label_controls
+from frame_compare.utils.canvas import validate_canvas_size
 
 _EFFECTIVE_FPS_PATTERN = re.compile(r"^[0-9]+/[0-9]+$")
 
@@ -45,9 +47,8 @@ class PathsConfig(BaseModel):
 
     input_dir: str = "comparison_videos"
     generated_dir: str = "generated"
-    config_dir: str = "config"
 
-    @field_validator("input_dir", "generated_dir", "config_dir")
+    @field_validator("input_dir", "generated_dir")
     @classmethod
     def validate_filesystem_path(cls, value: str, info: ValidationInfo) -> str:
         field_name = info.field_name or "path"
@@ -86,6 +87,19 @@ class AnalysisConfig(BaseModel):
     dark_quantile: float = Field(default=0.05, ge=0.0, le=0.5)
     bright_quantile: float = Field(default=0.95, ge=0.5, le=1.0)
 
+    @property
+    def generated_frame_count(self) -> int:
+        return (
+            self.random_frame_count
+            + self.dark_frame_count
+            + self.bright_frame_count
+            + self.motion_frame_count
+        )
+
+    @property
+    def requested_frame_count(self) -> int:
+        return len(self.user_frames) + self.generated_frame_count
+
     @field_validator("user_frames")
     @classmethod
     def validate_user_frames(cls, value: list[int]) -> list[int]:
@@ -95,13 +109,7 @@ class AnalysisConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_requested_frame_total(self) -> AnalysisConfig:
-        requested = (
-            len(self.user_frames)
-            + self.random_frame_count
-            + self.dark_frame_count
-            + self.bright_frame_count
-            + self.motion_frame_count
-        )
+        requested = self.requested_frame_count
         if requested == 0:
             raise ValueError("at least one analysis frame selector must request a frame")
         if requested > 100:
@@ -123,6 +131,21 @@ class AudioAlignmentConfig(BaseModel):
     channel_strategy: Literal["mono_downmix", "best_channel"] = "mono_downmix"
     reference_stream: int | None = Field(default=None, ge=0)
     comparison_streams: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+
+    @field_validator("previous_offsets")
+    @classmethod
+    def validate_previous_offsets(
+        cls, value: Literal["disabled", "prompt", "always"], info: ValidationInfo
+    ) -> Literal["disabled", "prompt", "always"]:
+        if value != "disabled":
+            requirements: list[str] = []
+            if info.data.get("cache_results") is False:
+                requirements.append("audio_alignment.cache_results = true")
+            if info.data.get("force_interactive") is True:
+                requirements.append("audio_alignment.force_interactive = false")
+            if requirements:
+                raise ValueError("Previous offset reuse requires " + " and ".join(requirements))
+        return value
 
 
 class SourceActiveRectConfig(BaseModel):
@@ -152,7 +175,7 @@ class SourceOverrideConfig(BaseModel):
     def validate_label(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        reject_control_characters(value, field_name="label")
+        reject_label_controls(value, field_name="label")
         normalized = value.strip()
         if not normalized:
             raise ValueError("label must not be empty")
@@ -194,6 +217,7 @@ class SourcesConfig(BaseModel):
     match_fps: SourceMatchFpsMode = SourceMatchFpsMode.DISABLED
     label_mode: Literal["stem", "filename", "parsed"] = "stem"
     label_parser: Literal["auto", "guessit", "anitopy"] = "auto"
+    scan_frame_geometry: bool = False
     overrides: dict[str, SourceOverrideConfig] = Field(default_factory=dict)
 
 
@@ -202,11 +226,9 @@ class ScreenshotsConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    use_ffmpeg: bool = False
     overlay_mode: OverlayMode = OverlayMode.STANDARD
     include_frame_number: bool = True
     png_compression: int = Field(default=6, ge=0, le=9)
-    ffmpeg_timeout_seconds: float = Field(default=30.0, ge=5.0)
     geometry_mode: ScreenshotGeometryMode = ScreenshotGeometryMode.NATIVE
     active_rect_detection: ScreenshotActiveRectDetection = ScreenshotActiveRectDetection.AUTO
     aligned_scale_policy: ScreenshotAlignedScalePolicy = ScreenshotAlignedScalePolicy.LARGEST_ACTIVE
@@ -219,14 +241,17 @@ class ScreenshotsConfig(BaseModel):
     def validate_aligned_target_dimension(cls, value: int | None) -> int | None:
         if value is None:
             return value
-        if value <= 0:
-            raise ValueError("aligned target dimensions must be positive")
+        validate_canvas_size(value, 1, label="Aligned target")
         if value % 2 != 0:
             raise ValueError("aligned target dimensions must be even")
         return value
 
     @model_validator(mode="after")
     def validate_aligned_target_policy(self) -> ScreenshotsConfig:
+        if self.aligned_target_width is not None and self.aligned_target_height is not None:
+            validate_canvas_size(
+                self.aligned_target_width, self.aligned_target_height, label="Aligned target"
+            )
         if self.geometry_mode != ScreenshotGeometryMode.ALIGNED:
             return self
 
@@ -255,6 +280,7 @@ class ColorConfig(BaseModel):
 
     enable_tonemap: bool = True
     preset: TonemapPreset = TonemapPreset.REFERENCE
+    tonemap_speed: TonemapSpeed = TonemapSpeed.QUALITY
     target_nits: int = Field(default=100, ge=100, le=1000)
     tone_curve: ToneCurve = ToneCurve.BT2390
     gamma_lift: bool = False
@@ -270,7 +296,7 @@ class SlowpicsConfig(BaseModel):
     confirm_upload_after_report: bool = False
     visibility: Visibility = Visibility.PUBLIC
     delete_after_upload: bool = False
-    timeout_seconds: float = Field(default=60.0, ge=10.0)
+    timeout_seconds: float = Field(default=60.0, ge=10.0, allow_inf_nan=False)
     max_retries: int = Field(default=3, ge=1, le=10)
     title: str = ""
     title_template: str = ""
@@ -279,7 +305,7 @@ class SlowpicsConfig(BaseModel):
     tmdb_id: Annotated[int, Field(strict=True, gt=0)] | None = None
     tmdb_media_type: Literal["movie", "tv"] | None = None
     remove_after_days: Annotated[int, Field(strict=True, ge=0, le=999999)] = 0
-    image_upload_timeout_seconds: float = Field(default=180.0, ge=10.0)
+    image_upload_timeout_seconds: float = Field(default=180.0, ge=10.0, allow_inf_nan=False)
     copy_url_to_clipboard: bool = True
     open_in_browser: bool = True
     create_url_shortcut: bool = True
@@ -319,8 +345,7 @@ class TmdbConfig(BaseModel):
 
     api_key: str | None = None
     enabled: bool = True
-    unattended: bool = False
-    timeout_seconds: float = Field(default=10.0, ge=1.0)
+    timeout_seconds: float = Field(default=10.0, ge=1.0, allow_inf_nan=False)
     year_tolerance: int = Field(default=2, ge=0, le=5)
     category_preference: Literal["movie", "tv"] | None = None
 

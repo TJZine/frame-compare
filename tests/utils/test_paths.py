@@ -91,8 +91,6 @@ def test_workspace_paths_rejects_junctioned_run_directory(
         run_dir=None,
         screenshots_dir=tmp_path / "screenshots",
         generated_dir=generated_root,
-        config_dir=tmp_path / "config",
-        config_file=tmp_path / "config" / "config.toml",
     )
 
     monkeypatch.setattr(Path, "is_junction", lambda path: path == run_dir)

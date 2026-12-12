@@ -18,6 +18,37 @@ def _assert_ok_glyph_prefixed(output: str, fragment: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("base", "preset", "bad_setting"),
+    [
+        ("[other_tool]\nflag = true", "[analysis]\nrandom_frame_count = 22", "other_tool"),
+        (
+            "[audio_alignment]\ncache_results = false",
+            '[audio_alignment]\nprevious_offsets = "always"',
+            "cache_results",
+        ),
+    ],
+    ids=["foreign-root", "incompatible-applied-preset"],
+)
+def test_preset_apply_leaves_invalid_write_candidate_untouched(
+    base: str, preset: str, bad_setting: str, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    with isolated_cli_filesystem(tmp_path, monkeypatch):
+        root = Path("workspace")
+        config_path = _write_minimal_config(root)
+        original = MINIMAL_CONFIG + "\n" + base
+        config_path.write_text(original, encoding="utf-8")
+        presets_dir = root / "config" / "presets"
+        presets_dir.mkdir()
+        (presets_dir / "demo.toml").write_text(preset, encoding="utf-8")
+
+        result = runner.invoke(app, ["preset", "apply", "demo", "--root", str(root)])
+
+        assert result.exit_code == int(ExitCode.CONFIG_ERROR), result.output
+        assert bad_setting in result.stderr
+        assert config_path.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize(
     ("name", "code"),
     [("missing", "FC-1004"), ("../escape", "FC-1006")],
     ids=["missing", "invalid-name"],
@@ -277,8 +308,8 @@ def test_preset_list_error_does_not_suggest_unsupported_verbose(
 
     assert result.exit_code == int(ExitCode.CONFIG_ERROR)
     assert "--verbose" not in result.stderr
-    assert "Details:" in result.stderr
-    assert "path:" in result.stderr
+    assert "Details:" not in result.stderr
+    assert "Configuration file not found: missing.toml" in result.stderr
 
 
 def test_preset_list_error_uses_default_terminal_color_policy(

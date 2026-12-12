@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from frame_compare.services.alignment_keys import alignment_key
+from frame_compare.services.alignment_resolution import resolution_from_reuse
 from frame_compare.services.alignment_reuse_cache import (
     comparison_cache_key,
     load_reusable_offset_entries,
@@ -13,22 +16,22 @@ from frame_compare.services.alignment_reuse_prompt import (
     previous_offset_prompt_input_from_rows,
     prompt_for_previous_offset_reuse,
 )
-from frame_compare.services.alignment_sources import require_current_alignment_sources
 from frame_compare.services.errors import AudioAlignmentError
 from frame_compare.services.types import (
     AlignmentConfig,
-    AlignmentProvenance,
     AlignmentResult,
+    ComparisonResolution,
     ReusableAlignmentEntry,
 )
+from frame_compare.utils.alignment_math import aligned_frame_ranges
 from frame_compare.utils.cancellation import raise_if_cancelling
 from frame_compare.utils.progress_protocol import ProgressReporter
 from frame_compare.utils.types import AlignmentClipRequest, AlignmentRequest
 
 __all__ = [
     "apply_shared_reuse",
+    "can_reuse_written_offsets_without_confirmation",
     "prompt_for_previous_alignment_offset_reuse",
-    "shared_write_is_service_eligible",
     "validate_previous_offsets_policy",
 ]
 
@@ -75,7 +78,7 @@ def _shared_reuse_prompt_input(
                 time_offset_seconds=result.time_offset_seconds,
                 accepted_at=entry.accepted_at,
                 source="computed" if entry.origin == "computed" else "confirmed",
-                presentation_name=comparison.presentation_name,
+                short_name=comparison.short_name,
             )
         )
     return previous_offset_prompt_input_from_rows(
@@ -84,85 +87,41 @@ def _shared_reuse_prompt_input(
     )
 
 
-def _apply_cached_alignment_result(
-    *,
-    request: AlignmentRequest,
-    comparison: AlignmentClipRequest,
-    result: AlignmentResult,
-    results_map: dict[str, AlignmentResult],
-    provenances: dict[str, AlignmentProvenance],
-    computed_cache_hit: bool,
-) -> None:
-    raise_if_cancelling()
-    require_current_alignment_sources(request)
-    key = _alignment_key_from_request(request, comparison)
-    comparison_key = comparison_cache_key(comparison)
-    results_map[key] = result
-    provenances[key] = AlignmentProvenance(
-        result=result,
-        comparison_cache_key=comparison_key,
-        provenance="shared_computed_offsets" if computed_cache_hit else "shared_previous_offsets",
-        evidence_availability="historical_details_unavailable",
+def can_reuse_written_offsets_without_confirmation(
+    request: AlignmentRequest, resolutions: Sequence[ComparisonResolution]
+) -> bool:
+    """Whether a written source set can supply the next run without confirming offsets."""
+    return request.previous_offsets == "always" or all(
+        resolution.origin != "interactive_confirmed_this_run"
+        or (resolution.computed_fallback is not None and resolution.computed_fallback.applied)
+        for resolution in resolutions
     )
 
 
 def apply_shared_reuse(
     *,
     request: AlignmentRequest,
-    unresolved_comparisons: list[AlignmentClipRequest],
-    results_map: dict[str, AlignmentResult],
-    provenances: dict[str, AlignmentProvenance],
     cache_results: bool,
     progress: ProgressReporter | None,
     no_color: bool,
-) -> bool:
+    verbose: bool = False,
+) -> tuple[dict[str, ComparisonResolution], bool]:
     """Apply shared cache hits and return whether confirmed reuse completed alignment."""
-    if not cache_results or not unresolved_comparisons:
-        return False
+    if not cache_results or not request.comparisons:
+        return {}, False
 
-    reusable_entries = load_reusable_offset_entries(
-        request,
-        comparisons=unresolved_comparisons,
-    )
+    reusable_entries = load_reusable_offset_entries(request)
     if reusable_entries is None:
-        return False
+        return {}, False
 
-    confirmed_comparisons: list[AlignmentClipRequest] = []
-    for comparison in unresolved_comparisons:
-        entry = reusable_entries[comparison_cache_key(comparison)]
-        if entry.origin == "computed":
-            _apply_cached_alignment_result(
-                request=request,
-                comparison=comparison,
-                result=entry.result,
-                results_map=results_map,
-                provenances=provenances,
-                computed_cache_hit=True,
-            )
-            continue
-        confirmed_comparisons.append(comparison)
-
-    if not confirmed_comparisons:
-        return False
-
-    if request.previous_offsets == "disabled":
-        for comparison in confirmed_comparisons:
-            entry = reusable_entries[comparison_cache_key(comparison)]
-            if entry.computed_result is None:
-                continue
-            _apply_cached_alignment_result(
-                request=request,
-                comparison=comparison,
-                result=entry.computed_result,
-                results_map=results_map,
-                provenances=provenances,
-                computed_cache_hit=True,
-            )
-        return False
-
-    prompt_accepted_confirmed = False
-    if request.previous_offsets == "prompt":
-        accepted = prompt_for_previous_alignment_offset_reuse(
+    confirmed_comparisons = [
+        comparison
+        for comparison in request.comparisons
+        if reusable_entries[comparison_cache_key(comparison)].origin == "interactive_confirmed"
+    ]
+    reuse_confirmed = bool(confirmed_comparisons) and request.previous_offsets == "always"
+    if confirmed_comparisons and request.previous_offsets == "prompt":
+        reuse_confirmed = prompt_for_previous_alignment_offset_reuse(
             prompt_input=_shared_reuse_prompt_input(
                 request=request,
                 unresolved_comparisons=confirmed_comparisons,
@@ -170,60 +129,44 @@ def apply_shared_reuse(
             ),
             progress=progress,
             no_color=no_color,
+            verbose=verbose,
         )
-        if not accepted:
-            for comparison in confirmed_comparisons:
-                entry = reusable_entries[comparison_cache_key(comparison)]
-                if entry.computed_result is None:
-                    continue
-                _apply_cached_alignment_result(
-                    request=request,
-                    comparison=comparison,
-                    result=entry.computed_result,
-                    results_map=results_map,
-                    provenances=provenances,
-                    computed_cache_hit=True,
-                )
-            return False
-        prompt_accepted_confirmed = True
-
-    for comparison in confirmed_comparisons:
-        comparison_key = comparison_cache_key(comparison)
-        result = reusable_entries[comparison_key].result
-        _apply_cached_alignment_result(
-            request=request,
-            comparison=comparison,
-            result=result,
-            results_map=results_map,
-            provenances=provenances,
-            computed_cache_hit=False,
-        )
-    return prompt_accepted_confirmed or request.previous_offsets == "always"
-
-
-def shared_write_is_service_eligible(
-    *,
-    request: AlignmentRequest,
-    provenances: dict[str, AlignmentProvenance],
-) -> bool:
-    if not request.comparisons:
-        return False
-    has_current_run_write = False
+    choices: list[tuple[AlignmentClipRequest, AlignmentResult, bool]] = []
     for comparison in request.comparisons:
-        provenance = provenances.get(_alignment_key_from_request(request, comparison))
-        if provenance is None:
-            return False
-        if provenance.provenance in {"computed_this_run", "interactive_confirmed_this_run"}:
-            has_current_run_write = True
-        if provenance.provenance not in {
-            "computed_this_run",
-            "shared_computed_offsets",
-            "interactive_confirmed_this_run",
-        }:
-            return False
-        if not provenance.result.applied:
-            return False
-    return has_current_run_write
+        comparison_key = comparison_cache_key(comparison)
+        entry = reusable_entries[comparison_key]
+        used_confirmation = entry.origin == "interactive_confirmed" and reuse_confirmed
+        result = (
+            entry.result
+            if entry.origin == "computed" or used_confirmation
+            else entry.computed_result
+        )
+        if result is not None:
+            choices.append((comparison, result, used_confirmation))
+
+    # Declining confirmation can form a different set from the primary offsets
+    # validated by the cache reader. Pending comparisons will be aligned afresh.
+    if (
+        confirmed_comparisons
+        and not reuse_confirmed
+        and aligned_frame_ranges(
+            request.reference.base_frames,
+            [clip.base_frames for clip, _, _ in choices],
+            [result.frame_offset for _, result, _ in choices],
+        )
+        is None
+    ):
+        return {}, False
+
+    resolutions: dict[str, ComparisonResolution] = {}
+    for comparison, result, used_confirmation in choices:
+        raise_if_cancelling()
+        resolutions[_alignment_key_from_request(request, comparison)] = resolution_from_reuse(
+            result,
+            comparison_cache_key=comparison_cache_key(comparison),
+            computed=not used_confirmation,
+        )
+    return resolutions, reuse_confirmed
 
 
 def prompt_for_previous_alignment_offset_reuse(
@@ -231,10 +174,12 @@ def prompt_for_previous_alignment_offset_reuse(
     prompt_input: PreviousOffsetPromptInput,
     progress: ProgressReporter | None,
     no_color: bool,
+    verbose: bool = False,
 ) -> bool:
     """Prompt for shared previous-offset reuse without owning reuse precedence."""
     return prompt_for_previous_offset_reuse(
         prompt_input=prompt_input,
         progress=progress,
         no_color=no_color,
+        verbose=verbose,
     )

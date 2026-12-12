@@ -7,31 +7,66 @@ from _pytest.monkeypatch import MonkeyPatch
 
 from frame_compare.cli.entry import app
 from frame_compare.cli.errors import ExitCode
-from frame_compare.cli.run_command import RunCliOptions, build_run_request_from_cli
 from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.config.schema import OverlayMode, ToneCurve, TonemapPreset
+from frame_compare.config.schema_enums import TonemapSpeed
 from frame_compare.orchestration import RunDependencies, RunRequest, RunResult
+from frame_compare.orchestration.run_inputs import acquire_run_config, resolve_run_workspace
 
 from .cli_helpers import (
     MINIMAL_CONFIG,
     _invoke_run_with_minimal_workspace,
     _normalize_cli_help,
+    _write_minimal_config,
     isolated_cli_filesystem,
     runner,
 )
 
 
-def test_run_exits_processing_error_when_runner_returns_unsuccessful(
-    monkeypatch: MonkeyPatch,
-    tmp_path: Path,
+def test_write_config_validates_after_cli_and_environment_overrides(
+    tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    def _run(_request: RunRequest, dependencies: RunDependencies | None = None) -> RunResult:
-        return RunResult(success=False)
+    monkeypatch.setenv("FRAME_COMPARE_ANALYSIS__USER_FRAMES", "[7]")
+    monkeypatch.setenv("FRAME_COMPARE_FFMPEG_EXECUTABLE", "unrelated-runtime-setting")
+    with isolated_cli_filesystem(tmp_path, monkeypatch):
+        root = Path("workspace")
+        config_path = root / "config" / "config.toml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text(
+            MINIMAL_CONFIG + "\n[analysis]\nrandom_frame_count = 100\n", encoding="utf-8"
+        )
 
-    monkeypatch.setattr("frame_compare.cli.entry.runner.run", _run)
+        result = runner.invoke(
+            app,
+            ["run", "--root", str(root), "--write-config", "--random-frame-count", "0"],
+        )
 
-    result = _invoke_run_with_minimal_workspace([], tmp_path=tmp_path, monkeypatch=monkeypatch)
-    assert result.exit_code == 5
+        assert result.exit_code == 0, result.output
+        persisted = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        assert persisted["analysis"]["random_frame_count"] == 0
+        assert persisted["analysis"]["user_frames"] == [7]
+
+
+@pytest.mark.parametrize("key", ["other_tool", "TMDB"])
+def test_write_config_rejects_foreign_root_without_exposing_values(
+    key: str, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    with isolated_cli_filesystem(tmp_path, monkeypatch):
+        root = Path("workspace")
+        config_path = root / "config" / "config.toml"
+        config_path.parent.mkdir(parents=True)
+        original = MINIMAL_CONFIG + f'\n[{key}]\ntoken = "private-foreign-value"\n'
+        config_path.write_text(original, encoding="utf-8")
+
+        result = runner.invoke(app, ["run", "--root", str(root), "--write-config", "--json"])
+
+        assert result.exit_code == int(ExitCode.CONFIG_ERROR), result.output
+        assert result.stderr == ""
+        payload = json.loads(result.stdout)
+        assert payload["error"]["code"] == "FC-1003"
+        assert payload["error"]["details"]["validation_errors"][0]["loc"] == [key]
+        assert "private-foreign-value" not in result.stdout
+        assert config_path.read_text(encoding="utf-8") == original
 
 
 def test_run_builds_run_request_from_cli_args(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
@@ -57,9 +92,9 @@ def test_run_builds_run_request_from_cli_args(monkeypatch: MonkeyPatch, tmp_path
     assert result.exit_code == 0
 
     request = captured["request"]
-    assert request.config_overrides.tm_target_nits == 203
-    assert request.config_overrides.overlay_mode == OverlayMode.DIAGNOSTIC
-    assert request.config_overrides.force_interactive_alignment is True
+    assert request.inputs.config.color.target_nits == 203
+    assert request.inputs.config.screenshots.overlay_mode == OverlayMode.DIAGNOSTIC
+    assert request.inputs.config.audio_alignment.force_interactive is True
 
 
 def test_run_builds_run_request_with_typed_choice_overrides(
@@ -77,9 +112,11 @@ def test_run_builds_run_request_with_typed_choice_overrides(
     result = _invoke_run_with_minimal_workspace(
         [
             "--tm-preset",
-            "filmic",
+            "spline",
             "--tm-curve",
             "spline",
+            "--tm-speed",
+            "fast",
             "--overlay",
             "diagnostic",
         ],
@@ -89,27 +126,22 @@ def test_run_builds_run_request_with_typed_choice_overrides(
 
     assert result.exit_code == 0
     request = captured["request"]
-    assert request.config_overrides.tm_preset == TonemapPreset.FILMIC
-    assert request.config_overrides.tm_curve == ToneCurve.SPLINE
-    assert request.config_overrides.overlay_mode == OverlayMode.DIAGNOSTIC
+    assert request.inputs.config.color.preset == TonemapPreset.SPLINE
+    assert request.inputs.config.color.tone_curve == ToneCurve.SPLINE
+    assert request.inputs.config.color.tonemap_speed is TonemapSpeed.FAST
+    assert request.inputs.config.screenshots.overlay_mode == OverlayMode.DIAGNOSTIC
 
 
-def test_cli_and_runtime_share_the_complete_config_overrides() -> None:
-    options = RunCliOptions(
-        root=Path("/workspace"),
-        config_path=Path("/workspace/config/config.toml"),
-        no_cache=True,
-        from_cache_only=False,
-        skip_analysis=False,
-        skip_metadata=True,
-        json_output=True,
-        no_color=True,
-        quiet=True,
-        verbose=False,
-        config_overrides=CLIConfigOverrides(
+def test_cli_and_runtime_share_the_complete_config_overrides(tmp_path: Path) -> None:
+    root = tmp_path
+    _write_minimal_config(root)
+    inputs = acquire_run_config(
+        root=root,
+        overrides=CLIConfigOverrides(
             input_dir=Path("external-input"),
             no_upload=True,
-            tm_preset=TonemapPreset.FILMIC,
+            tm_preset=TonemapPreset.SPLINE,
+            tm_speed=TonemapSpeed.FAST,
             tm_target_nits=203,
             tm_curve=ToneCurve.SPLINE,
             user_frames=[3, 5],
@@ -122,62 +154,38 @@ def test_cli_and_runtime_share_the_complete_config_overrides() -> None:
             force_interactive_alignment=True,
         ),
     )
-    expected = CLIConfigOverrides(
-        input_dir=Path("external-input"),
-        tm_preset=TonemapPreset.FILMIC,
-        tm_target_nits=203,
-        tm_curve=ToneCurve.SPLINE,
-        user_frames=[3, 5],
-        random_frame_count=7,
-        dark_frame_count=2,
-        bright_frame_count=1,
-        motion_frame_count=4,
-        seed=19,
-        overlay_mode=OverlayMode.DIAGNOSTIC,
-        no_upload=True,
-        force_interactive_alignment=True,
+    assert inputs.config.analysis.user_frames == [3, 5]
+    assert inputs.config.slowpics.auto_upload is False
+    assert resolve_run_workspace(inputs).input_dir == (root / "external-input").resolve()
+
+    config = inputs.config
+    assert config.color.preset == TonemapPreset.SPLINE
+    assert config.color.target_nits == 203
+    assert config.color.tonemap_speed is TonemapSpeed.FAST
+    assert config.color.tone_curve == ToneCurve.SPLINE
+    assert config.analysis.random_frame_count == 7
+    assert config.analysis.dark_frame_count == 2
+    assert config.analysis.bright_frame_count == 1
+    assert config.analysis.motion_frame_count == 4
+    assert config.analysis.random_seed == 19
+    assert config.screenshots.overlay_mode == OverlayMode.DIAGNOSTIC
+    assert config.audio_alignment.force_interactive is True
+    assert config.audio_alignment.use_vsview is True
+
+
+def test_cli_and_runtime_preserve_absent_and_explicit_empty_overrides(tmp_path: Path) -> None:
+    root = tmp_path
+    _write_minimal_config(root).write_text(
+        MINIMAL_CONFIG + "\n[analysis]\nuser_frames = [7]\n[slowpics]\nauto_upload = true\n",
+        encoding="utf-8",
     )
-
-    assert options.config_overrides == expected
-    request = build_run_request_from_cli(options)
-    assert request.config_overrides is options.config_overrides
-    assert request.config_overrides == expected
-
-
-def test_cli_and_runtime_preserve_absent_and_explicit_empty_overrides() -> None:
-    options = RunCliOptions(
-        root=Path("/workspace"),
-        config_path=Path("/workspace/config/config.toml"),
-        no_cache=False,
-        from_cache_only=False,
-        skip_analysis=False,
-        skip_metadata=False,
-        json_output=False,
-        no_color=False,
-        quiet=False,
-        verbose=False,
-        config_overrides=CLIConfigOverrides(
-            input_dir=None,
-            no_upload=False,
-            tm_preset=None,
-            tm_target_nits=None,
-            tm_curve=None,
-            user_frames=[],
-            random_frame_count=None,
-            dark_frame_count=None,
-            bright_frame_count=None,
-            motion_frame_count=None,
-            seed=None,
-            overlay_mode=None,
-            force_interactive_alignment=False,
-        ),
+    inputs = acquire_run_config(
+        root=root,
+        overrides=CLIConfigOverrides(user_frames=[]),
     )
-    expected = CLIConfigOverrides(user_frames=[])
-
-    assert options.config_overrides == expected
-    request = build_run_request_from_cli(options)
-    assert request.config_overrides is options.config_overrides
-    assert request.config_overrides == expected
+    assert inputs.config.analysis.user_frames == []
+    assert inputs.config.slowpics.auto_upload is True
+    assert resolve_run_workspace(inputs).input_dir == (root / "comparison_videos").resolve()
 
 
 def test_run_builds_run_request_with_input_dir(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
@@ -193,7 +201,10 @@ def test_run_builds_run_request_with_input_dir(monkeypatch: MonkeyPatch, tmp_pat
         ["--input", "custom_inputs"], tmp_path=tmp_path, monkeypatch=monkeypatch
     )
     assert result.exit_code == 0
-    assert captured["request"].config_overrides.input_dir == Path("custom_inputs")
+    assert (
+        resolve_run_workspace(captured["request"].inputs).input_dir
+        == captured["request"].inputs.root / "custom_inputs"
+    )
 
 
 def test_run_write_config_respects_root_and_config_and_does_not_invoke_runner(
@@ -324,9 +335,15 @@ previous_offsets = "prompt"
     assert data["audio_alignment"]["previous_offsets"] == "prompt"
 
 
-def test_run_write_config_json_rejects_cache_conflict_before_disk_write(
+@pytest.mark.parametrize(
+    ("extra_options", "required_setting"),
+    [([], "cache_results"), (["--force-interactive-alignment"], "force_interactive")],
+)
+def test_run_write_config_json_rejects_offset_conflict_before_disk_write(
     monkeypatch: MonkeyPatch,
     tmp_path: Path,
+    extra_options: list[str],
+    required_setting: str,
 ) -> None:
     def _run(_request: RunRequest, dependencies: RunDependencies | None = None) -> RunResult:
         raise AssertionError("runner.run should not be invoked for invalid --write-config")
@@ -345,9 +362,9 @@ def test_run_write_config_json_rejects_cache_conflict_before_disk_write(
             MINIMAL_CONFIG
             + """
 [audio_alignment]
-cache_results = false
 previous_offsets = "always"
-""",
+"""
+            + ("cache_results = false\n" if required_setting == "cache_results" else ""),
             encoding="utf-8",
         )
 
@@ -361,16 +378,16 @@ previous_offsets = "always"
                 str(root),
                 "--config",
                 "config/config.toml",
+                *extra_options,
             ],
         )
 
     assert result.exit_code == int(ExitCode.CONFIG_ERROR)
     assert result.stderr == ""
     payload = json.loads(result.stdout)
-    assert {tuple(error["loc"]) for error in payload["error"]["details"]["validation_errors"]} == {
-        ("audio_alignment", "cache_results"),
-        ("audio_alignment", "previous_offsets"),
-    }
+    errors = payload["error"]["details"]["validation_errors"]
+    assert [error["loc"] for error in errors] == [["audio_alignment", "previous_offsets"]]
+    assert f"audio_alignment.{required_setting}" in errors[0]["msg"]
 
 
 @pytest.mark.parametrize(

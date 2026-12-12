@@ -1,72 +1,32 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from frame_compare.cli.errors import ExitCode
+from frame_compare.config.loader import get_default_config
 from frame_compare.config.schema import ConfigSchema
 from frame_compare.config.schema_enums import (
     OverlayMode,
     ScreenshotActiveRectDetection,
+    ScreenshotAlignedScalePolicy,
     ScreenshotGeometryMode,
 )
 from frame_compare.config.schema_models import ScreenshotsConfig
+from frame_compare.orchestration import RunDependencies, RunRequest, RunResult
 from frame_compare.render.batch.expansion import expand_batch_render_requests
-from frame_compare.render.geometry import (
-    ActiveRectSource,
-    active_picture_provenance_from_rect_source,
-    active_rect_source_from_provenance,
-)
+from frame_compare.render.errors import RenderError
 from frame_compare.render.types import PreparedRenderSource, ScreenshotBatchRequest
 from frame_compare.utils.media_facts import (
     ActivePictureFacts,
-    ActivePictureProvenance,
     PresentationState,
     SourceSignalFacts,
 )
-
-
-@pytest.mark.parametrize(
-    ("provenance", "source"),
-    [
-        ("explicit", "explicit"),
-        ("dolby_vision_l5", "metadata"),
-        ("dimension_derived", "dimension-derived"),
-        ("aspect_ratio_derived", "aspect-ratio-derived"),
-        ("content_derived", "content-derived"),
-        ("full_frame", "full-frame"),
-    ],
-)
-def test_active_picture_provenance_converts_to_geometry_source(
-    provenance: ActivePictureProvenance,
-    source: ActiveRectSource,
-) -> None:
-    assert active_rect_source_from_provenance(provenance) == source
-
-
-@pytest.mark.parametrize(
-    ("source", "provenance"),
-    [
-        ("explicit", "explicit"),
-        ("metadata", "dolby_vision_l5"),
-        ("dimension-derived", "dimension_derived"),
-        ("aspect-ratio-derived", "aspect_ratio_derived"),
-        ("content-derived", "content_derived"),
-        ("full-frame", "full_frame"),
-    ],
-)
-def test_geometry_source_converts_to_active_picture_provenance(
-    source: ActiveRectSource,
-    provenance: ActivePictureProvenance,
-) -> None:
-    assert active_picture_provenance_from_rect_source(source) == provenance
-
-
-def test_invalid_active_picture_provenance_fails_explicitly() -> None:
-    with pytest.raises(AssertionError):
-        active_rect_source_from_provenance(cast(ActivePictureProvenance, "invalid"))
+from tests.cli.cli_helpers import _invoke_run_with_minimal_workspace
+from tests.render_test_support import selections
 
 
 def _batch(
@@ -79,12 +39,9 @@ def _batch(
     return ScreenshotBatchRequest(
         clip_path=Path(f"{label}.mkv"),
         label=label,
-        source_frames=[10],
-        comparison_frames=[10],
-        selection_labels=[None],
+        frames=selections([10], [10], [None]),
         size_bytes=1,
         source_resolution=(width, height),
-        source_total_frames=100,
         signal=SourceSignalFacts(is_hdr=False),
         active_picture=active or ActivePictureFacts(0, 0, width, height, "full_frame", True),
     )
@@ -96,28 +53,34 @@ def _prepared(width: int, height: int) -> PreparedRenderSource:
         prepared_clip=MagicMock(name="prepared"),
         source_dimensions=(width, height),
         source_total_frames=100,
-        source_is_hdr=False,
         presentation_state=PresentationState.SDR,
-        tonemap_settings=None,
+        tonemap=None,
     )
 
 
+@pytest.mark.parametrize("target_size", [(None, None), (3840, None), (None, 2160)])
 @patch("frame_compare.render.batch.expansion.prepare_clip_for_render")
 def test_geometry_facts_preserve_native_active_picture_without_transform(
     mock_prepare: MagicMock,
+    target_size: tuple[int | None, int | None],
 ) -> None:
     mock_prepare.return_value = _prepared(1920, 1080)
     supplied = ActivePictureFacts(0, 140, 1920, 800, "content_derived", False)
-    requests, _, clip_facts = expand_batch_render_requests(
+    jobs = expand_batch_render_requests(
         [_batch("ref", 1920, 1080, active=supplied)],
         output_dir=Path("out"),
         config=ConfigSchema(
-            screenshots=ScreenshotsConfig(geometry_mode=ScreenshotGeometryMode.NATIVE)
+            screenshots=ScreenshotsConfig(
+                geometry_mode=ScreenshotGeometryMode.NATIVE,
+                aligned_scale_policy=ScreenshotAlignedScalePolicy.EXPLICIT_SIZE,
+                aligned_target_width=target_size[0],
+                aligned_target_height=target_size[1],
+            )
         ),
         overlay_mode=OverlayMode.DIAGNOSTIC,
-        renderer="vapoursynth",
-        ffmpeg_runner=MagicMock(),
     )
+    requests = [request for job in jobs for request in job.requests]
+    clip_facts = {job.label: job.clip_facts for job in jobs}
     facts = clip_facts["ref"].geometry
     assert facts.active_picture == supplied
     assert facts.is_noop
@@ -135,14 +98,14 @@ def test_geometry_facts_capture_aligned_active_picture_and_canvas(mock_prepare: 
     config = ConfigSchema(
         screenshots=ScreenshotsConfig(geometry_mode=ScreenshotGeometryMode.ALIGNED)
     )
-    requests, _, facts = expand_batch_render_requests(
+    jobs = expand_batch_render_requests(
         [_batch("wide", 1920, 1080), _batch("narrow", 1440, 1080)],
         output_dir=Path("out"),
         config=config,
         overlay_mode=OverlayMode.STANDARD,
-        renderer="vapoursynth",
-        ffmpeg_runner=MagicMock(),
     )
+    requests = [request for job in jobs for request in job.requests]
+    facts = {job.label: job.clip_facts for job in jobs}
     assert all(request.geometry_plan is not None for request in requests)
     assert facts["wide"].geometry.final_canvas_size == (1920, 1080)
     assert facts["wide"].geometry.is_noop is True
@@ -162,7 +125,7 @@ def test_supplied_active_picture_wins_over_config_detection(mock_prepare: MagicM
             geometry_mode=ScreenshotGeometryMode.ALIGNED,
         )
     )
-    requests, _, facts = expand_batch_render_requests(
+    jobs = expand_batch_render_requests(
         [
             _batch("wide", 1920, 1080, active=supplied),
             _batch("narrow", 1440, 1080),
@@ -170,11 +133,60 @@ def test_supplied_active_picture_wins_over_config_detection(mock_prepare: MagicM
         output_dir=Path("out"),
         config=config,
         overlay_mode=OverlayMode.STANDARD,
-        renderer="vapoursynth",
-        ffmpeg_runner=MagicMock(),
     )
+    requests = [request for job in jobs for request in job.requests]
+    facts = {job.label: job.clip_facts for job in jobs}
     geometry = facts["wide"].geometry
     assert geometry.active_picture == supplied
     assert geometry.final_canvas_size == (1600, 1080)
     assert requests[0].geometry_plan is not None
-    assert requests[0].geometry_plan.active_rect_source == "explicit"
+    assert requests[0].geometry_plan.provenance == "explicit"
+
+
+@patch("frame_compare.render.batch.expansion.prepare_clip_for_render")
+def test_oversized_aligned_canvas_is_reported_as_a_render_error(
+    mock_prepare: MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock_prepare.side_effect = [_prepared(7680, 4320), _prepared(4320, 7680)]
+    config = ConfigSchema(
+        screenshots=ScreenshotsConfig(geometry_mode=ScreenshotGeometryMode.ALIGNED)
+    )
+    output_dir = tmp_path / "screenshots"
+    with pytest.raises(RenderError, match="7680x7680.*largest_active") as caught:
+        expand_batch_render_requests(
+            [_batch("landscape", 7680, 4320), _batch("portrait", 4320, 7680)],
+            output_dir=output_dir,
+            config=config,
+            overlay_mode=OverlayMode.NONE,
+        )
+    assert list(output_dir.glob("*.png")) == []
+
+    def run(_request: RunRequest, dependencies: RunDependencies | None = None) -> RunResult:
+        raise caught.value
+
+    monkeypatch.setattr("frame_compare.cli.entry.runner.run", run)
+    result = _invoke_run_with_minimal_workspace(
+        ["--json"], tmp_path=tmp_path, monkeypatch=monkeypatch
+    )
+    assert result.exit_code == int(ExitCode.PROCESSING_ERROR)
+    assert result.stderr == ""
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "FC-4004"
+    assert "smallest_active" in error["hint"]
+
+
+def test_prepared_dimensions_cannot_silently_replace_active_picture_bounds() -> None:
+    request = _batch("oversized", 1920, 1080)
+    with (
+        patch(
+            "frame_compare.render.batch.expansion.prepare_clip_for_render",
+            return_value=_prepared(1280, 720),
+        ),
+        pytest.raises(RenderError, match="outside prepared source dimensions"),
+    ):
+        expand_batch_render_requests(
+            [request],
+            output_dir=Path("out"),
+            config=get_default_config(),
+            overlay_mode=OverlayMode.NONE,
+        )

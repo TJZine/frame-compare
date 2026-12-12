@@ -5,25 +5,19 @@ from pathlib import Path
 from frame_compare.errors import ErrorContext, ErrorDetails, ProcessingError
 
 
-class FrameExtractionError(ProcessingError):
-    """Failed to extract specific frame (FC-4001)."""
-
-    def __init__(self, frame_number: int, clip_name: str) -> None:
-        super().__init__(
-            ErrorContext(
-                code="FC-4001",
-                name="FRAME_EXTRACTION_ERROR",
-                message=f"Failed to extract frame {frame_number} from {clip_name}",
-                hint="Check source reliability/seekability",
-                details={"frame": frame_number, "clip": clip_name},
-            )
-        )
-
-
 class RenderError(ProcessingError):
-    """Composition/image encoding failure (FC-4004)."""
+    """Screenshot composition or image encoding failure (FC-4004)."""
 
-    def __init__(self, reason: str | None = None, details: ErrorDetails | None = None) -> None:
+    def __init__(
+        self,
+        reason: str | None = None,
+        details: ErrorDetails | None = None,
+        *,
+        hint: str = (
+            "Check clip pixel format/bit depth compatibility (screenshots require RGB24/RGBA8) "
+            "and verify the output path is writable"
+        ),
+    ) -> None:
         message = "Final render composition failed"
         if reason:
             message = f"{message}: {reason}"
@@ -32,10 +26,7 @@ class RenderError(ProcessingError):
                 code="FC-4004",
                 name="RENDER_ERROR",
                 message=message,
-                hint=(
-                    "Check clip pixel format/bit depth compatibility (screenshots require RGB24/RGBA8) "
-                    "and verify the output path is writable"
-                ),
+                hint=hint,
                 details=details,
             )
         )

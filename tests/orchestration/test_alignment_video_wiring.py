@@ -8,6 +8,7 @@ from typing import cast
 
 import pytest
 
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.orchestration import phase_alignment
 from frame_compare.orchestration.context import ClipActiveRect
 from frame_compare.services.types import AlignmentOperationOutcome, AlignmentResult
@@ -27,7 +28,7 @@ def test_align_phase_passes_loader_and_active_rect_primitives(
         y=10,
         width=1920,
         height=1040,
-        source="metadata",
+        source="explicit",
         detection_mode="provided",
     )
     ctx.reference = replace(ctx.reference, active_rect=rect)
@@ -58,7 +59,7 @@ def test_align_phase_passes_loader_and_active_rect_primitives(
 
     monkeypatch.setattr(phase_alignment, "align_clips_from_request", fake_align)
 
-    output = _run_align_phase(ctx, selected_frames=[0], vs_loader=loader)
+    output = _run_align_phase(ctx, SelectionBreakdown(user=(0,)), vs_loader=loader)
 
     request = captured["request"]
     assert isinstance(request, AlignmentRequest)

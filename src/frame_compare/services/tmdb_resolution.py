@@ -286,6 +286,7 @@ async def _collect_candidates(
     cache: TmdbCache | None,
 ) -> dict[CandidateKey, _CandidateAggregate]:
     candidates: dict[CandidateKey, _CandidateAggregate] = {}
+    excluded_by_year: set[CandidateKey] = set()
 
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_SEARCH_REQUESTS)
     search_results = await asyncio.gather(
@@ -314,6 +315,17 @@ async def _collect_candidates(
         results = result_or_error
         for result_index, candidate in enumerate(results):
             key: CandidateKey = (candidate.media_type, candidate.tmdb_id)
+            if key in excluded_by_year:
+                continue
+            if (
+                parsed.year is not None
+                and candidate.year > 0
+                and abs(parsed.year - candidate.year) > config.year_tolerance
+            ):
+                # Another endpoint may omit this release date for the same title.
+                excluded_by_year.add(key)
+                candidates.pop(key, None)
+                continue
             aggregate = candidates.get(key)
             if aggregate is None:
                 candidates[key] = _CandidateAggregate(
@@ -414,18 +426,14 @@ def _best_similarity(query: str, candidate_texts: tuple[str, ...]) -> float:
     return best
 
 
-def _year_score(parsed: ParsedMetadata, config: MetadataConfig, candidate: TmdbMetadata) -> float:
+def _year_score(parsed: ParsedMetadata, candidate: TmdbMetadata) -> float:
     if parsed.year is None:
         return 1.0
     if candidate.year <= 0:
         return 0.5
 
     delta = abs(parsed.year - candidate.year)
-    if delta == 0:
-        return 1.0
-    if delta <= max(config.year_tolerance, 0):
-        return max(0.7, 1.0 - (0.15 * delta))
-    return max(0.0, 0.35 - (0.15 * (delta - config.year_tolerance - 1)))
+    return max(0.7, 1.0 - (0.15 * delta))
 
 
 def _category_score(expected_media_type: MediaType | None, candidate: TmdbMetadata) -> float:
@@ -474,7 +482,7 @@ def _score_candidate(
         _best_similarity(parsed.title, informative_aliases) if informative_aliases else 0.0
     )
     effective_similarity = _promoted_similarity(title_similarity, alias_similarity)
-    year_score = _year_score(parsed, config, candidate)
+    year_score = _year_score(parsed, candidate)
     category_score = _category_score(expected_media_type, candidate)
     order_bonus = _order_bonus(aggregate.first_request_index, aggregate.first_result_index)
     score = (
@@ -572,7 +580,10 @@ def _select_alt_title_pool(ranked_candidates: list[_ScoredCandidate]) -> list[_S
         should_fetch_aliases = (
             candidate.score >= top_score - max(AMBIGUITY_MARGIN, 0.12)
             or candidate.title_similarity < ALIAS_PROMOTION_THRESHOLD
-            or candidate.metadata.original_title != candidate.metadata.title
+            or (
+                candidate.metadata.original_title
+                and candidate.metadata.original_title != candidate.metadata.title
+            )
         )
         if should_fetch_aliases:
             seen.add(key)

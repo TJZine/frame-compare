@@ -44,6 +44,14 @@ Each line starts with `Comparison N - `. A `+0f` result is a real zero offset, n
 missing one. `--verbose` adds the evidence counts and `--quiet` keeps only actionable
 warnings.
 
+A source with no audio track can still be aligned manually. Its missing track
+does not prevent other comparisons from using their own accepted offsets.
+
+After accepting an offset, Frame Compare uses the shared aligned range. If no
+selected frames remain or the requested generated counts no longer fit, the
+run stops before rendering. Choose frames in the overlap or reduce the counts.
+The panel also rejects offsets that leave no common frames across all sources.
+
 Frame Compare decodes the whole audio and compares it in chunks, then checks the exact
 offset with a sample of decoded frames. It requires video confirmation and a passed
 audio authority recount before applying an automatic offset. It also requires resolved

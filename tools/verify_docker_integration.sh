@@ -6,11 +6,12 @@ usage() {
 Usage: bash tools/verify_docker_integration.sh [--service NAME] [--no-build] [--no-cache] [--pytest-path PATH]
 
 Runs integration tests inside the Docker image where VapourSynth + FFmpeg are installed.
-Fails if any tests are skipped, xfailed, or xpassed (the “real deps work” gate).
+Fails if any tests are skipped or xfailed. Unexpected passes fail pytest under the
+strict default, which a test can override with an explicit xfail(strict=False).
 
 Defaults:
   --service frame-compare-test
-  Runs: pytest -n 10 --dist loadgroup -v --ignore=tests/integration/test_alignment_streaming_resources.py \
+  Runs: pytest -n 10 --dist loadgroup -v -o xfail_strict=true --ignore=tests/integration/test_alignment_streaming_resources.py \
     tests/e2e/ tests/integration/ tests/vs/
 
 Environment:
@@ -94,6 +95,17 @@ if ! docker info >/dev/null 2>&1; then
   exit 127
 fi
 
+host_python=""
+if command -v python3 >/dev/null 2>&1; then
+  host_python="$(command -v python3)"
+elif command -v python >/dev/null 2>&1; then
+  host_python="$(command -v python)"
+fi
+if [[ -z "$host_python" ]]; then
+  echo "ERROR: host Python is required to parse Docker-generated verification reports" >&2
+  exit 127
+fi
+
 # Ensure the host bind-mount source exists before Compose creates any container.
 # This keeps the generated-data proof writable by the invoking host user on
 # Linux daemons that otherwise create a missing bind source as root.
@@ -105,6 +117,7 @@ mkdir -p generated
 mkdir -p generated/e2e
 e2e_artifact_dir="$(mktemp -d generated/e2e/run.XXXXXX)"
 e2e_artifact_name="$(basename "$e2e_artifact_dir")"
+junit_report="$e2e_artifact_dir/pytest.xml"
 echo "Docker E2E artifacts: $e2e_artifact_dir"
 
 build_args=()
@@ -128,8 +141,10 @@ fi
 tmp_log="$(mktemp)"
 production_log="$(mktemp)"
 proof_dir=""
+media_fixture="$(mktemp -d "$PWD/.docker-proof-media.XXXXXX")"
 cleanup() {
   rm -f "$tmp_log" "$production_log"
+  rm -rf -- "$media_fixture"
   if [[ "$proof_dir" == generated/.docker-integration-proof.* && -d "$proof_dir" ]]; then
     rm -rf -- "$proof_dir"
   fi
@@ -145,7 +160,7 @@ if ! test_host_uid="$(id -u)" || ! test_host_gid="$(id -g)"; then
   echo "ERROR: unable to determine the invoking user's UID/GID for the Docker test run" >&2
   exit 2
 fi
-docker_cmd+=(--user "$test_host_uid:$test_host_gid")
+docker_cmd+=(--user "$test_host_uid:$test_host_gid" -v "$media_fixture:/proof-media")
 
 docker_env_args=(
   -e HOME=/tmp/framecompare-home
@@ -154,6 +169,10 @@ docker_env_args=(
   -e FRAME_COMPARE_E2E_ARTIFACTS=/workspace/generated/e2e/$e2e_artifact_name
   -e FRAME_COMPARE_TEST_MEDIA_CACHE=/workspace/generated/test-media-cache
 )
+# A focused path keeps media demand-driven; the complete gate prepares every recipe.
+if [[ "$use_custom_pytest_paths" == "0" ]]; then
+  docker_env_args+=(-e FRAME_COMPARE_U4_MEDIA_FULL=1)
+fi
 if [[ "${FRAME_COMPARE_REQUIRE_LIBPLACEBO:-}" == "1" ]]; then
   docker_env_args+=(-e FRAME_COMPARE_REQUIRE_LIBPLACEBO=1)
 fi
@@ -192,15 +211,28 @@ doctor_path="$(mktemp /tmp/frame-compare-doctor.XXXXXX.json)"
 ffindex_path="$(mktemp -u /tmp/frame-compare-docker-proof.XXXXXX.ffindex)"
 cleanup_runtime_proof() {
   rm -f "$media_path" "$doctor_path" "$ffindex_path"
-  rm -f "${media_path}.frame-compare-"*.lwi
   if [[ -n "${pytest_cache_dir:-}" ]]; then
     rm -rf "$pytest_cache_dir"
   fi
 }
 trap cleanup_runtime_proof EXIT
 
-frame-compare --help >/tmp/frame-compare-help.txt
-frame-compare version >/tmp/frame-compare-version.txt
+# Prepare the production inputs here so the production container can mount them read-only.
+media_dir=/proof-media
+ffmpeg -hide_banner -loglevel error \
+  -f lavfi -i testsrc2=size=32x32:rate=2:duration=2 \
+  -frames:v 4 -c:v mpeg4 -pix_fmt yuv420p -y "$media_dir/reference.mp4"
+ffmpeg -hide_banner -loglevel error \
+  -f lavfi -i testsrc2=size=32x32:rate=2:duration=2 \
+  -vf hue=h=20 -frames:v 4 -c:v mpeg4 -pix_fmt yuv420p -y "$media_dir/comparison.mp4"
+
+for clip in "$media_dir"/*.mp4; do
+  printf 'legacy index\n' > "$clip.lwi"
+done
+
+frame-compare --help >/dev/null
+FRAME_COMPARE_PROOF_VERSION="$(frame-compare version)"
+export FRAME_COMPARE_PROOF_VERSION
 frame-compare doctor --json >"$doctor_path"
 ffmpeg -hide_banner -loglevel error \
   -f lavfi -i testsrc2=size=64x48:rate=24000/1001 \
@@ -245,33 +277,54 @@ python -c "import pytest, pytest_mock, xdist" >/dev/null 2>&1 || {
 pytest_cache_dir="$(mktemp -d /tmp/frame-compare-pytest-cache.XXXXXX)"
 EOF
 )
-container_cmd+=$'\n'"python -m pytest -n 10 --dist loadgroup -v -o cache_dir=\"\$pytest_cache_dir\"${pytest_args}"
+container_cmd+=$'\n'"python -m pytest -n 10 --dist loadgroup -v -o xfail_strict=true -o cache_dir=\"\$pytest_cache_dir\" --junitxml=/workspace/$junit_report${pytest_args}"
 
 set +e
 "${docker_cmd[@]}" "$container_cmd" 2>&1 | tee "$tmp_log"
-exit_code="${PIPESTATUS[0]}"
+pipeline_status=("${PIPESTATUS[@]}")
 set -e
 
-if [[ "$exit_code" != "0" ]]; then
-  echo "ERROR: docker integration tests failed (exit $exit_code)" >&2
-  exit "$exit_code"
+if [[ "${pipeline_status[1]}" != "0" ]]; then
+  echo "ERROR: could not record Docker integration output (tee exit ${pipeline_status[1]})" >&2
+fi
+if [[ "${pipeline_status[0]}" != "0" ]]; then
+  echo "ERROR: docker integration tests failed (exit ${pipeline_status[0]})" >&2
+  exit "${pipeline_status[0]}"
+fi
+if [[ "${pipeline_status[1]}" != "0" ]]; then
+  exit "${pipeline_status[1]}"
 fi
 
-if grep -Eq '([1-9][0-9]* (skipped|xfailed|xpassed)|(skipped|xfailed|xpassed)=[1-9][0-9]*)' "$tmp_log"; then
-  echo "ERROR: docker integration tests reported skipped, xfailed, or xpassed tests; this gate requires zero non-passing outcomes" >&2
+if ! "$host_python" - "$junit_report" <<'PYTHON'
+import sys
+import xml.etree.ElementTree as ET
+
+report = sys.argv[1]
+try:
+    root = ET.parse(report).getroot()
+    suites = root.findall("testsuite")
+    if root.tag != "testsuites" or len(suites) != 1 or int(suites[0].attrib["tests"]) <= 0:
+        raise ValueError("expected a pytest suite with at least one test")
+except (OSError, ET.ParseError, KeyError, ValueError) as error:
+    raise SystemExit(f"ERROR: invalid pytest JUnit report {report}: {error}")
+
+if root.find(".//skipped") is not None:
+    raise SystemExit("ERROR: pytest reported skipped or xfailed tests; this gate requires zero non-passing outcomes")
+PYTHON
+then
   exit 3
 fi
 
 required_proof_markers=(
   "DOCKER_PROOF cli=ok"
   "DOCKER_PROOF non_root=ok"
-  "DOCKER_PROOF vapoursynth_import=ok version=R81 api=4.3"
+  "DOCKER_PROOF vapoursynth_import=ok version=R82 api=4.3"
   "DOCKER_PROOF plugin_dir="
   "DOCKER_PROOF extra_plugin_path=/opt/vapoursynth-extra-plugins"
   "DOCKER_PROOF core_plugins="
   "DOCKER_PROOF lsmash_works=ok release=1310.0.0.0"
   "DOCKER_PROOF ffms2=ok release=5.0"
-  "DOCKER_PROOF vs_placebo=ok version=2.0.4"
+  "DOCKER_PROOF vs_placebo=ok version=2.0.5"
   "DOCKER_PROOF debian_ffmpeg="
   "DOCKER_PROOF ffmpeg_version="
   "DOCKER_PROOF ffprobe_version="
@@ -315,6 +368,12 @@ if python -c 'import pytest' >/dev/null 2>&1; then
   echo "ERROR: pytest test tooling leaked into the production image" >&2
   exit 6
 fi
+for ignored_path in .codex .claude .env tests tools; do
+  if [[ -e "/home/framecompare/frame-compare/$ignored_path" ]]; then
+    echo "ERROR: checkout-only input leaked into the production image: $ignored_path" >&2
+    exit 6
+  fi
+done
 echo "DOCKER_PROOF production_tooling_absent=ok"
 icd="/usr/share/vulkan/icd.d/lvp_icd.json"
 if [[ -f "$icd" ]]; then
@@ -327,14 +386,14 @@ cleanup_workspace() {
 }
 trap cleanup_workspace EXIT
 
-media_dir="$workspace_dir/comparison_videos"
+media_dir=/proof-media
+if [[ -w "$media_dir" ]]; then echo "ERROR: production media is writable" >&2; exit 7; fi
 config_dir="$workspace_dir/config"
-mkdir -p "$media_dir" "$config_dir"
+mkdir -p "$config_dir"
 cat > "$config_dir/config.toml" <<CONFIG
 [paths]
-input_dir = "comparison_videos"
+input_dir = "$media_dir"
 generated_dir = "$generated_root"
-config_dir = "config"
 
 [sources]
 reference = "reference.mp4"
@@ -350,9 +409,6 @@ min_window_seconds = 0.0
 [audio_alignment]
 enable = false
 
-[screenshots]
-use_ffmpeg = true
-
 [color]
 enable_tonemap = false
 
@@ -367,13 +423,14 @@ enable = true
 auto_open = false
 CONFIG
 
-ffmpeg -hide_banner -loglevel error \
-  -f lavfi -i testsrc2=size=32x32:rate=2:duration=2 \
-  -frames:v 4 -c:v mpeg4 -pix_fmt yuv420p -y "$media_dir/reference.mp4"
-ffmpeg -hide_banner -loglevel error \
-  -f lavfi -i testsrc2=size=32x32:rate=2:duration=2 \
-  -vf hue=h=20 -frames:v 4 -c:v mpeg4 -pix_fmt yuv420p -y "$media_dir/comparison.mp4"
-
+snapshot_media() {
+  (cd "$media_dir" && shopt -s dotglob && stat -c '%n %y' -- * && sha256sum -- *)
+}
+for clip in reference.mp4 comparison.mp4; do
+  test -s "$media_dir/$clip" && test -s "$media_dir/$clip.lwi" || exit 7
+done
+initial_media="$(snapshot_media)"
+printf 'DOCKER_PROOF read_only_media=ok\n%s\n' "$initial_media"
 frame-compare run \
   --root "$workspace_dir" \
   --config "$config_dir/config.toml" \
@@ -429,6 +486,44 @@ if ! analysis_cache_path="$(
   echo "ERROR: no non-empty shared analysis cache found under $generated_root/cache/analysis" >&2
   exit 9
 fi
+# Observe the arguments at the native boundary while decoding from both CLI-built indexes.
+python - "$generated_root" "$media_dir" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from frame_compare.vs import source
+from frame_compare.vs.loader import DefaultVSLoader
+from frame_compare.vs.source_index_cache import ManagedSourceIndexCache
+
+cache = ManagedSourceIndexCache(Path(sys.argv[1]))
+loader = DefaultVSLoader(index_cache=cache)
+plugin = Mock(wraps=source._resolve_lwlibav_loader(loader.ensure_core()))
+
+def snapshot(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns
+
+for name in ("reference.mp4", "comparison.mp4"):
+    clip = Path(sys.argv[2]) / name
+    index = cache.validated_index(clip)
+    if index is None:
+        raise SystemExit(f"No managed index created for {clip}")
+    before = snapshot(index)
+    with patch.object(source, "_resolve_lwlibav_loader", return_value=plugin):
+        with loader.load(clip).clip.get_frame(0):
+            pass
+    plugin.LWLibavSource.assert_called_once()
+    args = plugin.LWLibavSource.call_args.kwargs
+    if args["cache"] != 0 or args["cachefile"] != str(index) or snapshot(index) != before:
+        raise SystemExit(f"Failed to reuse managed index for {clip}")
+    print(f"DOCKER_PROOF index_reuse=ok clip={name} cache=0 sha256={before[0]} mtime_ns={before[1]}")
+    plugin.reset_mock()
+PY
+if [[ "$(snapshot_media)" != "$initial_media" ]]; then
+  echo "ERROR: source media or legacy indexes changed" >&2
+  exit 9
+fi
 echo "DOCKER_PROOF application_run=ok"
 EOF
 )
@@ -437,7 +532,7 @@ container_proof_cmd="${container_proof_cmd//PROOF_NAME/$proof_name}"
 if ! env \
   FRAME_COMPARE_HOST_UID="$host_uid" \
   FRAME_COMPARE_HOST_GID="$host_gid" \
-  docker compose run --rm --entrypoint /bin/bash frame-compare-run -lc "$container_proof_cmd" \
+  docker compose run --rm -v "$media_fixture:/proof-media:ro" --entrypoint /bin/bash frame-compare-run -lc "$container_proof_cmd" \
     | tee "$production_log"; then
   echo "ERROR: generated-data bind-mount proof failed" >&2
   exit 5
@@ -445,17 +540,6 @@ fi
 if ! grep -Fq "DOCKER_PROOF production_tooling_absent=ok" "$production_log"; then
   echo "ERROR: production-image tooling proof marker missing" >&2
   exit 6
-fi
-
-host_python=""
-if command -v python3 >/dev/null 2>&1; then
-  host_python="$(command -v python3)"
-elif command -v python >/dev/null 2>&1; then
-  host_python="$(command -v python)"
-fi
-if [[ -z "$host_python" ]]; then
-  echo "ERROR: host Python is required to parse Docker-generated TOML and PNG proof files" >&2
-  exit 127
 fi
 
 export PYTHONPATH="${PWD}/src${PYTHONPATH:+:${PYTHONPATH}}"

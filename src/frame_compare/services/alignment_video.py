@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -19,7 +19,7 @@ from frame_compare.services.alignment_decision import (
     classify_audio_observations,
     competing_run_center,
 )
-from frame_compare.utils.alignment_evidence import (
+from frame_compare.services.alignment_evidence import (
     MAX_VIDEO_TARGET_POSITIONS,
     AudioAlignmentAttempt,
     AudioSameFrameContext,
@@ -29,20 +29,25 @@ from frame_compare.utils.alignment_evidence import (
     VideoTargetEvidence,
     VideoTargetPosition,
 )
-from frame_compare.utils.alignment_policy import (
+from frame_compare.services.alignment_policy import (
     CONFIRMATION_MARGIN,
-    compensated_offset_seconds,
-    rounded_frame,
+    INFORMATIVE_MARGIN,
+    MIN_VIDEO_SCORE_SEPARATION,
+    compensated_lag_to_frame,
+    informative_votes,
+    position_vote,
     sample_to_reference_frame,
+    score_margin,
+    selected_start_compensation_seconds,
 )
-from frame_compare.utils.alignment_policy import (
+from frame_compare.services.alignment_policy import (
     confirmed_offset as _confirmed_offset,
 )
-from frame_compare.utils.alignment_policy import (
+from frame_compare.services.alignment_policy import (
     position_winner as _position_winner,
 )
-from frame_compare.utils.types import AlignmentClipIdentity
-from frame_compare.vs.loader import VSLoader
+from frame_compare.vs.loader import DefaultVSLoader, VSLoader
+from frame_compare.vs.luma import luma_plane
 
 if TYPE_CHECKING:
     import vapoursynth as vs
@@ -62,10 +67,9 @@ _BASE_POSITION_COUNT = 12
 
 @dataclass(frozen=True, slots=True)
 class VideoClipRequest:
-    """Path, freshness identity, and resolved active rectangle for one source."""
+    """Path and resolved active rectangle for one source."""
 
     path: Path
-    identity: AlignmentClipIdentity
     active_rect: ActiveRect | None = None
 
 
@@ -95,8 +99,14 @@ class _CheckPointTarget:
     points: tuple[tuple[int, int], ...]
 
 
-def _load_source(loader: VSLoader, path: Path) -> SourceInfo:
+def _load_source(loader: VSLoader, path: Path, cancellation: Event | None) -> SourceInfo:
+    def abort_check() -> None:
+        if _is_cancelled(cancellation):
+            raise InterruptedError("Video alignment cancelled")
+
     try:
+        if isinstance(loader, DefaultVSLoader):
+            return loader.load(path, abort_check=abort_check)
         return loader.load(path)
     except Exception as exc:
         raise RuntimeError("video source loading failed") from exc
@@ -110,6 +120,7 @@ def check_video_alignment(
     fps_reference: Fraction,
     loader: VSLoader | None,
     cancellation: Event | None = None,
+    on_stage: Callable[[str], None] | None = None,
 ) -> VideoCheckObservation:
     """Run V1-V5 and return bounded W0 evidence without throwing runtime failures."""
     global_lag = attempt.audio.global_lag
@@ -120,26 +131,24 @@ def check_video_alignment(
         return _failed()
     if _is_cancelled(cancellation):
         return _failed()
-    if not _identities_match(reference) or not _identities_match(comparison):
-        return _failed()
 
+    if on_stage is not None:
+        on_stage("indexing video")
     try:
         load_started = time.monotonic()
-        reference_source = _load_source(loader, reference.path)
+        reference_source = _load_source(loader, reference.path, cancellation)
         if _is_cancelled(cancellation):
-            return _failed()
-        if not _identities_match(reference):
             return _failed()
 
-        comparison_source = _load_source(loader, comparison.path)
+        comparison_source = _load_source(loader, comparison.path, cancellation)
         if _is_cancelled(cancellation):
-            return _failed()
-        if not _identities_match(reference) or not _identities_match(comparison):
             return _failed()
         index_build_seconds = time.monotonic() - load_started
     except RuntimeError:
         return _failed()
 
+    if on_stage is not None:
+        on_stage("checking video")
     try:
         reference_node = _prepare_luma(reference_source.clip, reference.active_rect)
         comparison_node = _prepare_luma(comparison_source.clip, comparison.active_rect)
@@ -167,7 +176,7 @@ def check_video_alignment(
         if not positions:
             return _failed()
         scored_offsets = tuple(range(rounded_frame - 2, rounded_frame + 3))
-        scored_positions = _score_base_positions(
+        base_positions = _score_base_positions(
             reference_node,
             comparison_node,
             positions,
@@ -175,18 +184,13 @@ def check_video_alignment(
             cancellation=cancellation,
             retained_frames=reference_frames,
         )
-        if scored_positions is None:
+        if base_positions is None:
             return _failed()
         if _is_cancelled(cancellation):
             return _failed()
-        if not _identities_match(reference) or not _identities_match(comparison):
-            return _failed()
         reference_frames.clear()
-        base_positions, winners, margins = scored_positions
         confirmed = _confirmed_offset(
-            rounded_frame,
-            winners,
-            margins,
+            rounded_frame, informative_votes(base_positions, scored_offsets)
         )
         if confirmed is None:
             return VideoCheckObservation(
@@ -202,9 +206,9 @@ def check_video_alignment(
                 ),
             )
 
-        starts = _stream_start(attempt, role="reference", video=False)
-        video_starts = _stream_start(attempt, role="reference", video=True)
-        reference_audio_start, reference_video_start = starts, video_starts
+        reference_stream = attempt.selected_streams[0]
+        reference_audio_start = reference_stream.analysis_audio_start
+        reference_video_start = reference_stream.analysis_video_start
         chunks = _chunks(attempt)
         targets, same_frame = _build_targets(
             attempt,
@@ -261,8 +265,6 @@ def check_video_alignment(
             if selected:
                 for frame in selected:
                     if _is_cancelled(cancellation):
-                        return _failed()
-                    if not _identities_match(reference) or not _identities_match(comparison):
                         return _failed()
                     scored = _score_hypotheses(
                         reference_node,
@@ -321,8 +323,6 @@ def check_video_alignment(
         )
         if _is_cancelled(cancellation):
             return _failed()
-        if not _identities_match(reference) or not _identities_match(comparison):
-            return _failed()
         return VideoCheckObservation(
             observation="observed",
             scored_offsets=scored_offsets,
@@ -351,16 +351,6 @@ def _is_cancelled(cancellation: Event | None) -> bool:
     return cancellation is not None and cancellation.is_set()
 
 
-def _identities_match(clip: VideoClipRequest) -> bool:
-    try:
-        stat = clip.path.stat()
-        return clip.path.resolve() == clip.identity.path.resolve() and (
-            stat.st_size == clip.identity.size_bytes and stat.st_mtime_ns == clip.identity.mtime_ns
-        )
-    except OSError:
-        return False
-
-
 def _prepare_luma(clip: vs.VideoNode, active_rect: ActiveRect | None) -> vs.VideoNode:
     if active_rect is None:
         crop = None
@@ -368,16 +358,7 @@ def _prepare_luma(clip: vs.VideoNode, active_rect: ActiveRect | None) -> vs.Vide
         x, y, width, height = active_rect
         crop = (x, y, width, height)
     try:
-        import vapoursynth as vs
-
-        runtime_vs = cast(Any, vs)
-        runtime_clip = cast(Any, clip)
-        if clip.format.color_family != vs.YUV:
-            runtime_clip = runtime_clip.resize.Bicubic(format=runtime_vs.YUV444P8)
-        luma = cast(
-            "vs.VideoNode",
-            runtime_clip.std.ShufflePlanes(planes=0, colorfamily=runtime_vs.GRAY),
-        )
+        luma = luma_plane(clip)
         if crop is not None:
             x, y, width, height = crop
             luma = cast(Any, luma).std.CropAbs(width=width, height=height, left=x, top=y)
@@ -414,7 +395,7 @@ def _motion_positions(
     cancellation: Event | None,
     retained_frames: dict[int, FloatFrame] | None = None,
 ) -> tuple[int, ...] | None:
-    """One reference frame per equal slot of [start, end]: the candidate with the most motion.
+    """Select the highest-motion measurable candidate in each slot of [start, end].
 
     Motion is the mean absolute luma difference between frames ``n`` and
     ``n + _MOTION_STEP``. Retains only selected luma when requested.
@@ -428,9 +409,8 @@ def _motion_positions(
         if _is_cancelled(cancellation):
             return None
         slot_start = start + slot * index
-        best_frame = round(slot_start + slot / 2)
         best_motion = -1.0
-        best_image: FloatFrame | None = None
+        best_candidate: tuple[int, FloatFrame] | None = None
         for candidate_index in range(_MOTION_CANDIDATES):
             frame = round(slot_start + slot * (candidate_index + 0.5) / _MOTION_CANDIDATES)
             if frame < 0 or frame + _MOTION_STEP >= node.num_frames:
@@ -442,8 +422,12 @@ def _motion_positions(
                 return None
             motion = float(np.mean(np.abs(image - next_image)))
             if motion > best_motion:
-                best_frame, best_motion, best_image = frame, motion, image
-        if retained_frames is not None and best_image is not None:
+                best_motion = motion
+                best_candidate = (frame, image)
+        if best_candidate is None:
+            continue
+        best_frame, best_image = best_candidate
+        if retained_frames is not None:
             retained_frames[best_frame] = best_image
         chosen.append(best_frame)
     return tuple(dict.fromkeys(chosen))
@@ -457,10 +441,8 @@ def _score_base_positions(
     *,
     cancellation: Event | None,
     retained_frames: dict[int, FloatFrame] | None = None,
-) -> tuple[list[VideoPositionDifference], list[int | None], list[float]] | None:
+) -> list[VideoPositionDifference] | None:
     evidence: list[VideoPositionDifference] = []
-    winners: list[int | None] = []
-    margins: list[float] = []
     for position_index, reference_frame in enumerate(positions):
         if _is_cancelled(cancellation):
             return None
@@ -475,48 +457,63 @@ def _score_base_positions(
             )
             # Larger offsets read earlier comparison frames; decode forward locally.
             scores_by_offset = {
-                offset: float(
-                    np.mean(
-                        np.abs(
-                            reference_ranks
-                            - _average_ranks(
-                                _read_frame(
-                                    comparison_node,
-                                    reference_frame - offset,
-                                    cancellation=cancellation,
-                                )
-                            )
-                        )
-                    )
+                offset: _frame_score(
+                    reference_ranks, comparison_node, reference_frame - offset, cancellation
                 )
                 for offset in sorted(offsets, reverse=True)
             }
             scores = tuple(scores_by_offset[offset] for offset in offsets)
+            winner, _ = _position_winner(scores, offsets)
+            repeated_picture = False
+            if winner is not None:
+                matched_frame = reference_frame - winner
+                frame_count = _frame_count(comparison_node)
+                # Every reachable period divides a distance in the upper half
+                # of this range. On short clips we may need ±6 instead of ±12.
+                reach = min(12, max(matched_frame, frame_count - 1 - matched_frame))
+                for distance in range(reach // 2 + 1, reach + 1):
+                    probe = matched_frame + distance
+                    if probe >= frame_count:
+                        probe = matched_frame - distance
+                    probe_score = _frame_score(
+                        reference_ranks, comparison_node, probe, cancellation
+                    )
+                    if score_margin(scores_by_offset[winner], probe_score) < INFORMATIVE_MARGIN:
+                        repeated_picture = True
+                        break
         except RuntimeError:
             return None
-        winner, margin = _position_winner(scores, offsets)
         evidence.append(
             VideoPositionDifference(
                 position_index=position_index,
                 reference_frame=reference_frame,
                 score_by_offset=scores,
+                repeated_picture=repeated_picture,
             )
         )
-        winners.append(winner)
-        margins.append(margin)
-    return evidence, winners, margins
+    return evidence
 
 
 class _VideoCancelled(RuntimeError):
     """No further native frame reads may be admitted."""
 
 
-def _read_frame(node: vs.VideoNode, frame: int, *, cancellation: Event | None = None) -> FloatFrame:
+def _frame_score(
+    reference_ranks: FloatFrame, node: vs.VideoNode, frame: int, cancellation: Event | None
+) -> float:
+    ranks = _average_ranks(_read_frame(node, frame, cancellation=cancellation))
+    return float(np.mean(np.abs(reference_ranks - ranks)))
+
+
+def _frame_count(node: vs.VideoNode) -> int:
     try:
-        frame_count = node.num_frames
+        return node.num_frames
     except Exception as exc:
         raise RuntimeError("video frame count access failed") from exc
-    if frame < 0 or frame >= frame_count:
+
+
+def _read_frame(node: vs.VideoNode, frame: int, *, cancellation: Event | None = None) -> FloatFrame:
+    if frame < 0 or frame >= _frame_count(node):
         raise IndexError("video frame is outside the source")
     if _is_cancelled(cancellation):
         raise _VideoCancelled("video frame read cancelled")
@@ -541,18 +538,6 @@ def _average_ranks(values: FloatFrame) -> FloatFrame:
     return np.asarray((ranks[inverse] / flat.size).reshape(values.shape), dtype=np.float32)
 
 
-def _stream_start(
-    attempt: AudioAlignmentAttempt,
-    *,
-    role: Literal["reference", "comparison"],
-    video: bool,
-) -> Fraction:
-    stream = next(item for item in attempt.selected_streams if item.role == role)
-    if video:
-        return stream.analysis_video_start
-    return stream.analysis_audio_start
-
-
 def _chunks(attempt: AudioAlignmentAttempt) -> tuple[ChunkObservation, ...]:
     columns = attempt.chunks
     return tuple(
@@ -574,15 +559,10 @@ def _chunks(attempt: AudioAlignmentAttempt) -> tuple[ChunkObservation, ...]:
 def _lag_to_frame(
     lag: int | float, *, attempt: AudioAlignmentAttempt, fps_reference: Fraction
 ) -> int:
-    return rounded_frame(
-        compensated_offset_seconds(
-            global_lag=lag,
-            reference_audio_start=_stream_start(attempt, role="reference", video=False),
-            reference_video_start=_stream_start(attempt, role="reference", video=True),
-            comparison_audio_start=_stream_start(attempt, role="comparison", video=False),
-            comparison_video_start=_stream_start(attempt, role="comparison", video=True),
-        ),
-        fps_reference,
+    return compensated_lag_to_frame(
+        lag,
+        compensation_seconds=selected_start_compensation_seconds(attempt.selected_streams),
+        fps_reference=fps_reference,
     )
 
 
@@ -602,13 +582,7 @@ def _build_targets(
         global_lag=attempt.audio.global_lag,
         confirmed_offset=confirmed,
         fps_reference=fps_reference,
-        compensation_seconds=compensated_offset_seconds(
-            global_lag=0,
-            reference_audio_start=_stream_start(attempt, role="reference", video=False),
-            reference_video_start=_stream_start(attempt, role="reference", video=True),
-            comparison_audio_start=_stream_start(attempt, role="comparison", video=False),
-            comparison_video_start=_stream_start(attempt, role="comparison", video=True),
-        ),
+        compensation_seconds=selected_start_compensation_seconds(attempt.selected_streams),
     )
     run_targets: list[_Target] = []
     for run in classification.competing_runs:
@@ -761,12 +735,12 @@ def _hypothesis_winner(
     confirmed_score: float,
     alternative_score: float,
 ) -> Literal["confirmed", "alternative", "neither"]:
-    if confirmed_score == alternative_score:
+    if abs(confirmed_score - alternative_score) < MIN_VIDEO_SCORE_SEPARATION:
         return "neither"
     if confirmed_score == 0.0:
-        return "confirmed" if alternative_score > 0.0 else "neither"
+        return "confirmed"
     if alternative_score == 0.0:
-        return "alternative" if confirmed_score > 0.0 else "neither"
+        return "alternative"
     if (
         confirmed_score < alternative_score
         and alternative_score / confirmed_score >= CONFIRMATION_MARGIN
@@ -917,10 +891,7 @@ def _check_points(
         return True
 
     def add_confirmed_point(position: VideoPositionDifference) -> bool:
-        winner, _margin = _position_winner(
-            position.score_by_offset,
-            scored_offsets,
-        )
+        winner, _ = position_vote(position, scored_offsets)
         if winner != confirmed:
             return False
         if position.position_index in selected_base_positions:

@@ -39,8 +39,6 @@ from frame_compare.config.schema_sources import (
     TomlConfigSettingsSourceNoBOM,
 )
 
-# ─── Root Schema ───────────────────────────────────────────────────────────────
-
 
 class ConfigSchema(BaseSettings):
     """Root configuration schema using pydantic-settings.
@@ -56,7 +54,8 @@ class ConfigSchema(BaseSettings):
         env_prefix="FRAME_COMPARE_",
         env_nested_delimiter="__",
         toml_file="config/config.toml",
-        extra="ignore",
+        case_sensitive=True,
+        extra="forbid",
     )
 
     @classmethod
@@ -70,7 +69,7 @@ class ConfigSchema(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         return (
             init_settings,
-            EnvironmentSettingsSource(settings_cls),
+            EnvironmentSettingsSource(settings_cls, case_sensitive=False),
             TomlConfigSettingsSourceNoBOM(settings_cls),
             file_secret_settings,
         )
