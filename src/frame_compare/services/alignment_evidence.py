@@ -58,6 +58,8 @@ AUDIO_UNAVAILABLE_REASON_PHRASES: dict[str, str] = {
     "no_single_offset": "no single offset across the track",
     "search_edge": "best offset at the search edge",
     "no_usable_audio": "no usable audio signal",
+    "no_reference_audio_stream": "reference has no audio track",
+    "no_comparison_audio_stream": "comparison has no audio track",
     "selected_audio_timeline_unavailable": "selected audio timeline unavailable",
     "retime_rate_unsupported": "retimed audio rate unsupported",
     "analysis_budget_exceeded": "analysis budget exceeded",

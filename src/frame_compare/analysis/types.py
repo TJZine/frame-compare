@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -19,7 +19,7 @@ ActiveRectSource = Literal[
 ]
 ActiveRectDetectionMode = Literal["provided", "dimension", "aspect_ratio", "auto"]
 ActiveRectAlgorithmId = Literal["active_rect_resolution_v3"]
-type SelectionDetailsByFrame = dict[int, SelectionDetail]
+type SelectionCategory = Literal["user", "quantile_dark", "quantile_bright", "motion", "random"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,30 +199,47 @@ class MetricsAcquisition:
 
 @dataclass(frozen=True, slots=True)
 class SelectionBreakdown:
-    user: Sequence[int] = field(default_factory=list[int])
-    quantile_dark: Sequence[int] = field(default_factory=list[int])
-    quantile_bright: Sequence[int] = field(default_factory=list[int])
-    motion: Sequence[int] = field(default_factory=list[int])
-    random: Sequence[int] = field(default_factory=list[int])
+    """Disjoint category buckets in one frame coordinate system."""
 
+    user: tuple[int, ...] = ()
+    quantile_dark: tuple[int, ...] = ()
+    quantile_bright: tuple[int, ...] = ()
+    motion: tuple[int, ...] = ()
+    random: tuple[int, ...] = ()
 
-@dataclass(frozen=True, slots=True)
-class SelectionDetail:
-    frame_index: int
-    label: str
-    source: str
-    timecode: str | None = None
-    score: float | None = None
-    clip_role: str | None = None
-    notes: str | None = None
+    def categories(self) -> tuple[tuple[SelectionCategory, tuple[int, ...]], ...]:
+        return (
+            ("user", self.user),
+            ("quantile_dark", self.quantile_dark),
+            ("quantile_bright", self.quantile_bright),
+            ("motion", self.motion),
+            ("random", self.random),
+        )
 
+    def __len__(self) -> int:
+        return sum(len(frames) for _, frames in self.categories())
 
-@dataclass(frozen=True, slots=True)
-class FrameSelection:
-    frames: Sequence[int]
-    seed: int
-    breakdown: SelectionBreakdown
-    selection_details: SelectionDetailsByFrame = field(default_factory=dict[int, "SelectionDetail"])
+    @property
+    def frames(self) -> tuple[int, ...]:
+        return tuple(sorted(frame for _, frames in self.categories() for frame in frames))
+
+    def offset(self, frames: int) -> SelectionBreakdown:
+        return SelectionBreakdown(
+            user=tuple(frame + frames for frame in self.user),
+            quantile_dark=tuple(frame + frames for frame in self.quantile_dark),
+            quantile_bright=tuple(frame + frames for frame in self.quantile_bright),
+            motion=tuple(frame + frames for frame in self.motion),
+            random=tuple(frame + frames for frame in self.random),
+        )
+
+    def within(self, source_range: range) -> SelectionBreakdown:
+        return SelectionBreakdown(
+            user=tuple(frame for frame in self.user if frame in source_range),
+            quantile_dark=tuple(frame for frame in self.quantile_dark if frame in source_range),
+            quantile_bright=tuple(frame for frame in self.quantile_bright if frame in source_range),
+            motion=tuple(frame for frame in self.motion if frame in source_range),
+            random=tuple(frame for frame in self.random if frame in source_range),
+        )
 
 
 @dataclass(frozen=True, slots=True)

@@ -11,8 +11,10 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 import numpy as np
 import numpy.typing as npt
 
+from frame_compare.analysis.errors import MetricsCalculationError
 from frame_compare.analysis.window import SelectionWindow
 from frame_compare.config.schema_enums import ScreenshotActiveRectDetection
+from frame_compare.orchestration.active_rect import propagate_resolved_aspect_ratio_evidence
 from frame_compare.orchestration.context import (
     ACTIVE_RECT_RESOLUTION_ALGORITHM,
     ClipActiveRect,
@@ -43,10 +45,6 @@ _BORDER_MAX_STDDEV = 0.018
 _BORDER_MIN_NEAR_FRACTION = 0.97
 _INTERIOR_MIN_MEAN_DELTA = 0.040
 _INTERIOR_MIN_STDDEV = 0.020
-
-
-class ActiveRectContentDetectionError(RuntimeError):
-    """Raised when auto content probing cannot produce a trustworthy answer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,43 +113,47 @@ def refine_auto_content_active_rects_for_clips(
     fail_closed: bool,
     recompute_content_derived: bool = False,
 ) -> tuple[list[ClipState], list[RunWarning]]:
-    """Refine unresolved full-frame active rects when opt-in auto detection is enabled."""
+    """Refine unresolved full-frame rectangles and propagate supported picture ratios."""
     if detection != ScreenshotActiveRectDetection.AUTO:
         return list(clips), []
 
-    baseline_clips = [
-        replace(
-            clip,
-            active_rect=ClipActiveRect(
-                x=0,
-                y=0,
-                width=clip.probe.width,
-                height=clip.probe.height,
-                source="full-frame",
-                detection_mode="auto",
-            ),
+    baseline_clips = list(clips)
+    if recompute_content_derived:
+        # Rebuild ratio inference from static evidence before the new sampling pass.
+        baseline_clips = propagate_resolved_aspect_ratio_evidence(
+            clips=[
+                replace(
+                    clip,
+                    active_rect=ClipActiveRect(
+                        x=0,
+                        y=0,
+                        width=clip.probe.width,
+                        height=clip.probe.height,
+                        source="full-frame",
+                        detection_mode="auto",
+                    ),
+                )
+                if clip.active_rect is not None
+                and clip.active_rect.source in ("content-derived", "aspect-ratio-derived")
+                else clip
+                for clip in clips
+            ],
+            detection=detection,
         )
-        if recompute_content_derived
-        and clip.active_rect is not None
-        and clip.active_rect.source in ("content-derived", "aspect-ratio-derived")
-        else clip
-        for clip in clips
-    ]
     refinable = [clip for clip in baseline_clips if _clip_has_full_frame_static_rect(clip)]
     if not refinable:
         return baseline_clips, []
 
     if sampler is None:
-        return _handle_detection_error(
-            baseline_clips,
-            fail_closed=fail_closed,
-            warning=RunWarning(
-                "active-rect auto detection",
-                "warning",
-                "active-rect auto detection could not run",
-                "because no VS loader is available",
-            ),
+        warning = RunWarning(
+            "active-rect auto detection",
+            "warning",
+            "active-rect auto detection could not run",
+            "because no VS loader is available",
         )
+        if fail_closed:
+            raise MetricsCalculationError(warning.text)
+        return baseline_clips, [warning]
 
     warnings: list[RunWarning] = []
     refined_by_path: dict[Path, ClipActiveRect] = {}
@@ -183,11 +185,7 @@ def refine_auto_content_active_rects_for_clips(
                 f"{type(exc).__name__}: {exc}"
             )
             if fail_closed:
-                return _handle_detection_error(
-                    baseline_clips,
-                    fail_closed=fail_closed,
-                    warning=RunWarning("active-rect auto detection", "warning", message),
-                )
+                raise MetricsCalculationError(message) from exc
             warnings.append(RunWarning("active-rect auto detection", "warning", message))
             continue
 
@@ -205,10 +203,11 @@ def refine_auto_content_active_rects_for_clips(
 
     if not refined_by_path:
         return baseline_clips, warnings
-    return [
+    refined = [
         replace(clip, active_rect=refined_by_path.get(clip.path, clip.active_rect))
         for clip in baseline_clips
-    ], warnings
+    ]
+    return propagate_resolved_aspect_ratio_evidence(clips=refined, detection=detection), warnings
 
 
 def sample_source_frame_indices(
@@ -285,17 +284,6 @@ class _ClosableIterator(Protocol):
     def close(self) -> None:
         """Release resources retained by an unfinished iterator."""
         ...
-
-
-def _handle_detection_error(
-    clips: Sequence[ClipState],
-    *,
-    fail_closed: bool,
-    warning: RunWarning,
-) -> tuple[list[ClipState], list[RunWarning]]:
-    if fail_closed:
-        raise ActiveRectContentDetectionError(warning.text)
-    return list(clips), [warning]
 
 
 def _clip_has_full_frame_static_rect(clip: ClipState) -> bool:

@@ -1,5 +1,6 @@
 """Tests for _persist_probe_snapshots_for_run merge semantics."""
 
+import asyncio
 import multiprocessing
 from fractions import Fraction
 from multiprocessing.process import BaseProcess
@@ -8,11 +9,11 @@ from typing import Protocol
 
 import pytest
 
-from frame_compare.config.loader import get_default_config
 from frame_compare.orchestration.context import ClipFingerprint, ClipProbeSnapshot
+from frame_compare.orchestration.execution_types import ExecutionState
 from frame_compare.orchestration.preparation import (
     _persist_probe_snapshots_for_run,
-    _probe_input_videos,
+    execute_prep,
 )
 from frame_compare.orchestration.probing.probe_cache import (
     compute_probe_cache_key,
@@ -24,6 +25,9 @@ from frame_compare.orchestration.probing.probe_cache import (
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.utils.file_lock import exclusive_file_lock
 from frame_compare.utils.types import WorkspacePaths
+from tests.orchestration.execute_run_helpers import FakeVSLoader
+from tests.orchestration.preparation_test_support import create_config, create_video_files
+from tests.run_request_support import make_run_request
 
 _PROCESS_TIMEOUT_SECONDS = 5.0
 _LOCK_BLOCK_PROBE_SECONDS = 0.2
@@ -61,8 +65,6 @@ def _run_folder_workspace(root: Path) -> WorkspacePaths:
         run_dir=root / "generated" / "run1",
         screenshots_dir=root / "generated" / "run1" / "screenshots",
         generated_dir=root / "generated" / "run1" / "generated",
-        config_dir=root / "config",
-        config_file=None,
         analysis_cache_dir=root / "generated" / "cache" / "analysis",
         alignment_cache_dir=root / "generated" / "cache" / "alignment",
     )
@@ -160,33 +162,29 @@ def test_run_folder_persists_current_and_historical_snapshots(
 
 
 def test_normal_run_folder_probe_cache_excludes_unrelated_shared_entries(tmp_path: Path) -> None:
-    workspace = _run_folder_workspace(tmp_path)
-    current_path = tmp_path / "current.mkv"
+    create_config(tmp_path)
+    [current_path] = create_video_files(tmp_path / "comparison_videos", "current.mkv")
     unrelated_path = tmp_path / "unrelated.mkv"
-    current_path.write_bytes(b"current")
     unrelated_path.write_bytes(b"unrelated")
     current = _snapshot_from_file(current_path)
     unrelated = _snapshot_from_file(unrelated_path)
     current_key = compute_probe_cache_key(current.fingerprint)
     unrelated_key = compute_probe_cache_key(unrelated.fingerprint)
-    shared_path = workspace.shared_analysis_cache_dir.parent.parent / "clip_probe.toml"
+    shared_path = tmp_path / "generated" / "clip_probe.toml"
     save_clip_probe_cache(
         shared_path,
         {current_key: current, unrelated_key: unrelated},
     )
 
-    _probe_input_videos(
-        workspace=workspace,
-        input_videos=[current_path],
-        deps=RunDependencies(),
-        config=get_default_config(),
-        overrides_by_path={},
-        labels_by_path={current_path: current_path.stem},
-        release_identities_by_path={},
-        explicit_labels_by_path={},
+    prep = asyncio.run(
+        execute_prep(
+            make_run_request(root=tmp_path),
+            RunDependencies(vs_loader=FakeVSLoader()),
+            ExecutionState(),
+        )
     )
 
-    run_path = workspace.generated_dir / "clip_probe.toml"
+    run_path = prep.workspace.generated_dir / "clip_probe.toml"
     assert set(load_clip_probe_cache(run_path)) == {current_key}
     assert set(load_clip_probe_cache(shared_path)) == {current_key, unrelated_key}
 

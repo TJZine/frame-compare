@@ -32,6 +32,7 @@ from vsview.api import (
     run_in_loop,
 )
 
+from frame_compare.utils.alignment_math import aligned_frame_ranges
 from frame_compare.vsview.alignment_overlay import PANEL_LABEL_EXPLANATION
 from frame_compare.vsview.alignment_review_contract import (
     MANUAL_AUTHORITY_ORIGINS,
@@ -824,6 +825,23 @@ class AlignmentReviewPanel(WidgetPluginBase[Any, Any]):
             or self._saved
             or self.api.file_path != self._session.script_path
         ):
+            return
+        offsets = [
+            decision.reference_source_frame - decision.comparison_source_frame
+            if isinstance(decision, ConfirmedAlignmentReviewDecision)
+            else comparison.audio_review.current_authority.frame_offset
+            for decision, comparison in zip(decisions, self._workspace.comparisons, strict=True)
+        ]
+        if (
+            aligned_frame_ranges(
+                self._workspace.reference.base_frames,
+                [comparison.base_frames for comparison in self._workspace.comparisons],
+                offsets,
+            )
+            is None
+        ):
+            self._action_error = "No overlapping frames for these offsets within the source trims."
+            self.error_label.setText(self._action_error)
             return
         try:
             write_alignment_review_result(

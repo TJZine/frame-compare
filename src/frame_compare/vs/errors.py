@@ -79,3 +79,13 @@ class TonemapError(ProcessingError):
                 details={"reason": reason},
             )
         )
+
+
+class LibplaceboUnavailableError(TonemapError):
+    """HDR mapping could not start because the libplacebo backend is unavailable."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            reason,
+            hint="Run frame-compare doctor and use vs-placebo with a working libplacebo runtime",
+        )

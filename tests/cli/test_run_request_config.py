@@ -7,7 +7,6 @@ from _pytest.monkeypatch import MonkeyPatch
 
 from frame_compare.cli.entry import app
 from frame_compare.cli.errors import ExitCode
-from frame_compare.config.loader import get_default_config
 from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.config.schema import OverlayMode, ToneCurve, TonemapPreset
 from frame_compare.config.schema_enums import TonemapSpeed
@@ -18,9 +17,56 @@ from .cli_helpers import (
     MINIMAL_CONFIG,
     _invoke_run_with_minimal_workspace,
     _normalize_cli_help,
+    _write_minimal_config,
     isolated_cli_filesystem,
     runner,
 )
+
+
+def test_write_config_validates_after_cli_and_environment_overrides(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FRAME_COMPARE_ANALYSIS__USER_FRAMES", "[7]")
+    monkeypatch.setenv("FRAME_COMPARE_FFMPEG_EXECUTABLE", "unrelated-runtime-setting")
+    with isolated_cli_filesystem(tmp_path, monkeypatch):
+        root = Path("workspace")
+        config_path = root / "config" / "config.toml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text(
+            MINIMAL_CONFIG + "\n[analysis]\nrandom_frame_count = 100\n", encoding="utf-8"
+        )
+
+        result = runner.invoke(
+            app,
+            ["run", "--root", str(root), "--write-config", "--random-frame-count", "0"],
+        )
+
+        assert result.exit_code == 0, result.output
+        persisted = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        assert persisted["analysis"]["random_frame_count"] == 0
+        assert persisted["analysis"]["user_frames"] == [7]
+
+
+@pytest.mark.parametrize("key", ["other_tool", "TMDB"])
+def test_write_config_rejects_foreign_root_without_exposing_values(
+    key: str, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    with isolated_cli_filesystem(tmp_path, monkeypatch):
+        root = Path("workspace")
+        config_path = root / "config" / "config.toml"
+        config_path.parent.mkdir(parents=True)
+        original = MINIMAL_CONFIG + f'\n[{key}]\ntoken = "private-foreign-value"\n'
+        config_path.write_text(original, encoding="utf-8")
+
+        result = runner.invoke(app, ["run", "--root", str(root), "--write-config", "--json"])
+
+        assert result.exit_code == int(ExitCode.CONFIG_ERROR), result.output
+        assert result.stderr == ""
+        payload = json.loads(result.stdout)
+        assert payload["error"]["code"] == "FC-1003"
+        assert payload["error"]["details"]["validation_errors"][0]["loc"] == [key]
+        assert "private-foreign-value" not in result.stdout
+        assert config_path.read_text(encoding="utf-8") == original
 
 
 def test_run_builds_run_request_from_cli_args(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
@@ -86,8 +132,9 @@ def test_run_builds_run_request_with_typed_choice_overrides(
     assert request.inputs.config.screenshots.overlay_mode == OverlayMode.DIAGNOSTIC
 
 
-def test_cli_and_runtime_share_the_complete_config_overrides() -> None:
-    root = Path("/workspace")
+def test_cli_and_runtime_share_the_complete_config_overrides(tmp_path: Path) -> None:
+    root = tmp_path
+    _write_minimal_config(root)
     inputs = acquire_run_config(
         root=root,
         overrides=CLIConfigOverrides(
@@ -106,7 +153,6 @@ def test_cli_and_runtime_share_the_complete_config_overrides() -> None:
             overlay_mode=OverlayMode.DIAGNOSTIC,
             force_interactive_alignment=True,
         ),
-        load_config_fn=lambda config_path=None, overrides=None: get_default_config(),
     )
     assert inputs.config.analysis.user_frames == [3, 5]
     assert inputs.config.slowpics.auto_upload is False
@@ -127,17 +173,18 @@ def test_cli_and_runtime_share_the_complete_config_overrides() -> None:
     assert config.audio_alignment.use_vsview is True
 
 
-def test_cli_and_runtime_preserve_absent_and_explicit_empty_overrides() -> None:
-    root = Path("/workspace")
-    config = get_default_config()
-    config.analysis.user_frames = [7]
+def test_cli_and_runtime_preserve_absent_and_explicit_empty_overrides(tmp_path: Path) -> None:
+    root = tmp_path
+    _write_minimal_config(root).write_text(
+        MINIMAL_CONFIG + "\n[analysis]\nuser_frames = [7]\n[slowpics]\nauto_upload = true\n",
+        encoding="utf-8",
+    )
     inputs = acquire_run_config(
         root=root,
         overrides=CLIConfigOverrides(user_frames=[]),
-        load_config_fn=lambda config_path=None, overrides=None: config,
     )
     assert inputs.config.analysis.user_frames == []
-    assert inputs.config.slowpics.auto_upload is False
+    assert inputs.config.slowpics.auto_upload is True
     assert resolve_run_workspace(inputs).input_dir == (root / "comparison_videos").resolve()
 
 
@@ -288,9 +335,15 @@ previous_offsets = "prompt"
     assert data["audio_alignment"]["previous_offsets"] == "prompt"
 
 
-def test_run_write_config_json_rejects_cache_conflict_before_disk_write(
+@pytest.mark.parametrize(
+    ("extra_options", "required_setting"),
+    [([], "cache_results"), (["--force-interactive-alignment"], "force_interactive")],
+)
+def test_run_write_config_json_rejects_offset_conflict_before_disk_write(
     monkeypatch: MonkeyPatch,
     tmp_path: Path,
+    extra_options: list[str],
+    required_setting: str,
 ) -> None:
     def _run(_request: RunRequest, dependencies: RunDependencies | None = None) -> RunResult:
         raise AssertionError("runner.run should not be invoked for invalid --write-config")
@@ -309,9 +362,9 @@ def test_run_write_config_json_rejects_cache_conflict_before_disk_write(
             MINIMAL_CONFIG
             + """
 [audio_alignment]
-cache_results = false
 previous_offsets = "always"
-""",
+"""
+            + ("cache_results = false\n" if required_setting == "cache_results" else ""),
             encoding="utf-8",
         )
 
@@ -325,16 +378,16 @@ previous_offsets = "always"
                 str(root),
                 "--config",
                 "config/config.toml",
+                *extra_options,
             ],
         )
 
     assert result.exit_code == int(ExitCode.CONFIG_ERROR)
     assert result.stderr == ""
     payload = json.loads(result.stdout)
-    assert {tuple(error["loc"]) for error in payload["error"]["details"]["validation_errors"]} == {
-        ("audio_alignment", "cache_results"),
-        ("audio_alignment", "previous_offsets"),
-    }
+    errors = payload["error"]["details"]["validation_errors"]
+    assert [error["loc"] for error in errors] == [["audio_alignment", "previous_offsets"]]
+    assert f"audio_alignment.{required_setting}" in errors[0]["msg"]
 
 
 @pytest.mark.parametrize(

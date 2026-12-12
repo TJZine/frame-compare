@@ -2,9 +2,11 @@
 
 from pathlib import Path
 
-from frame_compare.config.loader import load_config
+from frame_compare.config.loader import load_config, validate_raw_config_payload
 from frame_compare.config.overrides import CLIConfigOverrides
+from frame_compare.config.persistence import dump_config_with_explicit_color
 from frame_compare.config.schema import ConfigSchema
+from frame_compare.config.utils import deep_merge
 from frame_compare.orchestration.run_inputs import build_run_request
 from frame_compare.orchestration.types import RunRequest
 
@@ -25,7 +27,13 @@ def make_run_request(
     json_output: bool = False,
 ) -> RunRequest:
     def fixture_config(config_path: Path | None = None, overrides: dict[str, object] | None = None):
-        return config if config is not None else load_config(config_path, overrides)
+        if config is None:
+            return load_config(config_path, overrides)
+        if not overrides:
+            return config
+        return validate_raw_config_payload(
+            deep_merge(dump_config_with_explicit_color(config), overrides), redact_inputs=False
+        )
 
     return build_run_request(
         load_config_fn=fixture_config,

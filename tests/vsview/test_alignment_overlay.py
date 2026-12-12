@@ -70,7 +70,7 @@ def test_workspace_authority_precedence_identity_names_and_mixed_reference():
     )
     workspace = AlignmentReviewWorkspaceMetadata(
         "a" * 32,
-        AlignmentReviewReferenceMetadata(0, 20_000, "a" * 32, "REF full name"),
+        AlignmentReviewReferenceMetadata(0, 20_000, "a" * 32, "REF full name", range(20_000)),
         tuple(
             AlignmentReviewComparisonMetadata(
                 100 + i,
@@ -80,6 +80,7 @@ def test_workspace_authority_precedence_identity_names_and_mixed_reference():
                 i,
                 "Full comparison name",
                 r,
+                range(20_000 - i),
             )
             for i, r in enumerate(reviews, 1)
         ),
@@ -492,6 +493,7 @@ def test_runtime_wires_native_previews_using_strict_launch_workspace(tmp_path, m
                 name: {"_Matrix": 1, "_Transfer": 1, "_Primaries": 1, "_Range": 0}
                 for name in sources
             },
+            "preview_tonemap": None,
             "memory_limit_mb": None,
         },
     )
@@ -512,7 +514,7 @@ def test_runtime_wires_native_previews_using_strict_launch_workspace(tmp_path, m
         is None
     )
     for clip, _, _, metadata in registered:
-        assert metadata["frame_compare_contract_version"] == 6
+        assert metadata["frame_compare_contract_version"] == runtime.REVIEW_METADATA_VERSION
         assert clip.num_frames == 8 and clip.fps == sources["ref"].fps
         frame = clip.get_frame(5)
         assert frame.props["SourceIndex"] == 5

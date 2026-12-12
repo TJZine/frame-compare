@@ -159,42 +159,6 @@ def convert_non_rgb_with_matrix_hint(
     return clip.resize.Bicubic(**kwargs)
 
 
-def to_rgbs(
-    clip: vs.VideoNode,
-    *,
-    props: dict[str, object] | None = None,
-    detected_is_hdr: bool | None = None,
-) -> vs.VideoNode:
-    """Convert clip to RGBS if needed."""
-    import vapoursynth as vs
-
-    try:
-        if clip.format.color_family == vs.RGB:
-            if props is None:
-                raise_if_cancelling()
-                props = dict(clip.get_frame(0).props)
-            reject_limited_rgb(clip, props)
-        if clip.format.id != vs.RGBS:
-            if clip.format.color_family == vs.RGB:
-                raise_if_cancelling()
-                return clip.resize.Bicubic(format=vs.RGBS)
-            rgbs_format = vs.RGBS
-            return convert_non_rgb_with_matrix_hint(
-                clip,
-                target_format=rgbs_format,
-                props=props,
-                detected_is_hdr=detected_is_hdr,
-            )
-        return clip
-    except TonemapError:
-        raise
-    except Exception as e:
-        raise TonemapError(
-            reason=f"Failed to convert to RGBS: {e}",
-            hint="Check input clip format compatibility",
-        ) from e
-
-
 def apply_post_processing(clip: vs.VideoNode, settings: TonemapSettings) -> vs.VideoNode:
     """Apply the optional gamma lift after tonemapping."""
     try:
@@ -215,10 +179,9 @@ def libplacebo_output_to_srgb(
 ) -> vs.VideoNode:
     """Encode known BT.1886 native output as endpoint-relative browser sRGB.
 
-    This boundary is specific to libplacebo's SDR destination. It must not be
-    applied to arbitrary SDR sources or the degraded tonemap fallback. RGBS is
-    encoded RGB here, not linear light; source PQ props must not drive a resize
-    transfer conversion. Black and white map to sRGB zero and one respectively.
+    Use this only for libplacebo's SDR destination. RGBS carries encoded samples
+    at this point, so ignore the original PQ properties when converting transfer
+    functions. Black and white map to sRGB zero and one respectively.
     """
     import vapoursynth as vs
 
@@ -299,7 +262,7 @@ def _set_unspecified_signal(props: dict[str, object], key: str, value: object) -
 def resolve_source_peak(
     settings: TonemapSettings, metadata: HDRMetadata | None
 ) -> ResolvedSourcePeak:
-    """Resolve the peak used by either graph, retaining the original precedence."""
+    """Resolve the input peak from the settings, HDR metadata, or default."""
     if settings.source_peak is not None:
         return ResolvedSourcePeak(settings.source_peak, "configured")
     if metadata is not None and metadata.max_cll:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from frame_compare.analysis.types import SelectionBreakdown, SelectionDetail
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.analysis.window import SelectionWindow
 from frame_compare.config.schema import ConfigSchema
 from frame_compare.orchestration.context import (
@@ -31,7 +31,6 @@ def test_selection_labels_are_looked_up_in_reference_source_frame_domain_after_t
         input_subdir="comparison_videos",
         run_subdir=None,
         screenshots_subdir="screenshots",
-        config_filename=None,
     )
 
     fingerprint = ClipFingerprint(Path("ref.mkv"), 1, 1)
@@ -59,7 +58,7 @@ def test_selection_labels_are_looked_up_in_reference_source_frame_domain_after_t
             selection_window=SelectionWindow(start_frame=0, end_frame_exclusive=190),
             analysis_clip=None,
         ),
-        selection=SelectionSnapshot(breakdown=SelectionBreakdown(quantile_dark=[10])),
+        selection=SelectionSnapshot(breakdown=SelectionBreakdown(quantile_dark=(10,))),
     )
 
     run_render_phase(
@@ -84,7 +83,6 @@ def test_selection_detail_label_is_looked_up_in_reference_source_frame_domain_af
         input_subdir="comparison_videos",
         run_subdir=None,
         screenshots_subdir="screenshots",
-        config_filename=None,
     )
 
     fingerprint = ClipFingerprint(Path("ref.mkv"), 1, 1)
@@ -110,18 +108,7 @@ def test_selection_detail_label_is_looked_up_in_reference_source_frame_domain_af
             selection_window=SelectionWindow(start_frame=0, end_frame_exclusive=190),
             analysis_clip=None,
         ),
-        selection=SelectionSnapshot(
-            details_by_source_frame={
-                10: SelectionDetail(
-                    frame_index=10,
-                    label="User",
-                    source="analysis",
-                    timecode="00:00:00.417",
-                    clip_role="analyze",
-                    notes="user_override",
-                )
-            }
-        ),
+        selection=SelectionSnapshot(breakdown=SelectionBreakdown(user=(10,))),
     )
 
     run_render_phase(

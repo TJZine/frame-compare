@@ -257,14 +257,3 @@ def checked_zip(path: Path) -> Iterator[zipfile.ZipFile]:
             for _, _, data_offset, entry in ranges:
                 _validate_stream(source, data_offset, entry)
             yield archive
-
-
-def read_member(archive: zipfile.ZipFile, name: str, limit: int) -> bytes:
-    entry = archive.getinfo(name)
-    if entry.file_size > limit:
-        raise ValueError(f"Portable metadata exceeds size limit: {name}")
-    with archive.open(entry) as source:
-        data = source.read(limit + 1)
-    if len(data) != entry.file_size:
-        raise ValueError(f"Truncated portable metadata: {name}")
-    return data

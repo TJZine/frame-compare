@@ -21,7 +21,6 @@ from frame_compare.analysis.sampling import plan_performance_bursts
 from frame_compare.analysis.types import (
     CacheLoadResult,
     FrameMetrics,
-    FrameSelection,
     MetricCacheRequest,
     MetricFrameRange,
     MetricsMetadata,
@@ -318,7 +317,7 @@ def test_run_tier_unwraps_the_production_metrics_acquisition(tmp_path: Path) -> 
 
     assert result["metrics"] is metrics
     assert isinstance(result["metrics"], FrameMetrics)
-    assert isinstance(result["selection"], FrameSelection)
+    assert isinstance(result["selection"], SelectionBreakdown)
     assert result["cache_state"] == "hit"
     assert result["cache_write_state"] == "not_attempted"
     assert "cache_lookup" in result["phase_timings_seconds"]
@@ -348,7 +347,7 @@ def test_run_tier_uses_prepared_reference_fps_for_selection(
     monkeypatch.setattr(script, "calculate_metrics", calculate)
     monkeypatch.setattr(script, "_delete_tier_metrics_cache", lambda *_args, **_kwargs: None)
 
-    def select(_metrics: object, _config: object, *, selection_fps: Fraction) -> FrameSelection:
+    def select(_metrics: object, _config: object, *, selection_fps: Fraction) -> SelectionBreakdown:
         captured["selection_fps"] = selection_fps
         return _selection(dark=[0])
 
@@ -375,7 +374,7 @@ def test_run_tier_uses_prepared_reference_fps_for_selection(
     assert request.effective_fps == Fraction(25)
     assert request.metric_frame_range == frame_range
     assert captured["selection_fps"] == Fraction(25)
-    assert cast(FrameSelection, result["selection"]).frames == [7]
+    assert cast(SelectionBreakdown, result["selection"]).frames == (7,)
 
 
 @pytest.mark.parametrize("probe_state", ["empty-cache", "missing-ffprobe", "missing-source-token"])
@@ -1018,7 +1017,7 @@ def test_main_writes_expected_production_report(
         }
     )
     quality_selection = _selection(dark=[9], bright=[28], motion=[27])
-    performance_selection = _selection(dark=[10], bright=[20], motion=[20])
+    performance_selection = _selection(dark=[10], bright=[20], motion=[21])
     captured: dict[str, object] = {}
     monkeypatch.setattr(script, "load_config", lambda _path: config)
     monkeypatch.setattr(script, "_resolve_benchmark_analysis_source", lambda **_kwargs: source)
@@ -1083,7 +1082,7 @@ def test_main_writes_expected_production_report(
     assert legacy_index.read_bytes() == b"legacy"
     assert set(report["comparisons"]) == {"performance"}
     comparison = report["comparisons"]["performance"]
-    assert comparison["selected"]["frames"] == [10, 20]
+    assert comparison["selected"]["frames"] == [10, 20, 21]
     assert comparison["sampling"]["sample_count"] == 5
     assert comparison["comparisons"]["dark"]["overlap_count"] == 0
     assert comparison["exact_selected_equality"]["dark"] is False
@@ -1177,23 +1176,18 @@ def _selection(
     dark: list[int] | None = None,
     bright: list[int] | None = None,
     motion: list[int] | None = None,
-) -> FrameSelection:
-    breakdown = SelectionBreakdown(
-        quantile_dark=[] if dark is None else dark,
-        quantile_bright=[] if bright is None else bright,
-        motion=[] if motion is None else motion,
-    )
-    return FrameSelection(
-        frames=sorted({*breakdown.quantile_dark, *breakdown.quantile_bright, *breakdown.motion}),
-        seed=42,
-        breakdown=breakdown,
+) -> SelectionBreakdown:
+    return SelectionBreakdown(
+        quantile_dark=tuple(dark or ()),
+        quantile_bright=tuple(bright or ()),
+        motion=tuple(motion or ()),
     )
 
 
 def _aggregate(
     script: ModuleType,
     metrics: FrameMetrics,
-    selection: FrameSelection,
+    selection: SelectionBreakdown,
     mode: str,
     seconds: float,
 ) -> dict[str, Any]:

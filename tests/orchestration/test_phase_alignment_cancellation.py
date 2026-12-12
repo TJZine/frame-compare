@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.orchestration import execution
 from frame_compare.orchestration.context import RunContext
 from frame_compare.orchestration.execution import RunSteps
@@ -66,11 +67,15 @@ async def test_cancelled_alignment_never_applies_phase_output(
             config,
         )
         return AlignPhaseOutput(
-            reference=ctx.reference, comparisons=ctx.comparisons, selected_frames=[]
+            reference=ctx.reference,
+            comparisons=ctx.comparisons,
+            selection=SelectionBreakdown(user=()),
         )
 
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(execution, "run_align_phase", align_phase)
     task = asyncio.create_task(
@@ -78,7 +83,7 @@ async def test_cancelled_alignment_never_applies_phase_output(
             ctx,
             steps,
             request=make_run_request(root=tmp_path, config=ctx.config, skip_analysis=True),
-            prep=prep_for_context(ctx, state),
+            prep=prep_for_context(ctx),
             state=state,
             deps=RunDependencies(),
         )

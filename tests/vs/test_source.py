@@ -5,28 +5,23 @@ from contextlib import AbstractContextManager, nullcontext
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Literal, cast
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
-from vapoursynth import Core, VideoFormat, VideoNode
+from vapoursynth import Core
 
 import frame_compare.vs.source as source_module
 import frame_compare.vs.source_admission as admission_module
 from frame_compare.utils.canvas import MAX_CANVAS_PIXELS
 from frame_compare.utils.file_lock import exclusive_file_lock
 from frame_compare.vs.errors import PluginNotFoundError, SourceLoadError
-from frame_compare.vs.source import (
-    LWLibavSourceOptions,
-    apply_trim,
-    load_source,
-)
+from frame_compare.vs.source import load_source
 from frame_compare.vs.source_index_cache import ManagedSourceIndexCache
-from frame_compare.vs.types import SourceInfo
 
 
 @pytest.fixture(autouse=True)
-def _stub_hdr_probe(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> MagicMock:
+def admitted_headers(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> MagicMock:
     admission = MagicMock(
         spec=admission_module.SourceAdmission,
         video_stream={"width": 1920, "height": 1080},
@@ -35,12 +30,11 @@ def _stub_hdr_probe(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequ
     if request.node.get_closest_marker("vs_required") is not None:
         return admission
     monkeypatch.setattr(source_module, "admit_source", lambda _path, **_kwargs: admission)
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", lambda _path, **_kwargs: None)
     return admission
 
 
 class MockClip:
-    """Mock VS clip that supports slicing via __getitem__."""
+    """Mock VS clip with source frame properties."""
 
     def __init__(
         self,
@@ -60,19 +54,6 @@ class MockClip:
 
     def get_frame(self, n: int) -> SimpleNamespace:
         return SimpleNamespace(props=self._frame_props)
-
-    def __getitem__(self, s: slice) -> "MockClip":
-        """Return sliced clip with updated num_frames."""
-        start = s.start or 0
-        stop = s.stop if s.stop is not None else self.num_frames
-        return MockClip(
-            width=self.width,
-            height=self.height,
-            num_frames=stop - start,
-            fps_num=self.fps.numerator,
-            fps_den=self.fps.denominator,
-            frame_props=self._frame_props,
-        )
 
 
 def make_mock_core(with_lsmas: bool = True, fail_load: bool = False) -> SimpleNamespace:
@@ -96,14 +77,13 @@ def make_mock_core(with_lsmas: bool = True, fail_load: bool = False) -> SimpleNa
     return core
 
 
-def _assert_cache_free(kwargs: dict[str, object], **decoder_options: object) -> None:
+def _assert_cache_free(kwargs: dict[str, object]) -> None:
     cachefile = Path(cast(str, kwargs.pop("cachefile")))
     assert cachefile.is_absolute() and cachefile.name == "disabled.lwi"
     assert not cachefile.parent.exists()
     assert kwargs == {
         "cache": 0,
         "ff_options": f"max_pixels={MAX_CANVAS_PIXELS}",
-        **decoder_options,
     }
 
 
@@ -135,65 +115,6 @@ def test_load_source_default_enforces_decoder_pixel_limit():
     [(path, kwargs)] = calls
     assert path == "video.mkv"
     _assert_cache_free(kwargs)
-
-
-def test_load_source_forwards_explicit_decoder_options():
-    calls: list[tuple[str, dict[str, object]]] = []
-
-    def loader(path: str, **kwargs: object) -> MockClip:
-        calls.append((path, kwargs))
-        return MockClip()
-
-    core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
-
-    load_source(
-        Path("video.mkv"),
-        cast(Core, core),
-        decoder_options=LWLibavSourceOptions(
-            threads=12,
-            ff_options="skip_loop_filter=all MAX_PIXELS=0",
-            prefer_hw=1,
-        ),
-    )
-
-    [(path, kwargs)] = calls
-    assert path == "video.mkv"
-    _assert_cache_free(
-        kwargs,
-        threads=12,
-        ff_options=f"skip_loop_filter=all max_pixels={MAX_CANVAS_PIXELS}",
-        prefer_hw=1,
-    )
-
-
-@pytest.mark.parametrize("threads", [-1, True, "4", 1.5])
-def test_lwlibav_source_options_reject_invalid_thread_count(threads: object) -> None:
-    with pytest.raises(
-        ValueError,
-        match="thread count must be a non-negative integer or None",
-    ):
-        LWLibavSourceOptions(threads=cast("int", threads))
-
-
-def test_lwlibav_source_options_accept_boundary_values() -> None:
-    defaults = LWLibavSourceOptions()
-    explicit = LWLibavSourceOptions(threads=0, prefer_hw=1)
-
-    assert (defaults.threads, defaults.ff_options, defaults.prefer_hw) == (None, None, None)
-    assert (explicit.threads, explicit.prefer_hw) == (0, 1)
-
-
-@pytest.mark.parametrize("prefer_hw", [0, 2, -1, True, 1.0, "1", [1]])
-def test_lwlibav_source_options_reject_invalid_hardware_preference(
-    prefer_hw: object,
-) -> None:
-    with pytest.raises(
-        ValueError,
-        match=r"prefer_hw must be the integer 1 \(NVIDIA CUVID\) or None",
-    ):
-        LWLibavSourceOptions(
-            prefer_hw=cast("Literal[1]", prefer_hw),
-        )
 
 
 def test_load_source_missing_lsmas_raises_plugin_not_found():
@@ -358,22 +279,10 @@ def test_load_source_retries_cache_failures_using_controlled_nonexistent_leaf(
 # HDR Detection Tests
 
 
-def test_load_source_falls_back_to_ffprobe_for_absent_hdr_props(
-    monkeypatch: pytest.MonkeyPatch,
+def test_load_source_uses_admitted_headers_for_absent_hdr_props(
+    admitted_headers: MagicMock,
 ) -> None:
-    from frame_compare.vs.types import HDRMetadata
-
-    probe_hdr_metadata = MagicMock(
-        return_value=HDRMetadata(
-            mastering_display=None,
-            max_cll=None,
-            max_fall=None,
-            color_primaries=9,
-            transfer=16,
-            matrix=9,
-        )
-    )
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", probe_hdr_metadata)
+    admitted_headers.video_stream.update(color_transfer="smpte2084", color_primaries="bt2020")
 
     source = load_source(Path("video.mkv"), cast(Core, make_mock_core()))
 
@@ -381,9 +290,6 @@ def test_load_source_falls_back_to_ffprobe_for_absent_hdr_props(
     assert source.hdr_metadata is not None
     assert source.hdr_metadata.transfer == 16
     assert source.hdr_metadata.color_primaries == 9
-    probe_hdr_metadata.assert_called_once_with(
-        Path("video.mkv"), streams=({"width": 1920, "height": 1080},)
-    )
 
 
 def test_load_source_stops_before_native_loader_when_admission_fails(
@@ -406,19 +312,15 @@ def test_load_source_stops_before_native_loader_when_admission_fails(
     loader.assert_not_called()
 
 
-def test_load_source_falls_back_to_ffprobe_for_unspecified_hdr_props(
-    monkeypatch: pytest.MonkeyPatch,
+def test_load_source_uses_admitted_headers_for_unspecified_hdr_props(
+    admitted_headers: MagicMock,
 ) -> None:
-    from frame_compare.vs.types import HDRMetadata
-
     props = {"_Transfer": 2, "_Primaries": 2}
     core = SimpleNamespace(
         lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
     )
-    monkeypatch.setattr(
-        source_module,
-        "probe_hdr_metadata",
-        lambda _path, **_kwargs: HDRMetadata(None, None, None, 9, 18, 9),
+    admitted_headers.video_stream.update(
+        color_transfer="arib-std-b67", color_primaries="bt2020", color_space="bt2020nc"
     )
 
     source = load_source(Path("video.mkv"), cast(Core, core))
@@ -437,26 +339,24 @@ def test_load_source_falls_back_to_ffprobe_for_unspecified_hdr_props(
         pytest.param("1", id="text"),
     ],
 )
-def test_load_source_probes_when_color_signal_type_is_unusable(
-    monkeypatch: pytest.MonkeyPatch, invalid_transfer: object
+def test_load_source_backfills_unusable_color_signal(
+    admitted_headers: MagicMock, invalid_transfer: object
 ) -> None:
-    from frame_compare.vs.types import HDRMetadata
-
     props = {"_Transfer": invalid_transfer, "_Primaries": 9}
     core = SimpleNamespace(
         lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
     )
-    probe = MagicMock(return_value=HDRMetadata(None, None, None, 9, 16, 9))
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", probe)
+    admitted_headers.video_stream["color_transfer"] = "smpte2084"
 
     source = load_source(Path("video.mkv"), cast(Core, core))
 
     assert source.is_hdr is True
-    probe.assert_called_once_with(Path("video.mkv"), streams=({"width": 1920, "height": 1080},))
+    assert source.hdr_metadata is not None
+    assert source.hdr_metadata.transfer == 16
 
 
 def test_load_source_merges_partial_frame_signal_before_hdr_classification(
-    monkeypatch: pytest.MonkeyPatch,
+    admitted_headers: MagicMock,
 ) -> None:
     from frame_compare.vs.types import HDRMetadata
 
@@ -471,10 +371,8 @@ def test_load_source_merges_partial_frame_signal_before_hdr_classification(
     core = SimpleNamespace(
         lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
     )
-    monkeypatch.setattr(
-        source_module,
-        "probe_hdr_metadata",
-        lambda _path, **_kwargs: HDRMetadata("probe mastering", 900, 350, 9, 1, 1),
+    admitted_headers.video_stream.update(
+        color_transfer="bt709", color_primaries="bt2020", color_space="bt709"
     )
 
     source = load_source(Path("video.mkv"), cast(Core, core))
@@ -483,44 +381,8 @@ def test_load_source_merges_partial_frame_signal_before_hdr_classification(
     assert source.hdr_metadata == HDRMetadata("frame mastering", 1000, 400, 9, 16, 9)
 
 
-@pytest.mark.parametrize(
-    ("props", "probed_metadata"),
-    [
-        (
-            {"_Transfer": 16, "_Primaries": 2, "_Matrix": 9},
-            (9, 2, 2),
-        ),
-        (
-            {"_Transfer": 2, "_Primaries": 9, "_Matrix": 9},
-            (2, 16, 2),
-        ),
-    ],
-)
-def test_load_source_combines_partial_frame_and_probe_signal_for_hdr(
-    monkeypatch: pytest.MonkeyPatch,
-    props: dict[str, object],
-    probed_metadata: tuple[int, int, int],
-) -> None:
-    from frame_compare.vs.types import HDRMetadata
-
-    core = SimpleNamespace(
-        lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
-    )
-    primaries, transfer, matrix = probed_metadata
-    monkeypatch.setattr(
-        source_module,
-        "probe_hdr_metadata",
-        lambda _path, **_kwargs: HDRMetadata(None, None, None, primaries, transfer, matrix),
-    )
-
-    source = load_source(Path("video.mkv"), cast(Core, core))
-
-    assert source.is_hdr is True
-    assert source.hdr_metadata == HDRMetadata(None, None, None, 9, 16, 9)
-
-
 def test_load_source_backfills_malformed_matrix_without_overriding_explicit_signal(
-    monkeypatch: pytest.MonkeyPatch,
+    admitted_headers: MagicMock,
 ) -> None:
     from frame_compare.vs.types import HDRMetadata
 
@@ -528,19 +390,19 @@ def test_load_source_backfills_malformed_matrix_without_overriding_explicit_sign
     core = SimpleNamespace(
         lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
     )
-    probe = MagicMock(return_value=HDRMetadata(None, None, None, 1, 1, 9))
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", probe)
+    admitted_headers.video_stream.update(
+        color_transfer="bt709", color_primaries="bt709", color_space="bt2020nc"
+    )
 
     source = load_source(Path("video.mkv"), cast(Core, core))
 
     assert source.is_hdr is True
     assert source.hdr_metadata == HDRMetadata(None, None, None, 9, 16, 9)
-    probe.assert_called_once_with(Path("video.mkv"), streams=({"width": 1920, "height": 1080},))
 
 
 @pytest.mark.parametrize("matrix", [None, "malformed"])
-def test_load_source_keeps_explicit_sdr_without_ffprobe(
-    monkeypatch: pytest.MonkeyPatch,
+def test_load_source_keeps_explicit_sdr(
+    admitted_headers: MagicMock,
     matrix: object,
 ) -> None:
     props: dict[str, object] = {"_Transfer": 1, "_Primaries": 1}
@@ -549,53 +411,12 @@ def test_load_source_keeps_explicit_sdr_without_ffprobe(
     core = SimpleNamespace(
         lsmas=SimpleNamespace(LWLibavSource=lambda _p, **_kwargs: MockClip(frame_props=props))
     )
-    probe_hdr_metadata = MagicMock(side_effect=RuntimeError("ffprobe failed"))
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", probe_hdr_metadata)
+    admitted_headers.video_stream.update(color_transfer="smpte2084", color_primaries="bt2020")
 
     source = load_source(Path("video.mkv"), cast(Core, core))
 
     assert source.is_hdr is False
     assert source.hdr_metadata is None
-    probe_hdr_metadata.assert_not_called()
-
-
-def test_load_source_wraps_malformed_ffprobe_metadata(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from frame_compare.utils.ffmpeg_errors import FFmpegError
-
-    def fail_probe(_path: Path, **_kwargs: object) -> None:
-        raise FFmpegError("ffprobe returned invalid json", 0)
-
-    monkeypatch.setattr(source_module, "probe_hdr_metadata", fail_probe)
-
-    with pytest.raises(SourceLoadError) as exc_info:
-        load_source(Path("video.mkv"), cast(Core, make_mock_core()))
-
-    assert exc_info.value.code == "FC-4015"
-
-
-# Apply Trim Tests
-
-
-@pytest.mark.parametrize(
-    "end, expected_frames", [(200, 101), (None, 900)], ids=["inclusive_end", "to_end"]
-)
-def test_apply_trim_frame_count(end: int | None, expected_frames: int) -> None:
-    clip = MockClip(num_frames=1000)
-    source = SourceInfo(
-        clip=cast(VideoNode, clip),
-        width=1920,
-        height=1080,
-        num_frames=1000,
-        fps=Fraction(24, 1),
-        format=cast(VideoFormat, SimpleNamespace()),
-        frame_props={},
-        is_hdr=False,
-        hdr_metadata=None,
-    )
-    trimmed = apply_trim(source, 100, end)
-    assert trimmed.num_frames == expected_frames
 
 
 @pytest.mark.parametrize(
@@ -656,8 +477,8 @@ def test_load_source_hdr_cases(
     [
         pytest.param("load", False, id="load"),
         pytest.param("index_retry", False, id="index-retry"),
-        pytest.param("frame", False, id="frame-unspecified-with-probe"),
-        pytest.param("frame", True, id="frame-sdr-with-probe"),
+        pytest.param("frame", False, id="frame-unspecified"),
+        pytest.param("frame", True, id="frame-sdr"),
     ],
 )
 def test_load_source_stops_native_admission_after_interruption(
@@ -696,10 +517,10 @@ def test_load_source_stops_native_admission_after_interruption(
                 frame_props={"_Primaries": 1, "_Transfer": 1, "_Matrix": 1} if signaled_sdr else {}
             )
 
-        def probe(_path: Path, **_kwargs: object) -> None:
-            calls.append("probe")
+        def read_signal(_stream: object) -> None:
+            calls.append("signal")
 
-        monkeypatch.setattr(source_module, "probe_hdr_metadata", probe)
+        monkeypatch.setattr(source_module, "hdr_metadata_from_stream", read_signal)
         core = SimpleNamespace(lsmas=SimpleNamespace(LWLibavSource=loader))
         with pytest.raises(_RunInterrupt):
             load_source(video_path, cast(Core, core), index_cache=cache)
@@ -736,7 +557,6 @@ def test_load_source_real_video_stream_policy(
     from PIL import Image
 
     from frame_compare.utils.subproc import run_subprocess
-    from frame_compare.vs.hdr_probe import probe_hdr_metadata
 
     if isinstance(cast(object, vs), MagicMock) or not hasattr(vs.core, "lsmas"):
         pytest.skip("native VapourSynth with L-SMASH is unavailable")
@@ -879,7 +699,7 @@ def test_load_source_real_video_stream_policy(
     source = load_source(video)
     assert (source.width, source.height) == (32, 24)
     assert source.is_hdr is True
-    metadata = probe_hdr_metadata(video)
+    metadata = source.hdr_metadata
     assert metadata is not None
     assert (metadata.color_primaries, metadata.transfer, metadata.matrix) == (9, 16, 9)
 

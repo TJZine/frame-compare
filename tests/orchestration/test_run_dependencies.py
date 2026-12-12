@@ -12,19 +12,16 @@ from frame_compare.orchestration.coordinator import (
     RunDependencies,
     execute_run,
 )
-from frame_compare.orchestration.execution_types import RunArtifacts
+from frame_compare.orchestration.execution_types import ExecutionState, RunArtifacts
 from frame_compare.orchestration.types import (
     FullWindowRetryConfirmationDecision,
     FullWindowRetryConfirmationRequest,
-    ReservedRunCapture,
     RunRequest,
     SlowpicsUploadConfirmationDecision,
     SlowpicsUploadConfirmationRequest,
 )
 from frame_compare.utils.run_warnings import RunWarning
 from tests.run_request_support import make_run_request
-
-from .phase_task_helpers import _workspace
 
 
 class StopAfterDependencyInit(RuntimeError):
@@ -51,7 +48,9 @@ def test_execute_run_initializes_local_dependencies_without_mutating_injected_de
 
     captured_local_deps: RunDependencies | None = None
 
-    async def fake_execute_prep(_request: RunRequest, local_deps: RunDependencies):
+    async def fake_execute_prep(
+        _request: RunRequest, local_deps: RunDependencies, _state: ExecutionState
+    ):
         nonlocal captured_local_deps
         captured_local_deps = local_deps
         assert local_deps is not deps
@@ -89,7 +88,9 @@ def test_execute_run_preserves_slowpics_confirmation_callback_when_cloning_deps(
     ) -> SlowpicsUploadConfirmationDecision:
         return "confirmed"
 
-    async def fake_execute_prep(_request: RunRequest, local_deps: RunDependencies):
+    async def fake_execute_prep(
+        _request: RunRequest, local_deps: RunDependencies, _state: ExecutionState
+    ):
         nonlocal captured_local_deps
         captured_local_deps = local_deps
         raise StopAfterDependencyInit
@@ -132,7 +133,9 @@ def test_execute_run_removes_full_window_confirmation_in_unattended_modes(
     ) -> FullWindowRetryConfirmationDecision:
         raise AssertionError("unattended mode must not confirm")
 
-    async def fake_execute_prep(_request: RunRequest, local_deps: RunDependencies):
+    async def fake_execute_prep(
+        _request: RunRequest, local_deps: RunDependencies, _state: ExecutionState
+    ):
         nonlocal captured_local_deps
         captured_local_deps = local_deps
         raise StopAfterDependencyInit
@@ -154,58 +157,3 @@ def test_execute_run_removes_full_window_confirmation_in_unattended_modes(
     assert captured_local_deps is not None
     assert captured_local_deps.confirm_full_window_retry is None
     assert deps.confirm_full_window_retry is _confirm
-
-
-def test_reserved_warning_sink_survives_prep_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from frame_compare.orchestration import coordinator
-
-    captured_artifacts: RunArtifacts | None = None
-    workspace = _workspace(
-        tmp_path,
-        input_subdir="comparison_videos",
-        run_subdir="generated/run",
-        screenshots_subdir="generated/run/screenshots",
-    )
-
-    async def fake_execute_prep(_request: RunRequest, local_deps: RunDependencies):
-        assert local_deps.capture_reserved_run is not None
-        warnings: list[RunWarning] = []
-        local_deps.capture_reserved_run(
-            ReservedRunCapture(
-                workspace=workspace,
-                clip_count=2,
-                preflight_duration=0.1,
-                preflight_warnings=[],
-                run_warnings=warnings,
-            )
-        )
-        warnings.append(RunWarning("analysis", "warning", "accepted full-window override"))
-        raise StopAfterDependencyInit
-
-    def fake_record_failed_run_best_effort(
-        *, artifacts: RunArtifacts | None, **_kwargs: object
-    ) -> None:
-        nonlocal captured_artifacts
-        captured_artifacts = artifacts
-
-    monkeypatch.setattr(coordinator, "execute_prep", fake_execute_prep)
-    monkeypatch.setattr(
-        coordinator,
-        "record_failed_run_best_effort",
-        fake_record_failed_run_best_effort,
-    )
-
-    with pytest.raises(StopAfterDependencyInit):
-        asyncio.run(
-            execute_run(
-                make_run_request(config=get_default_config(), root=tmp_path), deps=RunDependencies()
-            )
-        )
-
-    assert captured_artifacts is not None
-    assert [warning.text for warning in captured_artifacts.warnings] == [
-        "accepted full-window override"
-    ]

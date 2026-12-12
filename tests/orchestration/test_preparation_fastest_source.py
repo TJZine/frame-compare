@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from frame_compare.orchestration import preparation
+from frame_compare.orchestration.execution_types import ExecutionState
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.vs.types import SourceInfo
 from tests.orchestration.preparation_test_support import (
@@ -139,7 +140,9 @@ def test_execute_prep_analysis_source_fastest(
     loader = FakeBenchmarkVSLoader(delays_by_name=delays, frames_by_name=frames, clock=clock)
     prep = asyncio.run(
         preparation.execute_prep(
-            make_run_request(root=tmp_path), RunDependencies(vs_loader=cast(Any, loader))
+            make_run_request(root=tmp_path),
+            RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
     assert prep.selection_domain.analysis_clip is not None
@@ -162,6 +165,7 @@ def test_execute_prep_analysis_source_fastest_cache_only_rejects_before_probe(
             preparation.execute_prep(
                 make_run_request(root=tmp_path, from_cache_only=True),
                 RunDependencies(vs_loader=cast(Any, loader)),
+                ExecutionState(),
             )
         )
 
@@ -181,6 +185,7 @@ def test_execute_prep_analysis_source_fastest_skipped_analysis_does_not_benchmar
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
 

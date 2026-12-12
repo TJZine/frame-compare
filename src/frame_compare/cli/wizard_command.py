@@ -25,7 +25,7 @@ from frame_compare.orchestration.errors import NoVideosFoundError, SourceSelecti
 from frame_compare.orchestration.preflight import (
     discover_inputs,
     resolve_input_path,
-    validate_and_normalize_config_paths,
+    validate_config_paths,
 )
 from frame_compare.orchestration.run_inputs import select_run_config_path
 from frame_compare.orchestration.source_selection import (
@@ -137,7 +137,7 @@ def handle_wizard(
         else:
             original = {}
             current_config = get_default_config()
-        validate_and_normalize_config_paths(current_config, root)
+        validate_config_paths(current_config, root)
 
         candidate = copy_payload(original)
         input_value = prompt_input_dir(current_config.paths.input_dir, base_dir=root)
@@ -185,7 +185,7 @@ def handle_wizard(
 
         strip_nonpersistable_config_values(candidate)
         validated_candidate = validate_raw_config_payload(candidate, redact_inputs=True)
-        validate_and_normalize_config_paths(validated_candidate, root)
+        validate_config_paths(validated_candidate, root)
         _print_review(
             config_path=selected_path,
             existing=existing,

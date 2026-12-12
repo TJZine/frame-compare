@@ -70,8 +70,10 @@ the clip depends on the session.
 
 - **HDR with tone mapping enabled.** Source PQ or HLG and other HDR properties guide
   mapping. VSView receives full-range RGB with sRGB transfer and BT.709 primaries.
-  If the fallback mapper is used, VSView interprets its RGB samples as sRGB, matching
-  how the screenshot encoder presents them.
+  If libplacebo is unavailable, the preview keeps the original samples and fills
+  missing HDR properties from the source. The preview warns that colors and
+  brightness may be inaccurate. Rendering HDR screenshots with tone mapping
+  enabled still requires a working libplacebo installation.
 - **Tone mapping disabled.** Without a parent frame-property snapshot for the
   source, Frame Compare leaves the clip's properties as-is, including unspecified
   values. When a snapshot is present, Frame Compare sets matrix, transfer, and

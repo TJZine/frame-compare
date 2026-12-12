@@ -2,100 +2,67 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
 from frame_compare.utils.ffmpeg_errors import FFmpegError
-from frame_compare.vs.hdr_probe import probe_hdr_metadata
-
-
-def _completed(stdout: bytes) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr=b"")
+from frame_compare.vs.hdr_probe import hdr_metadata_from_stream, probe_admission_headers
 
 
 @pytest.mark.parametrize("payload", [b"not-json", b"[]"])
-def test_probe_hdr_metadata_rejects_malformed_payload(
+def test_probe_admission_headers_rejects_malformed_payload(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     payload: bytes,
 ) -> None:
+    executable = tmp_path.resolve() / "ffprobe"
     monkeypatch.setattr(
         "frame_compare.vs.hdr_probe.run_subprocess",
-        lambda _argv, **_kwargs: _completed(payload),
+        lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 0, payload, b""),
     )
 
-    with pytest.raises(FFmpegError):
-        probe_hdr_metadata(Path("malformed.mkv"))
+    with pytest.raises(FFmpegError) as exc:
+        probe_admission_headers(Path("malformed.mkv"), executable, abort=lambda: False)
+    assert exc.value.context.details is not None
+    assert str(exc.value.context.details["stderr"]).startswith("ffprobe returned invalid json")
 
 
 @pytest.mark.parametrize(
-    "payload, filename, expected, check_command",
+    "stream, expected",
     [
         pytest.param(
-            b'{"streams":[{"color_transfer":"smpte2084","color_primaries":"bt2020","color_space":"bt2020nc"}]}',
-            "hdr.mkv",
+            {
+                "color_transfer": " SMPTE2084 ",
+                "color_primaries": "bt2020",
+                "color_space": "bt2020nc",
+            },
             (16, 9, 9),
-            True,
             id="pq_bt2020",
         ),
         pytest.param(
-            b'{"streams":[{"color_transfer":"bt709","color_primaries":"bt709","color_space":"bt709"}]}',
-            "sdr.mkv",
+            {"color_transfer": "bt709", "color_primaries": "bt709", "color_space": "bt709"},
             (1, 1, 1),
-            False,
             id="explicit_sdr",
         ),
-        pytest.param(b'{"streams":[]}', "unknown.mkv", None, False, id="empty_streams"),
-        pytest.param(b'{"streams":[{}]}', "unknown.mkv", None, False, id="empty_signal"),
+        pytest.param({}, None, id="empty_signal"),
         pytest.param(
-            b'{"streams":[{"color_transfer":"unknown","color_primaries":"bt2020"}]}',
-            "partial.mkv",
+            {"color_transfer": "unknown", "color_primaries": "bt2020"},
             (2, 9, 2),
-            False,
             id="partial_primaries",
         ),
         pytest.param(
-            b'{"streams":[{"color_transfer":"smpte2084","color_primaries":"unknown"}]}',
-            "partial.mkv",
+            {"color_transfer": "smpte2084", "color_primaries": "unknown"},
             (16, 2, 2),
-            False,
             id="partial_transfer",
         ),
     ],
 )
-def test_probe_hdr_signal_cases(
-    monkeypatch: pytest.MonkeyPatch,
-    payload: bytes,
-    filename: str,
-    expected: tuple[int, int, int] | None,
-    check_command: bool,
+def test_admitted_hdr_signal_cases(
+    stream: dict[str, object], expected: tuple[int, int, int] | None
 ) -> None:
-    run_subprocess = MagicMock(return_value=_completed(payload))
-    monkeypatch.setattr("frame_compare.vs.hdr_probe.run_subprocess", run_subprocess)
-    metadata = probe_hdr_metadata(Path(filename))
+    metadata = hdr_metadata_from_stream(stream)
     if expected is None:
         assert metadata is None
     else:
         assert metadata is not None
         assert (metadata.transfer, metadata.color_primaries, metadata.matrix) == expected
-    if check_command:
-        run_subprocess.assert_called_once_with(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-max_pixels",
-                "33177600",
-                "-select_streams",
-                "v",
-                "-show_entries",
-                "stream=width,height,color_transfer,color_primaries,color_space:stream_disposition=attached_pic",
-                "-of",
-                "json",
-                "hdr.mkv",
-            ],
-            timeout_seconds=15.0,
-            abort=None,
-            max_stdout_bytes=256 * 1024,
-            max_stderr_bytes=64 * 1024,
-        )

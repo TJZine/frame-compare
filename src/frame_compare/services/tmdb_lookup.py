@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Mapping
+from datetime import date
 from typing import Literal, cast
 
 import httpx
@@ -18,7 +19,6 @@ TMDB_API_BASE_URL = "https://api.themoviedb.org/3"
 TMDB_MULTI_SEARCH_URL = f"{TMDB_API_BASE_URL}/search/multi"
 TMDB_MOVIE_SEARCH_URL = f"{TMDB_API_BASE_URL}/search/movie"
 TMDB_TV_SEARCH_URL = f"{TMDB_API_BASE_URL}/search/tv"
-TMDB_IMAGE_ORIGINAL_BASE_URL = "https://image.tmdb.org/t/p/original"
 TMDB_KEY_REGEX = re.compile(r"^[0-9a-fA-F]{32}$")
 
 
@@ -69,25 +69,31 @@ def _decode_tmdb_json(response: httpx.Response) -> object:
     return response.json()
 
 
-def _tmdb_image_url(path: str | None) -> str | None:
-    if not path:
-        return None
-    return f"{TMDB_IMAGE_ORIGINAL_BASE_URL}{path}"
-
-
 def _optional_str(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _tmdb_result_year(item: Mapping[str, object], media_type: _TmdbMediaType) -> int:
-    if media_type == "movie":
-        date_value = _optional_str(item.get("release_date"))
-    else:
-        date_value = _optional_str(item.get("first_air_date"))
+def _tmdb_id(value: object) -> int | None:
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        try:
+            value = int(value)
+        except ValueError:
+            return None
+    return value if type(value) is int and value > 0 else None
 
-    year_str = "" if date_value is None else date_value[:4]
 
-    return int(year_str) if year_str.isdigit() else 0
+def _tmdb_result_year(item: Mapping[str, object], media_type: _TmdbMediaType) -> int | None:
+    date_key = "release_date" if media_type == "movie" else "first_air_date"
+    date_text = item.get(date_key)
+    if date_text is None or date_text == "":
+        return 0
+    if not isinstance(date_text, str):
+        return None
+    try:
+        parsed = date.fromisoformat(date_text)
+    except ValueError:
+        return None
+    return parsed.year if parsed.isoformat() == date_text else None
 
 
 def _normalize_media_type(value: object) -> _TmdbMediaType | None:
@@ -106,14 +112,9 @@ def _map_tmdb_result(
     if media_type is None:
         return None
 
-    tmdb_id_raw = item.get("id")
-    if isinstance(tmdb_id_raw, bool):
-        return None
-    if isinstance(tmdb_id_raw, int):
-        tmdb_id = tmdb_id_raw
-    elif isinstance(tmdb_id_raw, str) and tmdb_id_raw.isdigit():
-        tmdb_id = int(tmdb_id_raw)
-    else:
+    tmdb_id = _tmdb_id(item.get("id"))
+    year = _tmdb_result_year(item, media_type)
+    if tmdb_id is None or year is None:
         return None
 
     title = _optional_str(item.get("title"))
@@ -121,21 +122,17 @@ def _map_tmdb_result(
         title = _optional_str(item.get("name"))
     if title is None or not title.strip():
         return None
-    original_title = (
-        _optional_str(item.get("original_title"))
-        or _optional_str(item.get("original_name"))
-        or "Unknown"
-    )
+    original_title = (_optional_str(item.get("original_title")) or "").strip() or (
+        _optional_str(item.get("original_name")) or ""
+    ).strip()
 
     return TmdbMetadata(
         tmdb_id=tmdb_id,
         title=title,
         original_title=original_title,
-        year=_tmdb_result_year(item, media_type),
+        year=year,
         media_type=media_type,
         original_language=_optional_str(item.get("original_language")),
-        poster_url=_tmdb_image_url(_optional_str(item.get("poster_path"))),
-        backdrop_url=_tmdb_image_url(_optional_str(item.get("backdrop_path"))),
     )
 
 
@@ -143,7 +140,8 @@ def _map_tmdb_results(
     data: object,
     *,
     endpoint_media_type: _TmdbMediaType | None = None,
-) -> list[TmdbMetadata]:
+) -> tuple[list[TmdbMetadata], bool]:
+    """Map search results, caching only structurally complete responses."""
     if not isinstance(data, dict):
         raise TmdbError("Malformed TMDB response")
 
@@ -152,52 +150,24 @@ def _map_tmdb_results(
     if not isinstance(results_raw, list):
         raise TmdbError("Malformed TMDB response")
 
+    cacheable = "results" in data_dict
     mapped_results: list[TmdbMetadata] = []
     for item in cast(list[object], results_raw):
         if not isinstance(item, dict):
+            cacheable = False
             continue
-        metadata = _map_tmdb_result(
-            cast(dict[str, object], item), endpoint_media_type=endpoint_media_type
-        )
-        if metadata is not None:
+        typed_item = cast(dict[str, object], item)
+        if endpoint_media_type is None and typed_item.get("media_type") == "person":
+            name = _optional_str(typed_item.get("name"))
+            if _tmdb_id(typed_item.get("id")) is None or not (name and name.strip()):
+                cacheable = False
+            continue
+        metadata = _map_tmdb_result(typed_item, endpoint_media_type=endpoint_media_type)
+        if metadata is None:
+            cacheable = False
+        else:
             mapped_results.append(metadata)
-    return mapped_results
-
-
-def _map_tmdb_results_with_cacheability(
-    data: object,
-    *,
-    endpoint_media_type: _TmdbMediaType | None = None,
-) -> tuple[list[TmdbMetadata], bool]:
-    """Map results and report whether the response was structurally complete."""
-    mapped_results = _map_tmdb_results(data, endpoint_media_type=endpoint_media_type)
-    if not isinstance(data, dict):
-        return mapped_results, False
-    results_raw = cast(dict[str, object], data).get("results")
-    if not isinstance(results_raw, list):
-        return mapped_results, False
-    cacheable = all(
-        _tmdb_result_is_cacheable(item, endpoint_media_type)
-        for item in cast(list[object], results_raw)
-    )
     return mapped_results, cacheable
-
-
-def _tmdb_result_is_cacheable(
-    item: object,
-    endpoint_media_type: _TmdbMediaType | None,
-) -> bool:
-    if not isinstance(item, dict):
-        return False
-    typed_item = cast(dict[str, object], item)
-    if endpoint_media_type is None and typed_item.get("media_type") == "person":
-        person_id = typed_item.get("id")
-        name = typed_item.get("name")
-        has_valid_id = (isinstance(person_id, int) and not isinstance(person_id, bool)) or (
-            isinstance(person_id, str) and person_id.isdigit()
-        )
-        return has_valid_id and isinstance(name, str) and bool(name.strip())
-    return _map_tmdb_result(typed_item, endpoint_media_type=endpoint_media_type) is not None
 
 
 def _map_tmdb_alternative_titles(
@@ -307,7 +277,7 @@ async def _search_tmdb_endpoint(
         if cached is not None:
             return cached
     data = await _request_tmdb_json(url, params, config, client)
-    results, cacheable = _map_tmdb_results_with_cacheability(
+    results, cacheable = _map_tmdb_results(
         data,
         endpoint_media_type=endpoint_media_type,
     )

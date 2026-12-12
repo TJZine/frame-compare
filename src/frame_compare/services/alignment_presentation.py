@@ -150,7 +150,7 @@ def panel_audio_review_lines(
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     attempt = resolution.result.audio_attempt
     review = build_audio_review_presentation(attempt) if attempt is not None else None
-    return _audio_summary(resolution, review), _audio_details(attempt, review)
+    return _audio_summary(resolution, review), _audio_details(resolution, review)
 
 
 def _audio_summary(
@@ -195,7 +195,11 @@ def _audio_summary(
                 )
             )
     if not lines:
-        reason = attempt.decision.primary_reason if attempt is not None else "no_usable_audio"
+        reason = (
+            attempt.decision.primary_reason
+            if attempt is not None
+            else result.diagnostic or "no_usable_audio"
+        )
         lines.append(_unavailable_summary_line_for_reason(reason))
     if origin in MANUAL_AUTHORITY_ORIGINS and attempt is not None:
         original = _original_audio_summary(attempt.decision)
@@ -226,10 +230,13 @@ def _unavailable_summary_line_for_reason(reason: str) -> str:
 
 
 def _audio_details(
-    attempt: AudioAlignmentAttempt | None, review: AudioReviewPresentation | None
+    resolution: ComparisonResolution, review: AudioReviewPresentation | None
 ) -> tuple[str, ...]:
+    attempt = resolution.result.audio_attempt
     if attempt is None:
-        return ("Historical audio details unavailable.",)
+        if resolution.evidence_availability == "historical_details_unavailable":
+            return ("Historical audio details unavailable.",)
+        return ()
     assert review is not None
     return (
         *review.verbose_lines(panel=True),

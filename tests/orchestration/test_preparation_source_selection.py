@@ -16,6 +16,7 @@ from frame_compare.orchestration.errors import (
     DuplicateSourceStemError,
     SourceSelectionError,
 )
+from frame_compare.orchestration.execution_types import ExecutionState
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.vs.types import SourceInfo
 from tests.orchestration.preparation_test_support import (
@@ -86,6 +87,7 @@ label = "Same"
             preparation.execute_prep(
                 make_run_request(root=tmp_path),
                 RunDependencies(vs_loader=cast(Any, FailIfLoaded())),
+                ExecutionState(),
             )
         )
 
@@ -107,6 +109,7 @@ def test_execute_prep_preserves_deterministic_four_clip_order_and_labels(tmp_pat
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -141,6 +144,7 @@ def test_execute_prep_explicit_reference_moves_selected_source_to_front(
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -162,6 +166,7 @@ def test_execute_prep_reference_auto_behaves_like_omitted_reference(tmp_path: Pa
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -183,6 +188,7 @@ def test_execute_prep_analysis_source_reference_selects_selected_reference(
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -207,6 +213,7 @@ analysis_source = "02-analysis.mkv"
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -229,6 +236,7 @@ def test_execute_prep_analysis_selection_domain_differs_by_analysis_source(
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -240,6 +248,7 @@ def test_execute_prep_analysis_selection_domain_differs_by_analysis_source(
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -270,6 +279,7 @@ def test_execute_prep_invalid_analysis_source_selector_fails_when_metrics_requir
             preparation.execute_prep(
                 make_run_request(root=tmp_path),
                 RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+                ExecutionState(),
             )
         )
 
@@ -289,6 +299,7 @@ def test_execute_prep_invalid_analysis_source_selector_is_ignored_when_analysis_
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -313,6 +324,7 @@ def test_execute_prep_applies_source_trim_and_active_rect_overrides(tmp_path: Pa
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -345,6 +357,7 @@ def test_execute_prep_reference_source_trims_constrain_effective_frame_domain(
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -368,6 +381,7 @@ def test_execute_prep_rejects_source_trims_that_remove_every_frame(tmp_path: Pat
             preparation.execute_prep(
                 make_run_request(root=tmp_path),
                 RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+                ExecutionState(),
             )
         )
 
@@ -383,6 +397,7 @@ def test_execute_prep_rejects_duplicate_source_stems_before_probe(tmp_path: Path
             preparation.execute_prep(
                 make_run_request(root=tmp_path),
                 RunDependencies(vs_loader=cast(Any, loader)),
+                ExecutionState(),
             )
         )
 

@@ -158,22 +158,6 @@ def test_ci_and_docker_workflows_keep_required_triggers_and_permissions(
         assert "branches" not in pr_options
         assert "branches-ignore" not in pr_options
     assert not ci["on"]["pull_request"]
-    workflow_paths = docker["on"]["pull_request"]["paths"]
-    assert {
-        "src/**",
-        "tests/**",
-        "pyproject.toml",
-        "uv.lock",
-        "Dockerfile",
-        "README.md",
-        "LICENSE",
-        "docker-compose*.yml",
-        "tools/verify_docker_*.sh",
-        "tools/docker_runtime_smoke.py",
-        "tools/checkout_source_commit.sh",
-        ".dockerignore",
-        ".github/workflows/docker-integration.yml",
-    } == set(workflow_paths)
     assert "paths-ignore" not in docker["on"]["pull_request"]
 
 

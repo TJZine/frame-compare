@@ -47,9 +47,8 @@ class PathsConfig(BaseModel):
 
     input_dir: str = "comparison_videos"
     generated_dir: str = "generated"
-    config_dir: str = "config"
 
-    @field_validator("input_dir", "generated_dir", "config_dir")
+    @field_validator("input_dir", "generated_dir")
     @classmethod
     def validate_filesystem_path(cls, value: str, info: ValidationInfo) -> str:
         field_name = info.field_name or "path"
@@ -132,6 +131,21 @@ class AudioAlignmentConfig(BaseModel):
     channel_strategy: Literal["mono_downmix", "best_channel"] = "mono_downmix"
     reference_stream: int | None = Field(default=None, ge=0)
     comparison_streams: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+
+    @field_validator("previous_offsets")
+    @classmethod
+    def validate_previous_offsets(
+        cls, value: Literal["disabled", "prompt", "always"], info: ValidationInfo
+    ) -> Literal["disabled", "prompt", "always"]:
+        if value != "disabled":
+            requirements: list[str] = []
+            if info.data.get("cache_results") is False:
+                requirements.append("audio_alignment.cache_results = true")
+            if info.data.get("force_interactive") is True:
+                requirements.append("audio_alignment.force_interactive = false")
+            if requirements:
+                raise ValueError("Previous offset reuse requires " + " and ".join(requirements))
+        return value
 
 
 class SourceActiveRectConfig(BaseModel):
@@ -331,7 +345,6 @@ class TmdbConfig(BaseModel):
 
     api_key: str | None = None
     enabled: bool = True
-    unattended: bool = False
     timeout_seconds: float = Field(default=10.0, ge=1.0, allow_inf_nan=False)
     year_tolerance: int = Field(default=2, ge=0, le=5)
     category_preference: Literal["movie", "tv"] | None = None

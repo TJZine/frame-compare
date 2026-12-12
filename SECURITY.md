@@ -32,7 +32,7 @@ We take security seriously. If you discover a security vulnerability in Frame Co
 Frame Compare handles local video files and optional network operations. Key security areas include:
 
 - **Path boundaries.** Media may be read from outside the workspace. The selected
-  config file and `paths.config_dir` must resolve inside the workspace after
+  config file must resolve inside the workspace after
   symlink resolution. The installed Windows shim may also select its exact
   `%LOCALAPPDATA%/Programs/FrameCompare/state/config.toml` fallback. Redirected
   fallback paths are rejected. Run folders, durable source indexes, other caches

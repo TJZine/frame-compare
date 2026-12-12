@@ -111,7 +111,7 @@ def test_run_render_phase_maps_comparison_and_source_frames_and_preserves_facts(
     ctx.config.screenshots.overlay_mode = OverlayMode.NONE
     ctx.reference = ctx.reference.with_trim(trim_start_frames=3, trim_end_frame_inclusive=20)
     ctx.comparisons = [comparison.with_trim(trim_start_frames=1, trim_end_frame_inclusive=18)]
-    ctx.selection = replace(ctx.selection, breakdown=SelectionBreakdown(quantile_dark=[4]))
+    ctx.selection = replace(ctx.selection, breakdown=SelectionBreakdown(quantile_dark=(4,)))
     captured = _capture_detailed_render(
         monkeypatch,
         tmp_path,
@@ -363,70 +363,3 @@ def test_run_render_phase_aggregates_missing_picture_type_once_per_clip(
         "render: picture type unavailable for 1 selected frame(s) in Encode; "
         "screenshots were rendered without picture-type metadata",
     ]
-
-
-def test_render_phase_emits_one_warning_for_mixed_applied_tonemap(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    install_fake_frame_render(monkeypatch)
-    from frame_compare.vs.types import (
-        AppliedTonemap,
-        FallbackTonemap,
-        ResolvedSourcePeak,
-        TonemapFallbackCause,
-        TonemapSettings,
-    )
-    from tests.tonemap_test_support import libplacebo_tonemap
-
-    ctx = _context(
-        tmp_path,
-        comparisons=[
-            _clip(tmp_path / "a.mkv", label="Fallback A"),
-            _clip(tmp_path / "b.mkv", label="Fallback B"),
-        ],
-    )
-    settings = TonemapSettings(target_nits=203)
-
-    def render(**kwargs: Any) -> tuple[RenderedClip, ...]:
-        result = _result_for_requests(kwargs["batch_requests"], tmp_path)
-        updated = []
-        for index, clip in enumerate(result):
-            facts = clip.clip_facts
-            applied = (
-                libplacebo_tonemap(settings)
-                if index == 0
-                else AppliedTonemap(
-                    settings,
-                    FallbackTonemap(
-                        "frame_compare_peak_scaled_rational_v1",
-                        203,
-                        False,
-                        ResolvedSourcePeak(1000, "default"),
-                        TonemapFallbackCause.PLUGIN_UNAVAILABLE
-                        if index == 1
-                        else TonemapFallbackCause.RUNTIME_CALL_FAILED,
-                    ),
-                )
-            )
-            updated.append(
-                replace(
-                    clip,
-                    clip_facts=replace(
-                        facts, tonemap=applied, presentation_state=PresentationState.HDR_TONEMAPPED
-                    ),
-                )
-            )
-        return tuple(updated)
-
-    monkeypatch.setattr(
-        "frame_compare.render.batch.orchestrator.render_screenshots_from_batch_detailed", render
-    )
-    output = phase_render.run_render_phase(ctx, frames=[1], vs_loader=FakeVSLoader())
-    assert output.render is not None
-    assert len(output.render.warnings) == 1
-    warning = output.render.warnings[0]
-    assert warning.source == "render"
-    assert "Fallback A (plugin_unavailable)" in warning.message
-    assert "Fallback B (runtime_call_failed)" in warning.message
-    assert "Reference" not in warning.message

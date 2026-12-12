@@ -2,20 +2,20 @@
 
 from pathlib import Path
 
-from frame_compare.config.loader import get_default_config
+from frame_compare.config.loader import load_config
 from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.orchestration.run_inputs import acquire_run_config
 
 
-def test_acquisition_loads_selected_path_once_then_applies_overrides(tmp_path: Path) -> None:
-    base = get_default_config()
-    base.slowpics.auto_upload = True
+def test_acquisition_passes_overrides_to_single_load(tmp_path: Path) -> None:
+    selected = tmp_path / "config" / "config.toml"
+    selected.parent.mkdir()
+    selected.write_text("[slowpics]\nauto_upload = true\n", encoding="utf-8")
     calls: list[Path | None] = []
 
     def load(config_path: Path | None = None, overrides: dict[str, object] | None = None):
         calls.append(config_path)
-        assert overrides is None
-        return base
+        return load_config(config_path, overrides)
 
     inputs = acquire_run_config(
         root=tmp_path,
@@ -24,9 +24,7 @@ def test_acquisition_loads_selected_path_once_then_applies_overrides(tmp_path: P
         ),
         load_config_fn=load,
     )
-    assert calls == [tmp_path / "config/config.toml"]
+    assert calls == [selected]
     assert inputs.config.paths.input_dir == "incoming"
     assert inputs.config.analysis.random_frame_count == 7
     assert inputs.config.slowpics.auto_upload is False
-    assert base.analysis.random_frame_count == 10
-    assert base.slowpics.auto_upload is True

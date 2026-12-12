@@ -27,7 +27,6 @@ from frame_compare.vs.types import (
     AppliedTonemap,
     HDRMetadata,
     LibplaceboTonemap,
-    TonemapFallbackCause,
     TonemapResult,
     TonemapSettings,
 )
@@ -126,7 +125,7 @@ def apply_libplacebo(
     *,
     still_image: bool = False,
     verified_identity: tonemap_runtime.LibplaceboPluginIdentity | None = None,
-) -> TonemapResult | TonemapFallbackCause:
+) -> TonemapResult:
     """Apply tonemapping using libplacebo."""
     import vapoursynth as vs
 
@@ -156,13 +155,13 @@ def apply_libplacebo(
     except Exception as e:
         raise TonemapError(reason=f"Failed to normalize RGB props for tonemap: {e}") from e
 
+    tm_kwargs = build_libplacebo_tonemap_kwargs(
+        settings=settings,
+        target_nits=target_nits,
+        inputs=inputs,
+    )
+    raise_if_cancelling()
     try:
-        tm_kwargs = build_libplacebo_tonemap_kwargs(
-            settings=settings,
-            target_nits=target_nits,
-            inputs=inputs,
-        )
-        raise_if_cancelling()
         clip = (
             _still_frame_tonemap(clip, core, tm_kwargs, verified_identity=verified_identity)
             if still_image and settings.dynamic_peak_detection
@@ -171,13 +170,10 @@ def apply_libplacebo(
     except TypeError as e:
         raise TonemapError(reason=f"Invalid libplacebo Tonemap arguments: {e}") from e
     except Exception as e:
+        raise_if_cancelling()
         if isinstance(e, TonemapError | AttributeError | KeyError | AssertionError):
             raise
-        log.warning(
-            "libplacebo_tonemap_runtime_failure_falling_back",
-            error=f"{type(e).__name__}: {e}",
-        )
-        return TonemapFallbackCause.RUNTIME_CALL_FAILED
+        raise TonemapError(reason=f"libplacebo Tonemap failed: {e}") from e
 
     raise_if_cancelling()
     clip = clip.resize.Point(format=vs.RGBS)
@@ -263,14 +259,12 @@ def _independent_frame_tonemap(
     always receives local frame zero. FrameEval owns transient node lifetimes;
     there is no Python cache retaining a renderer per screenshot.
     """
-    # Admit the backend eagerly, preserving constructor failure/fallback behavior.
+    # Admit the backend eagerly so the first constructor failure is reported by the mapper.
     first = core.placebo.Tonemap(clip[0], **kwargs).std.Loop(times=clip.num_frames)
 
     def evaluate(n: int) -> vs.VideoNode:
         if n == 0:
             return first
-        # Later errors propagate; silently mixing fallback pixels would falsify
-        # the single AppliedTonemap attached to this prepared source.
         return core.placebo.Tonemap(clip[n], **kwargs).std.Loop(times=clip.num_frames)
 
     return core.std.FrameEval(first, eval=evaluate, clip_src=[clip])

@@ -87,7 +87,7 @@ def test_selection_uses_supplied_selection_domain_fps_for_spacing() -> None:
         selection_fps=Fraction(60),
     )
 
-    assert result.breakdown.motion == [30]
+    assert result.motion == (30,)
 
 
 def test_explicit_dark_and_bright_counts_return_luminance_extremes() -> None:
@@ -96,16 +96,9 @@ def test_explicit_dark_and_bright_counts_return_luminance_extremes() -> None:
 
     result = select_frames(metrics, config)
 
-    assert result.frames == [0, 1, 2, 3, 4, 95, 96, 97, 98, 99]
-    assert list(result.breakdown.quantile_dark) == [0, 1, 2, 3, 4]
-    assert list(result.breakdown.quantile_bright) == [95, 96, 97, 98, 99]
-    assert result.selection_details[0].label == "Dark"
-    assert result.selection_details[0].source == "analysis"
-    assert result.selection_details[0].clip_role == "analyze"
-    assert result.selection_details[0].timecode == "00:00:00.000"
-    assert result.selection_details[95].label == "Bright"
-    assert result.selection_details[95].notes == "quantile_bright"
-    assert result.selection_details[95].score == pytest.approx(0.95)
+    assert result.frames == (0, 1, 2, 3, 4, 95, 96, 97, 98, 99)
+    assert list(result.quantile_dark) == [0, 1, 2, 3, 4]
+    assert list(result.quantile_bright) == [95, 96, 97, 98, 99]
 
 
 def test_quantile_thresholds_affect_selection_when_pool_is_larger_than_needed() -> None:
@@ -120,8 +113,8 @@ def test_quantile_thresholds_affect_selection_when_pool_is_larger_than_needed() 
 
     result = select_frames(metrics, config)
 
-    assert max(result.breakdown.quantile_dark) > 4
-    assert min(result.breakdown.quantile_bright) < 95
+    assert max(result.quantile_dark) > 4
+    assert min(result.quantile_bright) < 95
 
 
 def test_motion_count_returns_high_motion() -> None:
@@ -130,7 +123,7 @@ def test_motion_count_returns_high_motion() -> None:
 
     result = select_frames(metrics, config)
 
-    assert result.frames == [0, 20, 50, 70, 90]
+    assert result.frames == (0, 20, 50, 70, 90)
 
 
 def test_motion_prefers_farther_frame_over_higher_ranked_close_bright_frame() -> None:
@@ -150,9 +143,9 @@ def test_motion_prefers_farther_frame_over_higher_ranked_close_bright_frame() ->
         ),
     )
 
-    assert result.breakdown.quantile_bright == [10]
-    assert result.breakdown.motion == [25]
-    assert abs(result.breakdown.motion[0] - result.breakdown.quantile_bright[0]) >= 12
+    assert result.quantile_bright == (10,)
+    assert result.motion == (25,)
+    assert abs(result.motion[0] - result.quantile_bright[0]) >= 12
 
 
 def test_progressive_spacing_backfill_uses_greatest_attainable_gap() -> None:
@@ -170,7 +163,7 @@ def test_progressive_spacing_backfill_uses_greatest_attainable_gap() -> None:
         ),
     )
 
-    assert result.breakdown.motion == [9, 19]
+    assert result.motion == (9, 19)
     assert (
         min(
             abs(frame - other)
@@ -192,8 +185,8 @@ def test_progressive_spacing_finally_selects_close_unique_frame() -> None:
         ),
     )
 
-    assert result.frames == [0, 1]
-    assert result.breakdown.motion == [1]
+    assert result.frames == (0, 1)
+    assert result.motion == (1,)
 
 
 def test_very_high_selection_fps_completes_with_small_frame_domain() -> None:
@@ -215,7 +208,7 @@ def test_very_high_selection_fps_completes_with_small_frame_domain() -> None:
         selection_fps=Fraction(10**12),
     )
 
-    assert result1.frames == [0, 1, 2, 3]
+    assert result1.frames == (0, 1, 2, 3)
     assert result1.frames == result2.frames
     assert len(result1.frames) == 4
     assert len(set(result1.frames)) == 4
@@ -242,9 +235,9 @@ def test_metric_categories_choose_best_candidate_per_temporal_stratum() -> None:
         ),
     )
 
-    assert result.breakdown.quantile_dark == [1, 11, 21, 31]
-    assert result.breakdown.quantile_bright == [8, 18, 28, 38]
-    assert len(result.breakdown.motion) == 4
+    assert result.quantile_dark == (1, 11, 21, 31)
+    assert result.quantile_bright == (8, 18, 28, 38)
+    assert len(result.motion) == 4
 
 
 def test_random_count_same_seed_deterministic() -> None:
@@ -273,8 +266,8 @@ def test_zero_random_count_skips_seeded_ordering(monkeypatch: pytest.MonkeyPatch
         AnalysisConfig(user_frames=[0], random_frame_count=0),
     )
 
-    assert result.frames == [0]
-    assert result.breakdown.random == []
+    assert result.frames == (0,)
+    assert result.random == ()
 
 
 def test_random_count_different_seed_changes_output() -> None:
@@ -301,10 +294,10 @@ def test_explicit_counts_are_combined_without_mode_allocation() -> None:
 
     result = select_frames(metrics, config)
 
-    assert len(result.breakdown.quantile_dark) == 2
-    assert len(result.breakdown.quantile_bright) == 2
-    assert len(result.breakdown.motion) == 4
-    assert len(result.breakdown.random) == 2
+    assert len(result.quantile_dark) == 2
+    assert len(result.quantile_bright) == 2
+    assert len(result.motion) == 4
+    assert len(result.random) == 2
     assert len(result.frames) == 10
 
 
@@ -322,8 +315,7 @@ def test_user_frames_have_label_precedence_over_metric_categories() -> None:
 
     result = select_frames(metrics, config)
 
-    assert result.selection_details[0].label == "User"
-    assert result.selection_details[99].label == "User"
+    assert result.user == (0, 99)
     assert len(set(result.frames)) == len(result.frames)
 
 
@@ -340,10 +332,10 @@ def test_metric_categories_backfill_after_user_collisions() -> None:
 
     result = select_frames(metrics, config)
 
-    assert result.breakdown.user == [0, 5]
-    assert result.breakdown.quantile_dark == [1, 2]
-    assert result.breakdown.quantile_bright == [3, 4]
-    assert result.frames == [0, 1, 2, 3, 4, 5]
+    assert result.user == (0, 5)
+    assert result.quantile_dark == (1, 2)
+    assert result.quantile_bright == (3, 4)
+    assert result.frames == (0, 1, 2, 3, 4, 5)
 
 
 def test_random_relaxes_spacing_when_short_clip_has_enough_unique_frames() -> None:
@@ -362,7 +354,7 @@ def test_random_selection_uses_every_temporal_stratum() -> None:
     frames = select_frames(
         metrics,
         AnalysisConfig(random_frame_count=10, random_seed=42),
-    ).breakdown.random
+    ).random
 
     assert all(any(start <= frame < start + 20 for frame in frames) for start in range(0, 200, 20))
 
@@ -431,14 +423,10 @@ def test_sparse_selection_uses_source_coordinates_and_full_window_for_user_frame
 
     result = select_frames(metrics, config)
 
-    assert result.frames == [0, 1, 20, 38]
-    assert result.breakdown.quantile_dark == [1]
-    assert result.breakdown.quantile_bright == [20]
-    assert result.breakdown.motion == [38]
-    assert result.selection_details[1].score == pytest.approx(0.1)
-    assert result.selection_details[20].score == pytest.approx(0.9)
-    assert result.selection_details[38].score == pytest.approx(1.0)
-    assert result.selection_details[38].timecode == "00:00:01.583"
+    assert result.frames == (0, 1, 20, 38)
+    assert result.quantile_dark == (1,)
+    assert result.quantile_bright == (20,)
+    assert result.motion == (38,)
 
 
 def test_sparse_metric_selection_stratifies_in_source_coordinates() -> None:
@@ -453,13 +441,7 @@ def test_sparse_metric_selection_stratifies_in_source_coordinates() -> None:
         AnalysisConfig(random_frame_count=0, motion_frame_count=4),
     )
 
-    assert result.breakdown.motion == [1, 11, 21, 31]
-    assert [result.selection_details[frame].score for frame in (1, 11, 21, 31)] == [
-        pytest.approx(0.7),
-        pytest.approx(0.8),
-        pytest.approx(0.9),
-        pytest.approx(1.0),
-    ]
+    assert result.motion == (1, 11, 21, 31)
 
 
 def test_sparse_selection_reports_insufficient_metric_candidates() -> None:

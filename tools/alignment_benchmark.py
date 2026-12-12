@@ -42,8 +42,10 @@ from typing import Any, Literal, cast
 
 from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.orchestration import preparation
-from frame_compare.orchestration.context import ClipActiveRect, RunContext
+from frame_compare.orchestration.context import ClipActiveRect, RunContext, SelectionSnapshot
+from frame_compare.orchestration.execution_types import ExecutionState
 from frame_compare.orchestration.phase_alignment import run_align_phase
+from frame_compare.orchestration.phase_selection import select_initial_frame_plan
 from frame_compare.orchestration.run_inputs import build_run_request
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.services.alignment_review_projection import build_audio_review_presentation
@@ -226,7 +228,9 @@ def _pair_config(pair: LabelledPair) -> str:
     return f'''[paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
+
+[analysis]
+random_frame_count = 1
 
 [audio_alignment]
 enable = true
@@ -284,6 +288,7 @@ async def _prepare_pair(
             overrides=CLIConfigOverrides(no_upload=True),
         ),
         RunDependencies(vs_loader=loader),
+        ExecutionState(),
     )
 
 
@@ -317,9 +322,9 @@ async def align_pair(
         comparisons=prep.clips[1:],
         selection_domain=prep.selection_domain,
     )
+    ctx.selection = SelectionSnapshot(breakdown=select_initial_frame_plan(ctx).selection)
     phase = await run_align_phase(
         ctx,
-        selected_frames=[],
         vs_loader=loader,
         quiet=True,
     )

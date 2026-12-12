@@ -8,16 +8,12 @@ from typing import TYPE_CHECKING
 
 from frame_compare.analysis.errors import (
     ExclusionRecoverySelectionError,
-    MetricsCalculationError,
     SelectionError,
     SelectionFailureKind,
 )
 from frame_compare.analysis.window import SelectionWindow
 from frame_compare.config.schema import ConfigSchema
-from frame_compare.config.schema_enums import ScreenshotActiveRectDetection
-from frame_compare.orchestration.active_rect import propagate_resolved_aspect_ratio_evidence
 from frame_compare.orchestration.active_rect_content import (
-    ActiveRectContentDetectionError,
     VSActiveRectFrameSampler,
     refine_auto_content_active_rects_for_clips,
 )
@@ -78,7 +74,6 @@ def compute_selection_window_with_recovery(
     clips: list[ClipState],
     config: ConfigSchema,
     confirm: FullWindowRetryConfirmationFn | None,
-    warning_sink: list[RunWarning] | None = None,
 ) -> FullWindowSelectionState:
     """Compute the authoritative window and recover when exclusions remove it entirely."""
     try:
@@ -107,8 +102,6 @@ def compute_selection_window_with_recovery(
             analysis.ignore_lead_seconds,
             analysis.ignore_trail_seconds,
         )
-        if warning_sink is not None:
-            warning_sink.append(override_warning)
         return FullWindowSelectionState(
             config=effective_config,
             selection_window=selection_window,
@@ -116,7 +109,7 @@ def compute_selection_window_with_recovery(
                 ignore_lead_seconds=analysis.ignore_lead_seconds,
                 ignore_trail_seconds=analysis.ignore_trail_seconds,
             ),
-            warnings=[] if warning_sink is not None else [override_warning],
+            warnings=[override_warning],
         )
     return FullWindowSelectionState(config=config, selection_window=selection_window)
 
@@ -209,11 +202,13 @@ def _apply_confirmed_override(
     override: FullWindowRetryOverride,
     vs_loader: VSLoader | None,
 ) -> list[RunWarning]:
-    clips, active_rect_warnings = _refine_active_rects_for_full_window(
+    clips, active_rect_warnings = refine_auto_content_active_rects_for_clips(
         clips=[ctx.reference, *ctx.comparisons],
-        config=effective_config,
         selection_window=selection_window,
-        vs_loader=vs_loader,
+        detection=effective_config.screenshots.active_rect_detection,
+        sampler=VSActiveRectFrameSampler(vs_loader) if vs_loader is not None else None,
+        fail_closed=True,
+        recompute_content_derived=True,
     )
     analysis_source_path = (
         None
@@ -256,10 +251,17 @@ def raise_if_full_window_retry_runtime_failed(
     """Make any failure after accepted recovery fatal instead of warning-only."""
     if ctx.selection_domain.full_window_retry_override is None:
         return
+    raise retry_runtime_failure(ctx.config, error) from error
+
+
+def retry_runtime_failure(
+    config: ConfigSchema, error: Exception
+) -> ExclusionRecoverySelectionError:
+    """Use the same retry failure before and after the run context exists."""
     selection_error = SelectionError(
-        type(error).__name__, requested=ctx.config.analysis.requested_frame_count, found=0
+        type(error).__name__, requested=config.analysis.requested_frame_count, found=0
     )
-    raise _fatal_selection_error(selection_error, retry_failed=True) from error
+    return _fatal_selection_error(selection_error, retry_failed=True)
 
 
 def _full_window_config(config: ConfigSchema) -> ConfigSchema:
@@ -317,36 +319,6 @@ def _require_confirmation(
         raise _fatal_selection_error(error, retry_failed=False) from error
 
 
-def _refine_active_rects_for_full_window(
-    *,
-    clips: list[ClipState],
-    config: ConfigSchema,
-    selection_window: SelectionWindow,
-    vs_loader: VSLoader | None,
-) -> tuple[list[ClipState], list[RunWarning]]:
-    if config.screenshots.active_rect_detection != ScreenshotActiveRectDetection.AUTO:
-        return clips, []
-    sampler = VSActiveRectFrameSampler(vs_loader) if vs_loader is not None else None
-    try:
-        refined, warnings = refine_auto_content_active_rects_for_clips(
-            clips=clips,
-            selection_window=selection_window,
-            detection=config.screenshots.active_rect_detection,
-            sampler=sampler,
-            fail_closed=True,
-            recompute_content_derived=True,
-        )
-    except ActiveRectContentDetectionError as exc:
-        raise MetricsCalculationError(str(exc)) from exc
-    return (
-        propagate_resolved_aspect_ratio_evidence(
-            clips=refined,
-            detection=config.screenshots.active_rect_detection,
-        ),
-        warnings,
-    )
-
-
 def _fatal_selection_error(
     error: SelectionError,
     *,
@@ -372,4 +344,5 @@ __all__ = [
     "raise_if_full_window_retry_failed",
     "raise_if_full_window_retry_runtime_failed",
     "recover_from_exclusion_selection_failure",
+    "retry_runtime_failure",
 ]

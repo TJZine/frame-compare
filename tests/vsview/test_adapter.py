@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from frame_compare.utils.subproc_errors import SubprocessCleanupError
 from frame_compare.vs.source_index_cache import ManagedSourceIndexCache
 from frame_compare.vsview.adapter import (
     VSViewAvailabilityStatus,
@@ -498,9 +500,17 @@ def test_launch_timeout_terminates_child(
     process.terminate.assert_not_called()
 
 
-def test_launch_timeout_kills_child_when_terminate_does_not_reap(
+@pytest.mark.parametrize(
+    "wait_error",
+    [
+        pytest.param(subprocess.TimeoutExpired(["vsview"], 1), id="timeout"),
+        pytest.param(asyncio.CancelledError(), id="cancellation"),
+    ],
+)
+def test_launch_preserves_tree_cleanup_failure_after_failed_wait(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    wait_error: BaseException,
 ) -> None:
     _mock_available_runtime(monkeypatch)
     monkeypatch.setattr("frame_compare.vsview.adapter._REVIEW_PROCESS_TIMEOUT_SECONDS", 0)
@@ -510,7 +520,7 @@ def test_launch_timeout_kills_child_when_terminate_does_not_reap(
     )
     process = MagicMock()
     process.wait.side_effect = [
-        subprocess.TimeoutExpired(["vsview"], 1),
+        wait_error,
         subprocess.TimeoutExpired(["vsview"], 1),
         0,
     ]
@@ -521,7 +531,7 @@ def test_launch_timeout_kills_child_when_terminate_does_not_reap(
         MagicMock(return_value=(process, process_tree)),
     )
 
-    with pytest.raises(VSViewError, match="timed out"):
+    with pytest.raises(SubprocessCleanupError, match="could not reap the VSView process tree"):
         launch_alignment_verification_session(
             _session_request(tmp_path),
             VSViewConfig(enabled=True),

@@ -41,8 +41,7 @@ but it can look different from `quality`, which measures each frame independentl
 inspect scenes where the source peak changes. When no usable MaxCLL or configured peak is
 available, the report and run log identify the default 1000-nit input hint.
 Other metadata, such as mastering display luminance, can still affect the output.
-The setting is independent of the tone curve, target, and preset, and the degraded
-fallback continues to ignore it.
+The setting is independent of the tone curve, target, and preset.
 
 VSView alignment previews also use these configured tone settings for HDR sources
 when tonemapping is enabled. Fast previews use the same metadata peak policy as
@@ -61,9 +60,7 @@ contains sRGB samples. Original source metadata remains available in diagnostics
 converted SDR frames no longer claim PQ/BT.2020 or carry source HDR metadata.
 
 This conversion applies only to the known vs-placebo SDR destination. Existing SDR
-sources and the separately identified degraded fallback keep their existing
-interpretation; they are not assigned the native mapper's black point or passed
-through this conversion.
+sources keep their original interpretation.
 
 ## Runtime requirements
 
@@ -171,15 +168,19 @@ For publication-bound comparisons:
 - check for raised blacks, clipped highlights, hue shifts, and range mistakes;
 - validate the result on the physical Windows/GPU environment intended for release.
 
-## Applied transforms and fallback
+## Applied transforms and runtime errors
 
 The pre-run preview shows your requested preset and settings. Reports disclose the
 transform that actually ran for each source, including its resolved source peak and
-origin. If vs-placebo is missing, unusable, or fails at runtime, Frame Compare uses
-its existing peak-scaled fallback and emits one render warning naming the affected
-sources and causes. The fallback is labeled **fallback (peak-scaled)**. It uses source peak, target nits,
-and gamma lift; other requested plugin controls do not become effective fallback
-controls. Configuration and signature errors still fail the run.
+origin. When HDR tonemapping is enabled, missing or unusable libplacebo and runtime
+mapping errors fail screenshot rendering. Run `frame-compare doctor` to check the
+plugin version and registration. Render an HDR screenshot to confirm that
+the Vulkan driver and mapping actually work. SDR sources and runs with
+tonemapping disabled can render without libplacebo.
+
+VSView shows the original HDR frames for alignment review when libplacebo is
+missing or unusable. The display assumptions identify the affected sources and
+warn that preview brightness and colors may be inaccurate.
 
 ## Overlays and measurements
 

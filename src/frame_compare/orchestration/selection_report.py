@@ -9,6 +9,7 @@ from rich.markup import escape
 
 from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.orchestration.presentation import report_console_width
+from frame_compare.orchestration.selection_rows import SELECTION_LABELS
 from frame_compare.utils.terminal_sections import Section, section_title
 from frame_compare.utils.terminal_theme import human_console
 
@@ -28,7 +29,6 @@ class FinalSelectionReport:
 
     final_count: int
     categories: tuple[SelectionCategoryReport, ...]
-    breakdown_available: bool
 
 
 def _format_ranges(frames: Sequence[int]) -> str:
@@ -62,28 +62,16 @@ def _category_report(label: str, frames: Sequence[int]) -> SelectionCategoryRepo
 
 def build_final_selection_report(
     *,
-    selected_frames: Sequence[int],
-    breakdown: SelectionBreakdown | None,
+    breakdown: SelectionBreakdown,
 ) -> FinalSelectionReport:
     """Build a report without translating or reconciling frame domains."""
-    if breakdown is None:
-        return FinalSelectionReport(
-            final_count=len(selected_frames),
-            categories=(),
-            breakdown_available=False,
-        )
-
     candidates = (
-        _category_report("User", breakdown.user),
-        _category_report("Dark", breakdown.quantile_dark),
-        _category_report("Bright", breakdown.quantile_bright),
-        _category_report("Motion", breakdown.motion),
-        _category_report("Random", breakdown.random),
+        _category_report(SELECTION_LABELS[category], frames)
+        for category, frames in breakdown.categories()
     )
     return FinalSelectionReport(
-        final_count=len(selected_frames),
+        final_count=len(breakdown),
         categories=tuple(category for category in candidates if category is not None),
-        breakdown_available=True,
     )
 
 
@@ -110,17 +98,13 @@ def _render_human_selection_report(
             f"{escape(count)} [dim]{escape(category.ranges)}[/]",
         )
 
-    if not report.breakdown_available:
-        section.add_row("breakdown", "[dim]unavailable[/]")
-
     console = human_console(stderr=True, no_color=no_color, width=report_console_width())
     section.print(console)
 
 
 def emit_final_selection_report(
     *,
-    selected_frames: Sequence[int],
-    breakdown: SelectionBreakdown | None,
+    breakdown: SelectionBreakdown,
     verbose: bool,
     json_output: bool,
     quiet: bool,
@@ -131,9 +115,6 @@ def emit_final_selection_report(
         return
 
     _render_human_selection_report(
-        build_final_selection_report(
-            selected_frames=selected_frames,
-            breakdown=breakdown,
-        ),
+        build_final_selection_report(breakdown=breakdown),
         no_color=no_color,
     )

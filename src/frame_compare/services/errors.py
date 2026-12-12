@@ -97,6 +97,7 @@ class AudioAlignmentError(ProcessingError):
         comparison_sample_count: int | None = None,
         hint: str = "Ensure audio tracks exist and are similar",
     ) -> None:
+        self.reason = reason
         self.category = category
         self.stage = stage
         self.role = role
@@ -119,6 +120,10 @@ class AudioAlignmentCancellationError(AudioAlignmentError):
 
 class AudioAlignmentCleanupError(AudioAlignmentError):
     """Fatal failure to release an alignment child, reader, pipe, or handle."""
+
+
+class AlignmentApplicationError(AudioAlignmentError):
+    """Accepted offsets cannot be applied to the requested selection."""
 
 
 def raise_if_alignment_cancelled(cancellation: Event | None) -> None:

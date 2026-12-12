@@ -12,7 +12,6 @@ from PIL import Image
 
 from frame_compare.analysis.types import (
     SelectionBreakdown,
-    SelectionDetail,
 )
 from frame_compare.config.schema_models import SourceOverrideConfig
 from frame_compare.orchestration import phase_post_render
@@ -588,20 +587,8 @@ def test_run_report_phase_passes_reference_source_frame_details(
     comparison = _clip(tmp_path / "comparison_videos" / "encode.mkv", label="Encode 1")
     ctx = _context(tmp_path, comparisons=[comparison])
     ctx.reference = ctx.reference.with_trim(trim_start_frames=3, trim_end_frame_inclusive=20)
-    ctx.selection = replace(ctx.selection, breakdown=SelectionBreakdown(quantile_bright=[5]))
     ctx.selection = replace(
-        ctx.selection,
-        details_by_source_frame={
-            4: SelectionDetail(
-                frame_index=4,
-                label="User",
-                source="analysis",
-                timecode="00:00:00.167",
-                score=0.5,
-                clip_role="analyze",
-                notes="user_override",
-            )
-        },
+        ctx.selection, breakdown=SelectionBreakdown(user=(4,), quantile_bright=(5,))
     )
     render = _render_artifacts(
         screenshots_by_label={
@@ -645,7 +632,7 @@ def test_run_report_phase_passes_reference_source_frame_details(
     assert [
         (detail.label, detail.detail, detail.category) for detail in report_data.frame_details
     ] == [
-        ("User", "Selected comparison frame", "user_override"),
+        ("Frame 1", "Selected comparison frame", "user"),
         ("Frame 2", "Selected comparison frame", "quantile_bright"),
     ]
     assert captured["report_config"] == ctx.config.report
@@ -783,7 +770,7 @@ async def test_report_confirmed_available_report_confirms_then_publishes(
     ctx.config.slowpics.confirm_upload_after_report = True
     ctx.config.report.enable = True
     report_path = tmp_path / "report.html"
-    ctx.selection = replace(ctx.selection, frames=(10,))
+    ctx.selection = replace(ctx.selection, breakdown=SelectionBreakdown(user=(10,)))
     state = ExecutionState()
     reporter = _RecordingProgressReporter()
     ctx.reporter = reporter
@@ -814,7 +801,7 @@ async def test_report_confirmed_available_report_confirms_then_publishes(
             ctx,
             RunSteps(reporter=reporter, state=state, monotonic_timer=lambda: 0.0),
             request=make_run_request(root=tmp_path, skip_metadata=True),
-            prep=prep_for_context(ctx, state),
+            prep=prep_for_context(ctx),
             state=state,
             deps=RunDependencies(
                 vs_loader=FakeVSLoader(), http_client=client, confirm_slowpics_upload=_confirm
@@ -840,7 +827,7 @@ async def test_report_confirmed_report_failure_skips_prompt_and_publish(
     ctx.config.slowpics.auto_upload = True
     ctx.config.slowpics.confirm_upload_after_report = True
     ctx.config.report.enable = True
-    ctx.selection = replace(ctx.selection, frames=(10,))
+    ctx.selection = replace(ctx.selection, breakdown=SelectionBreakdown(user=(10,)))
     state = ExecutionState(artifacts=RunArtifacts())
     reporter = _RecordingProgressReporter()
     ctx.reporter = reporter
@@ -871,7 +858,7 @@ async def test_report_confirmed_report_failure_skips_prompt_and_publish(
             ctx,
             RunSteps(reporter=reporter, state=state, monotonic_timer=lambda: 0.0),
             request=make_run_request(root=tmp_path, skip_metadata=True),
-            prep=prep_for_context(ctx, state),
+            prep=prep_for_context(ctx),
             state=state,
             deps=RunDependencies(
                 vs_loader=FakeVSLoader(),
@@ -906,7 +893,7 @@ async def test_report_confirmed_report_payload_uses_no_slowpics_url(
     ctx.config.slowpics.auto_upload = True
     ctx.config.slowpics.confirm_upload_after_report = True
     ctx.config.report.enable = True
-    ctx.selection = replace(ctx.selection, frames=(10,))
+    ctx.selection = replace(ctx.selection, breakdown=SelectionBreakdown(user=(10,)))
     state = ExecutionState(artifacts=RunArtifacts(slowpics_url="https://slow.pics/c/stale"))
     captured_slowpics_url: str | None = "not-captured"
 
@@ -924,7 +911,7 @@ async def test_report_confirmed_report_payload_uses_no_slowpics_url(
         ctx,
         RunSteps(reporter=NullProgressReporter(), state=state, monotonic_timer=lambda: 0.0),
         request=make_run_request(root=tmp_path, skip_metadata=True),
-        prep=prep_for_context(ctx, state),
+        prep=prep_for_context(ctx),
         state=state,
         deps=RunDependencies(
             vs_loader=FakeVSLoader(), confirm_slowpics_upload=lambda request: "confirmed"
@@ -1054,7 +1041,7 @@ async def test_warn_only_publish_phase_keeps_sanitized_service_error_in_warning_
     )
     monkeypatch.setattr("frame_compare.orchestration.execution.log.warning", _capture_warning)
 
-    ctx.selection = replace(ctx.selection, frames=(10,))
+    ctx.selection = replace(ctx.selection, breakdown=SelectionBreakdown(user=(10,)))
     state = ExecutionState()
     ctx.config.slowpics.confirm_upload_after_report = False
     async with httpx.AsyncClient(transport=httpx.MockTransport(_reject_step_request)) as client:
@@ -1062,7 +1049,7 @@ async def test_warn_only_publish_phase_keeps_sanitized_service_error_in_warning_
             ctx,
             RunSteps(reporter=LogProgressReporter(), state=state, monotonic_timer=lambda: 0.0),
             request=make_run_request(root=tmp_path, skip_metadata=True),
-            prep=prep_for_context(ctx, state),
+            prep=prep_for_context(ctx),
             state=state,
             deps=RunDependencies(vs_loader=FakeVSLoader(), http_client=client),
         )

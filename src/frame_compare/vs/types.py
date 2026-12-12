@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import StrEnum
 from fractions import Fraction
 from typing import TYPE_CHECKING, Literal
 
@@ -66,12 +65,6 @@ class TonemapSettings:
     gamma_lift: bool = False
 
 
-class TonemapFallbackCause(StrEnum):
-    PLUGIN_UNAVAILABLE = "plugin_unavailable"
-    RUNTIME_UNUSABLE = "runtime_unusable"
-    RUNTIME_CALL_FAILED = "runtime_call_failed"
-
-
 @dataclass(frozen=True, slots=True)
 class ResolvedSourcePeak:
     nits: int
@@ -87,18 +80,9 @@ class LibplaceboTonemap:
 
 
 @dataclass(frozen=True, slots=True)
-class FallbackTonemap:
-    algorithm: Literal["frame_compare_peak_scaled_rational_v1"]
-    target_nits: int
-    gamma_lift: bool
-    source_peak: ResolvedSourcePeak
-    cause: TonemapFallbackCause
-
-
-@dataclass(frozen=True, slots=True)
 class AppliedTonemap:
     requested: TonemapSettings
-    transform: LibplaceboTonemap | FallbackTonemap
+    transform: LibplaceboTonemap
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Self, cast
@@ -36,6 +36,7 @@ from frame_compare.services.types import (
     ComparisonResolution,
     ReusableAlignmentEntry,
 )
+from frame_compare.utils.alignment_math import aligned_frame_ranges
 from frame_compare.utils.atomic_write import write_bytes_atomic
 from frame_compare.utils.cancellation import raise_if_cancelling
 from frame_compare.utils.file_lock import exclusive_file_lock
@@ -344,6 +345,15 @@ def load_reusable_offset_entries(
             results[comparison_key] = _StoredEntry.model_validate(raw_entry).to_entry(
                 request.reference.path.name, comparison.path.name
             )
+        if (
+            aligned_frame_ranges(
+                request.reference.base_frames,
+                [comparison.base_frames for comparison in requested_comparisons],
+                [entry.result.frame_offset for entry in results.values()],
+            )
+            is None
+        ):
+            raise ValueError("saved offsets have no overlapping frames")
         return results
     except Exception:
         log.warning(
@@ -401,6 +411,35 @@ def prepare_reusable_source_set(
         item.origin in {"computed_this_run", "interactive_confirmed_this_run"} for item in prepared
     ):
         return None
+    if (
+        aligned_frame_ranges(
+            request.reference.base_frames,
+            [comparison.base_frames for comparison in request.comparisons],
+            [item.result.frame_offset for item in prepared],
+        )
+        is None
+    ):
+        return None
+    if any(item.computed_fallback is not None for item in prepared):
+        computed = [
+            (comparison.base_frames, fallback.frame_offset)
+            for comparison, item in zip(request.comparisons, prepared, strict=True)
+            if (
+                fallback := item.computed_fallback
+                if item.origin == "interactive_confirmed_this_run"
+                else item.result
+            )
+            is not None
+        ]
+        if (
+            aligned_frame_ranges(
+                request.reference.base_frames,
+                [frames for frames, _ in computed],
+                [offset for _, offset in computed],
+            )
+            is None
+        ):
+            prepared = [replace(item, computed_fallback=None) for item in prepared]
     return ReusableSourceSetCandidate(source_set_cache_key(request), tuple(prepared))
 
 

@@ -1,4 +1,4 @@
-"""CLI override mapping and application."""
+"""Map CLI options to the settings loader's highest-priority values."""
 
 from __future__ import annotations
 
@@ -6,11 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from frame_compare.config.loader import validate_raw_config_payload
-from frame_compare.config.persistence import dump_config_with_explicit_color
-from frame_compare.config.schema import ConfigSchema, OverlayMode, ToneCurve, TonemapPreset
+from frame_compare.config.schema import OverlayMode, ToneCurve, TonemapPreset
 from frame_compare.config.schema_enums import TonemapSpeed
-from frame_compare.config.utils import deep_merge
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,13 +48,8 @@ CLI_OVERRIDE_MAP: dict[str, str] = {
 }
 
 
-def apply_cli_overrides(
-    config: ConfigSchema,
-    cli_args: CLIConfigOverrides,
-    *,
-    source_path: Path | None = None,
-) -> ConfigSchema:
-    """Apply CLI arguments as config overrides."""
+def cli_config_overrides(cli_args: CLIConfigOverrides) -> dict[str, object]:
+    """Build the authored CLI settings without filling defaults."""
     overrides: dict[str, object] = {}
     cli_values = _cli_option_values(cli_args)
     for cli_name, value in cli_values.items():
@@ -72,15 +64,7 @@ def apply_cli_overrides(
         _set_nested(overrides, CLI_OVERRIDE_MAP["force_interactive_alignment"], True)
         _set_nested(overrides, "audio_alignment.use_vsview", True)
 
-    if not overrides:
-        return config
-
-    base_dict = dump_config_with_explicit_color(config)
-    merged = deep_merge(base_dict, overrides)
-
-    return validate_raw_config_payload(
-        merged, redact_inputs=False, source_path=source_path, effective=source_path is not None
-    )
+    return overrides
 
 
 def _cli_option_values(cli_args: CLIConfigOverrides) -> dict[str, object]:

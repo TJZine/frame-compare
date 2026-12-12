@@ -29,6 +29,7 @@ from frame_compare.config.schema import AnalysisConfig
 from frame_compare.errors import PathEscapesRootError
 from frame_compare.orchestration import phase_selection, preparation
 from frame_compare.orchestration.coordinator import RunDependencies, execute_run
+from frame_compare.orchestration.execution_types import ExecutionState
 from frame_compare.orchestration.probing.probe_cache import load_clip_probe_cache
 from frame_compare.services.run_folder import RunFolderReservation
 from frame_compare.vs.types import SourceInfo
@@ -239,6 +240,7 @@ def test_execute_prep_external_input_reserves_outputs_only_under_generated(
             deps=RunDependencies(
                 vs_loader=FakeVSLoader(),
             ),
+            state=ExecutionState(),
         )
     )
 
@@ -273,6 +275,7 @@ def test_execute_prep_creates_missing_generated_root_only_during_reservation(
                 overrides=CLIConfigOverrides(no_upload=True),
             ),
             deps=RunDependencies(vs_loader=FakeVSLoader()),
+            state=ExecutionState(),
         )
     )
 
@@ -304,6 +307,7 @@ def test_execute_prep_external_generated_root_owns_run_and_shared_state(
                 overrides=CLIConfigOverrides(no_upload=True),
             ),
             deps=RunDependencies(vs_loader=FakeVSLoader()),
+            state=ExecutionState(),
         )
     )
 
@@ -360,6 +364,7 @@ def test_execute_prep_reserves_under_resolved_generated_root_symlink(
                 overrides=CLIConfigOverrides(no_upload=True),
             ),
             deps=RunDependencies(vs_loader=FakeVSLoader()),
+            state=ExecutionState(),
         )
     )
 
@@ -404,6 +409,7 @@ def test_execute_prep_rejects_junctioned_reserved_run_directory(
                     overrides=CLIConfigOverrides(no_upload=True),
                 ),
                 deps=RunDependencies(vs_loader=FakeVSLoader()),
+                state=ExecutionState(),
             )
         )
 
@@ -420,7 +426,6 @@ def test_execute_run_custom_generated_dir_run_folders_saves_and_loads_shared_cac
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "custom_generated"
-config_dir = "config"
 
 [analysis]
 random_frame_count = 0

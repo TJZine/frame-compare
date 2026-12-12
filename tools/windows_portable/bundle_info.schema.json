@@ -33,7 +33,7 @@
     },
     "manifest_version": {
       "type": "integer",
-      "enum": [2, 3]
+      "const": 3
     },
     "platform": {
       "type": "string",

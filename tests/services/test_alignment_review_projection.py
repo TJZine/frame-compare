@@ -419,8 +419,11 @@ def test_zero_is_retained_as_the_actual_alternative_winner() -> None:
         alternative_offsets=(-1, 0, 1),
         positions=(replace(position, alternative_offset=0),),
     )
+    candidate = attempt.decision.candidate
+    assert candidate is not None
     attempt = replace(
         attempt,
+        decision=replace(attempt.decision, candidate=replace(candidate, frame_offset=2)),
         video_check=replace(
             attempt.video_check,
             scored_offsets=(0, 1, 2, 3, 4),

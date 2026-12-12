@@ -22,7 +22,6 @@ from frame_compare.vs.source import load_source
 from frame_compare.vs.source_admission import (
     SourceGeometryError,
     admit_source,
-    bounded_decoder_options,
     source_identity,
 )
 from frame_compare.vs.source_index_cache import ManagedSourceIndexCache
@@ -561,26 +560,6 @@ def test_admission_rejects_unsupported_headers(
 
     with pytest.raises(ValueError, match=message):
         admit_source(video, abort_check=lambda: None)
-
-
-def test_decoder_options_replace_the_callers_pixel_limit() -> None:
-    limit = f"max_pixels={MAX_CANVAS_PIXELS}"
-    assert bounded_decoder_options() == limit
-    assert bounded_decoder_options("threads=2 max_pixels=999999999 MAX_PIXELS='0'") == (
-        f"threads=2 {limit}"
-    )
-    assert bounded_decoder_options(r"quoted='a max_pixels=1' escaped=a\ b") == (
-        rf"quoted='a max_pixels=1' escaped=a\ b {limit}"
-    )
-
-
-@pytest.mark.parametrize(
-    "options",
-    ["key", "key='unterminated", "key=''", "key=value\\", "key=value\nother=value", "key=\0"],
-)
-def test_decoder_options_reject_ambiguous_syntax(options: str) -> None:
-    with pytest.raises(ValueError, match="complete key=value pairs"):
-        bounded_decoder_options(options)
 
 
 @pytest.mark.parametrize("caller", ["source", "preview"])

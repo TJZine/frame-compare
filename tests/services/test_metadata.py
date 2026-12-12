@@ -38,8 +38,6 @@ def _movie(
         original_title=title if original_title is None else original_title,
         year=year,
         media_type="movie",
-        poster_url=None,
-        backdrop_url=None,
     )
 
 

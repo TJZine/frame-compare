@@ -138,7 +138,7 @@ def test_builder_preserves_existing_state(
             "destination-normalized-root": "sub/..",
         }[scenario]
     elif scenario == "manifest-version":
-        manifest["manifest_version"] = 1
+        manifest["manifest_version"] = 2
     elif scenario == "fingerprints":
         del manifest["bundle"]["runtime_fingerprints"]
     elif scenario == "reserved-failure":
@@ -180,6 +180,8 @@ Main
     if scenario == "reserved-failure":
         assert "injected download failure" in result.stderr
         assert not out.exists()
+    elif scenario == "manifest-version":
+        assert "Unsupported portable manifest version (expected 3)." in result.stderr
     elif scenario in {"occupied", "partial"}:
         assert str(out) in result.stderr
 

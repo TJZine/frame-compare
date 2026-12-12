@@ -183,6 +183,8 @@ def _geometry_plans(
         if config.screenshots.geometry_mode == ScreenshotGeometryMode.ALIGNED
         else "native"
     )
+    if mode == "native":
+        return plan_render_geometry(tuple(sources), mode=mode)
     return plan_render_geometry(
         tuple(sources),
         mode=mode,

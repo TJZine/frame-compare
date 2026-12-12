@@ -15,6 +15,7 @@ from frame_compare.orchestration import preparation
 from frame_compare.orchestration.errors import (
     MixedSourceFpsError,
 )
+from frame_compare.orchestration.execution_types import ExecutionState
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.vs.types import SourceInfo
 from tests.orchestration.preparation_test_support import (
@@ -128,7 +129,9 @@ def test_execute_prep_effective_fps(
     loader = FakeVSLoader(fps_by_name=fps_by_name)
     prep = asyncio.run(
         preparation.execute_prep(
-            make_run_request(root=tmp_path), RunDependencies(vs_loader=cast(Any, loader))
+            make_run_request(root=tmp_path),
+            RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
     assert [clip.source_fps for clip in prep.clips] == source_fps
@@ -162,6 +165,7 @@ def test_execute_prep_match_fps_preserves_explicit_comparison_effective_fps(
             preparation.execute_prep(
                 make_run_request(root=tmp_path),
                 RunDependencies(vs_loader=cast(Any, loader)),
+                ExecutionState(),
             )
         )
 
@@ -253,9 +257,10 @@ def test_execute_prep_majority_fps(
     _create_config(tmp_path, content=MINIMAL_CONFIG + '\n[sources]\nmatch_fps = "majority"\n')
     _create_video_files(tmp_path / "comparison_videos", *names)
     loader = FakeVSLoader(fps_by_name=fps_by_name)
+    state = ExecutionState()
     prep = asyncio.run(
         preparation.execute_prep(
-            make_run_request(root=tmp_path), RunDependencies(vs_loader=cast(Any, loader))
+            make_run_request(root=tmp_path), RunDependencies(vs_loader=cast(Any, loader)), state
         )
     )
     if source_fps is not None:
@@ -267,9 +272,9 @@ def test_execute_prep_majority_fps(
     if no_diagnostics:
         assert prep.load_source_diagnostics == []
     if warning_fragment is not None:
-        assert any(warning_fragment in warning.text for warning in prep.preflight_warnings)
+        assert any(warning_fragment in warning.text for warning in state.preflight_warnings)
     if no_warnings:
-        assert prep.preflight_warnings == []
+        assert state.preflight_warnings == []
 
 
 def test_execute_prep_match_fps_majority_preserves_explicit_override_and_can_still_fail(
@@ -296,6 +301,7 @@ def test_execute_prep_match_fps_majority_preserves_explicit_override_and_can_sti
             preparation.execute_prep(
                 make_run_request(root=tmp_path),
                 RunDependencies(vs_loader=cast(Any, loader)),
+                ExecutionState(),
             )
         )
 
@@ -319,6 +325,7 @@ def test_execute_prep_rejects_mixed_source_fps_before_downstream_work(tmp_path: 
             preparation.execute_prep(
                 make_run_request(root=tmp_path),
                 RunDependencies(vs_loader=cast(Any, loader)),
+                ExecutionState(),
             )
         )
 
@@ -379,7 +386,9 @@ def test_execute_prep_canonicalizes_only_rates_within_ten_ppm(
 
     prep = asyncio.run(
         preparation.execute_prep(
-            make_run_request(root=tmp_path), RunDependencies(vs_loader=cast(Any, loader))
+            make_run_request(root=tmp_path),
+            RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
 
@@ -406,6 +415,7 @@ def test_execute_prep_rejects_unrepresentable_effective_fps_duration(tmp_path: P
                 RunDependencies(
                     vs_loader=cast(Any, FakeVSLoader(frame_counts_by_name={reference: 240}))
                 ),
+                ExecutionState(),
             )
         )
 
@@ -443,6 +453,7 @@ def test_execute_prep_attributes_inherited_fps_overflow_to_matching(
                 RunDependencies(
                     vs_loader=cast(Any, FakeVSLoader(frame_counts_by_name={long_clip: 240}))
                 ),
+                ExecutionState(),
             )
         )
 

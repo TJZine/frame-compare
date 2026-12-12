@@ -12,6 +12,7 @@ import pytest
 from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.orchestration import preparation
 from frame_compare.orchestration.coordinator import RunDependencies, execute_run
+from frame_compare.orchestration.execution_types import ExecutionState
 from tests.run_request_support import make_run_request
 
 from .execute_run_helpers import (
@@ -27,7 +28,6 @@ TMDB_RUN_FOLDERS_CONFIG = (
 [tmdb]
 enabled = true
 api_key = "test-key"
-unattended = true
 """
 )
 
@@ -50,7 +50,7 @@ def test_execute_prep_writes_run_info_with_clock_and_no_http_client_skip(
         clock=lambda: datetime(2026, 6, 8, 15, 30, 45, tzinfo=UTC),
     )
 
-    result = asyncio.run(preparation.execute_prep(request, deps=deps))
+    result = asyncio.run(preparation.execute_prep(request, deps=deps, state=ExecutionState()))
 
     assert result.workspace.run_dir is not None
     run_info_path = result.workspace.run_dir / "run_info.toml"

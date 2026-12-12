@@ -15,7 +15,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
@@ -53,10 +53,10 @@ from frame_compare.analysis.types import (
     ActiveRectDetectionMode,
     ActiveRectSource,
     FrameMetrics,
-    FrameSelection,
     MetricActiveRect,
     MetricCacheRequest,
     MetricFrameRange,
+    SelectionBreakdown,
 )
 from frame_compare.config.loader import load_config
 from frame_compare.config.schema import AnalysisConfig, ConfigSchema
@@ -517,7 +517,7 @@ def _run_tier(
         ),
         selection_fps=reference_fps,
     )
-    selection = _selection_with_offset(selection, metric_frame_range.start)
+    selection = selection.offset(metric_frame_range.start)
     selection_seconds = time.perf_counter() - selection_started
     trial_seconds = time.perf_counter() - trial_started
     process_cpu_seconds = time.process_time() - cpu_started
@@ -660,20 +660,20 @@ def _compare_modes(
 ) -> JsonObject:
     quality_metrics = cast(FrameMetrics, quality["metrics"])
     performance_metrics = cast(FrameMetrics, performance["metrics"])
-    quality_selection = cast(FrameSelection, quality["selection"])
-    performance_selection = cast(FrameSelection, performance["selection"])
+    quality_selection = cast(SelectionBreakdown, quality["selection"])
+    performance_selection = cast(SelectionBreakdown, performance["selection"])
     categories: dict[SelectionCategory, tuple[Sequence[int], Sequence[int]]] = {
         "dark": (
-            quality_selection.breakdown.quantile_dark,
-            performance_selection.breakdown.quantile_dark,
+            quality_selection.quantile_dark,
+            performance_selection.quantile_dark,
         ),
         "bright": (
-            quality_selection.breakdown.quantile_bright,
-            performance_selection.breakdown.quantile_bright,
+            quality_selection.quantile_bright,
+            performance_selection.quantile_bright,
         ),
         "motion": (
-            quality_selection.breakdown.motion,
-            performance_selection.breakdown.motion,
+            quality_selection.motion,
+            performance_selection.motion,
         ),
     }
     comparisons = {
@@ -723,7 +723,7 @@ def _compare_modes(
 def _quality_category_pool_retention(
     *,
     quality_metrics: FrameMetrics,
-    performance_selection: FrameSelection,
+    performance_selection: SelectionBreakdown,
     config: AnalysisConfig,
 ) -> JsonObject:
     start = quality_metrics.metadata.metric_source_start
@@ -747,9 +747,9 @@ def _quality_category_pool_retention(
         },
     }
     selected = {
-        "dark": list(performance_selection.breakdown.quantile_dark),
-        "bright": list(performance_selection.breakdown.quantile_bright),
-        "motion": list(performance_selection.breakdown.motion),
+        "dark": list(performance_selection.quantile_dark),
+        "bright": list(performance_selection.quantile_bright),
+        "motion": list(performance_selection.motion),
     }
     return {
         category: {
@@ -913,7 +913,7 @@ def _tier_summary(tier: JsonObject) -> JsonObject:
         "trials": tier["trials"],
         "metadata": tier["metadata"],
         "sampling": tier["sampling"],
-        "selected": _selected_summary(cast(FrameSelection, tier["selection"])),
+        "selected": _selected_summary(cast(SelectionBreakdown, tier["selection"])),
     }
 
 
@@ -950,14 +950,14 @@ def _sampling_json(metrics: FrameMetrics) -> JsonObject | None:
     }
 
 
-def _selected_summary(selection: FrameSelection) -> JsonObject:
+def _selected_summary(selection: SelectionBreakdown) -> JsonObject:
     return {
         "frames": list(selection.frames),
-        "user": list(selection.breakdown.user),
-        "random": list(selection.breakdown.random),
-        "dark": list(selection.breakdown.quantile_dark),
-        "bright": list(selection.breakdown.quantile_bright),
-        "motion": list(selection.breakdown.motion),
+        "user": list(selection.user),
+        "random": list(selection.random),
+        "dark": list(selection.quantile_dark),
+        "bright": list(selection.quantile_bright),
+        "motion": list(selection.motion),
     }
 
 
@@ -972,23 +972,6 @@ def _config_for_window(
                 if window_start <= frame < window_end
             ]
         }
-    )
-
-
-def _selection_with_offset(selection: FrameSelection, offset: int) -> FrameSelection:
-    breakdown = selection.breakdown
-    return FrameSelection(
-        frames=[frame + offset for frame in selection.frames],
-        seed=selection.seed,
-        breakdown=replace(
-            breakdown,
-            user=[frame + offset for frame in breakdown.user],
-            random=[frame + offset for frame in breakdown.random],
-            quantile_dark=[frame + offset for frame in breakdown.quantile_dark],
-            quantile_bright=[frame + offset for frame in breakdown.quantile_bright],
-            motion=[frame + offset for frame in breakdown.motion],
-        ),
-        selection_details={},
     )
 
 

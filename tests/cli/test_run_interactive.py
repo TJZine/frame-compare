@@ -20,7 +20,7 @@ from frame_compare.cli.run_command import (
     slowpics_browser_open_attempted,
 )
 from frame_compare.config.errors import ConfigNotFoundError, ConfigValidationError
-from frame_compare.config.loader import get_default_config
+from frame_compare.config.loader import get_default_config, load_config
 from frame_compare.config.schema import (
     ConfigSchema,
     ReportConfig,
@@ -124,21 +124,29 @@ def test_handle_run_rejects_report_confirmed_slowpics_preflight_before_runner(
     assert expected_message in {str(error["msg"]) for error in handled_errors[0].validation_errors}
 
 
-def test_handle_run_report_confirmed_slowpics_preflight_allows_no_upload_override() -> None:
+def test_handle_run_report_confirmed_slowpics_preflight_allows_no_upload_override(
+    tmp_path: Path,
+) -> None:
     runner = RecordingRunner()
 
-    def _load_config(
-        config_path: Path | None = None,
-        overrides: dict[str, object] | None = None,
-    ) -> ConfigSchema:
-        return _prompt_required_config()
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        "[slowpics]\nconfirm_upload_after_report = true\nauto_upload = true\n",
+        encoding="utf-8",
+    )
 
     handle_run(
-        replace(_base_args(), no_upload=True, quiet=False),
+        replace(
+            _base_args(),
+            resolved_root=tmp_path,
+            config_path=config_path,
+            no_upload=True,
+            quiet=False,
+        ),
         _deps(
             DepsOptions(
                 runner=runner,
-                load_config=_load_config,
+                load_config=load_config,
                 stdin_is_tty=False,
                 stdout_is_tty=False,
             )
@@ -512,7 +520,7 @@ def test_maybe_open_run_report_respects_config_and_reload_failure() -> None:
         args=replace(_base_args(), quiet=False),
         deps=replace(
             _deps(DepsOptions(stdout_is_tty=True), opened),
-            load_config=lambda _path: (lambda: disabled)(),
+            load_config=lambda _path, overrides=None: (lambda: disabled)(),
         ),
         inputs=AcquiredRunConfig(
             Path("/workspace"), Path("/workspace/config/config.toml"), get_default_config()
@@ -523,7 +531,7 @@ def test_maybe_open_run_report_respects_config_and_reload_failure() -> None:
         args=replace(_base_args(), quiet=False),
         deps=replace(
             _deps(DepsOptions(stdout_is_tty=True), opened),
-            load_config=lambda _path: (lambda: enabled)(),
+            load_config=lambda _path, overrides=None: (lambda: enabled)(),
         ),
         inputs=AcquiredRunConfig(
             Path("/workspace"), Path("/workspace/config/config.toml"), get_default_config()
@@ -534,7 +542,7 @@ def test_maybe_open_run_report_respects_config_and_reload_failure() -> None:
         args=replace(_base_args(), quiet=False),
         deps=replace(
             _deps(DepsOptions(stdout_is_tty=True), opened),
-            load_config=lambda _path: (
+            load_config=lambda _path, overrides=None: (
                 lambda: (_ for _ in ()).throw(ConfigNotFoundError(Path("missing.toml")))
             )(),
         ),

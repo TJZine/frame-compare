@@ -134,7 +134,7 @@ def prove_qt_webengine_excluded() -> None:
 def read_bundle_manifest(bundle_root: Path) -> dict:
     manifest = json.loads((bundle_root / "manifest.json").read_bytes())
     version = manifest.get("manifest_version")
-    assert_true(type(version) is int and version in (2, 3), "unsupported portable manifest version")
+    assert_true(type(version) is int and version == 3, "unsupported portable manifest version")
     return manifest
 
 
@@ -185,8 +185,7 @@ def prove_runtime_contract() -> None:
 
     bundle_root = Path(sys.executable).resolve().parent.parent
     manifest = read_bundle_manifest(bundle_root)
-    if manifest["manifest_version"] == 3:
-        prove_embedded_python(bundle_root, manifest["bundle"]["python_version"])
+    prove_embedded_python(bundle_root, manifest["bundle"]["python_version"])
     bundled_ffmpeg_bin = os.path.normcase(os.path.normpath(str(bundle_root / "ffmpeg" / "bin")))
     path_entries = {
         os.path.normcase(os.path.normpath(entry))
@@ -383,9 +382,10 @@ def prove_placebo_tonemap_frame(*, context: str = "standalone") -> None:
 def prove_apply_tonemap_frame() -> None:
     import vapoursynth as vs
 
-    from frame_compare.vs.tonemap import _libplacebo_runtime_admission, apply_tonemap
-    from frame_compare.vs.tonemap_runtime import experimental_native_stills_enabled
-    from frame_compare.vs.types import LibplaceboTonemap, TonemapSettings
+    from frame_compare.vs.errors import LibplaceboUnavailableError
+    from frame_compare.vs.tonemap import apply_tonemap
+    from frame_compare.vs.tonemap_runtime import LibplaceboProbeStatus, libplacebo_probe_status
+    from frame_compare.vs.types import TonemapSettings
 
     core = vs.core
     tonemap_clip = core.std.BlankClip(
@@ -393,15 +393,14 @@ def prove_apply_tonemap_frame() -> None:
     )
     tonemap_clip = tonemap_clip.std.SetFrameProps(_Matrix=0, _Range=1, _Transfer=16, _Primaries=9)
 
-    libplacebo_runtime_usable, _ = _libplacebo_runtime_admission(
-        core, experimental_stills=experimental_native_stills_enabled()
-    )
-    app_out = apply_tonemap(tonemap_clip, TonemapSettings(enabled=True))
+    try:
+        app_out = apply_tonemap(tonemap_clip, TonemapSettings(enabled=True))
+    except LibplaceboUnavailableError:
+        if libplacebo_probe_status() is not LibplaceboProbeStatus.VULKAN_UNAVAILABLE:
+            raise
+        proof("apply_tonemap=refused reason=vulkan_runtime_unavailable")
+        return
     assert_true(app_out.applied is not None, "apply_tonemap omitted applied facts")
-    assert_true(
-        isinstance(app_out.applied.transform, LibplaceboTonemap) == libplacebo_runtime_usable,
-        "apply_tonemap implementation does not match runtime capability",
-    )
     app_frame = app_out.clip.get_frame(0)
     assert_true(
         app_frame.width == 16 and app_frame.height == 16, "apply_tonemap frame render failed"
@@ -412,9 +411,7 @@ def prove_apply_tonemap_frame() -> None:
     )
 
     proof(
-        "apply_tonemap=ok "
-        f"format={app_frame.format.name} bits={app_frame.format.bits_per_sample} "
-        f"fallback_aware=true libplacebo_runtime_usable={str(libplacebo_runtime_usable).lower()}"
+        f"apply_tonemap=ok format={app_frame.format.name} bits={app_frame.format.bits_per_sample}"
     )
 
 
@@ -800,7 +797,6 @@ def prove_vsview_runtime(media_path: Path) -> None:
     proof("vsview_runtime_preload=ok")
 
     bundle_root = Path(sys.executable).resolve().parent.parent
-    manifest_version = read_bundle_manifest(bundle_root)["manifest_version"]
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
@@ -809,8 +805,7 @@ def prove_vsview_runtime(media_path: Path) -> None:
     QTimer.singleShot(0, app.quit)
     assert_true(app.exec() == 0, "controlled Qt event loop failed")
     proof("pyside6_event_loop=ok platform=offscreen")
-    if manifest_version == 3:
-        prove_qt_windows_media_backend(bundle_root)
+    prove_qt_windows_media_backend(bundle_root)
 
     import vspackrgb.rust  # noqa: F401, I001
     import vsview
@@ -821,14 +816,6 @@ def prove_vsview_runtime(media_path: Path) -> None:
     proof("vsview_deep_imports=ok modules=vsview.app.main,vsview.cli,vspackrgb.rust")
     importlib.import_module("PySide6.QtPdf")
     proof("qt_pdf_runtime=ok deployment=retained")
-    if manifest_version == 2:
-        pyside_root = bundle_root / "app" / "site-packages" / "PySide6"
-        dlls = [pyside_root / name for name in sorted(QT_FFMPEG_DLLS)]
-        assert_true(all(path.is_file() for path in dlls), f"Qt FFmpeg DLL set incomplete: {dlls}")
-        proof(
-            "qt_ffmpeg_runtime=ok lineage=9.0.1 "
-            "dlls=avcodec-63,avformat-63,avutil-61,swresample-7,swscale-10"
-        )
     prove_qt_webengine_excluded()
     prove_vsview_distribution_contract()
     prove_project_entrypoint_and_panel()

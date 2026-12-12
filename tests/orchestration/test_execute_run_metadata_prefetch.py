@@ -45,7 +45,6 @@ dark_frame_count = 1
 [tmdb]
 enabled = true
 api_key = "test-key"
-unattended = true
 """
 )
 
@@ -55,7 +54,6 @@ METADATA_RETRY_CONFIG = (
 [tmdb]
 enabled = true
 api_key = "test-key"
-unattended = true
 timeout_seconds = 7.5
 year_tolerance = 1
 category_preference = "movie"
@@ -68,7 +66,6 @@ METADATA_UNEXPECTED_ERROR_CONFIG = (
 [tmdb]
 enabled = true
 api_key = "test-key"
-unattended = true
 timeout_seconds = 7.5
 """
 )
@@ -291,22 +288,12 @@ def test_execute_run_persists_prefetched_tmdb_facts_from_reserved_folder(
     assert run_info["naming_source"] == "tmdb"
 
 
-@pytest.mark.parametrize("unattended", [False, True])
 def test_execute_run_retries_metadata_phase_when_run_folder_prefetch_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    unattended: bool,
 ) -> None:
     install_fake_frame_render(monkeypatch)
-    create_config(
-        tmp_path,
-        content=METADATA_RETRY_CONFIG.replace(
-            "unattended = true", f"unattended = {str(unattended).lower()}"
-        ),
-    )
-    public_config = load_config(tmp_path / "config" / "config.toml")
-    assert public_config.tmdb.unattended is unattended
-    assert public_config.tmdb.model_dump(mode="json")["unattended"] is unattended
+    create_config(tmp_path, content=METADATA_RETRY_CONFIG)
     input_dir = tmp_path / "comparison_videos"
     create_video_files(input_dir, "source.mkv")
     expected_metadata = TmdbMetadata(

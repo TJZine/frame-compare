@@ -12,6 +12,7 @@ from frame_compare.config.schema import ConfigSchema
 from frame_compare.config.schema_enums import (
     OverlayMode,
     ScreenshotActiveRectDetection,
+    ScreenshotAlignedScalePolicy,
     ScreenshotGeometryMode,
 )
 from frame_compare.config.schema_models import ScreenshotsConfig
@@ -57,9 +58,11 @@ def _prepared(width: int, height: int) -> PreparedRenderSource:
     )
 
 
+@pytest.mark.parametrize("target_size", [(None, None), (3840, None), (None, 2160)])
 @patch("frame_compare.render.batch.expansion.prepare_clip_for_render")
 def test_geometry_facts_preserve_native_active_picture_without_transform(
     mock_prepare: MagicMock,
+    target_size: tuple[int | None, int | None],
 ) -> None:
     mock_prepare.return_value = _prepared(1920, 1080)
     supplied = ActivePictureFacts(0, 140, 1920, 800, "content_derived", False)
@@ -67,7 +70,12 @@ def test_geometry_facts_preserve_native_active_picture_without_transform(
         [_batch("ref", 1920, 1080, active=supplied)],
         output_dir=Path("out"),
         config=ConfigSchema(
-            screenshots=ScreenshotsConfig(geometry_mode=ScreenshotGeometryMode.NATIVE)
+            screenshots=ScreenshotsConfig(
+                geometry_mode=ScreenshotGeometryMode.NATIVE,
+                aligned_scale_policy=ScreenshotAlignedScalePolicy.EXPLICIT_SIZE,
+                aligned_target_width=target_size[0],
+                aligned_target_height=target_size[1],
+            )
         ),
         overlay_mode=OverlayMode.DIAGNOSTIC,
     )

@@ -28,7 +28,7 @@ from frame_compare.vs.hdr_probe import (
     validate_video_stream_sizes,
 )
 
-_DECODER_PAIR = re.compile(r"[A-Za-z0-9_-]+=(?:[^ \t\r\n'\\\x00]|\\[^\x00]|'[^'\x00]*')+")
+LWLIBAV_PIXEL_LIMIT_OPTION = f"max_pixels={MAX_CANVAS_PIXELS}"
 _SCAN_STALL_SECONDS = 120.0
 _SCAN_STDOUT_BYTES = 128 * 1024 * 1024
 _MAX_FRAME_RECORD_BYTES = 256
@@ -371,7 +371,7 @@ def admit_source(path: Path, *, abort_check: Callable[[], None]) -> SourceAdmiss
     if len(real_streams) > 1:
         raise ValueError("multiple video streams are not supported")
     video_stream = real_streams[0]
-    validate_video_stream_sizes(streams, require_dimensions=True)
+    validate_video_stream_sizes(streams)
     coded_header_known = True
     for stream in streams:
         width, height = stream.get("coded_width"), stream.get("coded_height")
@@ -395,25 +395,3 @@ def admit_source(path: Path, *, abort_check: Callable[[], None]) -> SourceAdmiss
         probe_stamp,
         _probe_token(executable, probe_stamp, payload, format_name) if coded_header_known else None,
     )
-
-
-def bounded_decoder_options(options: str | None = None) -> str:
-    """Supply an owned pixel ceiling to the L-SMASH playback decoder."""
-    limit = f"max_pixels={MAX_CANVAS_PIXELS}"
-    if not options or options.isspace():
-        return limit
-    # FFmpeg's dictionary parser stops at the first invalid or empty pair.
-    # Validate complete pairs and drop caller-supplied versions of the limit.
-    pair = _DECODER_PAIR.pattern
-    if re.fullmatch(rf" *{pair}(?: +{pair})* *", options) is None:
-        raise ValueError("LWLibavSource ff_options must contain complete key=value pairs")
-    forwarded: list[str] = []
-    for match in _DECODER_PAIR.finditer(options):
-        option = match.group()
-        key, _, value = option.partition("=")
-        if re.fullmatch(r"(?:'')+", value) is not None:
-            raise ValueError("LWLibavSource ff_options must contain complete key=value pairs")
-        if key.lower() != "max_pixels":
-            forwarded.append(option)
-    forwarded.append(limit)
-    return " ".join(forwarded)

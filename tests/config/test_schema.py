@@ -96,7 +96,7 @@ def test_analysis_rejects_nonfinite_exclusions(field_name: str, value: float) ->
         AnalysisConfig.model_validate({field_name: value})
 
 
-@pytest.mark.parametrize("field_name", ["input_dir", "generated_dir", "config_dir"])
+@pytest.mark.parametrize("field_name", ["input_dir", "generated_dir"])
 @pytest.mark.parametrize(
     "value",
     [
@@ -224,7 +224,6 @@ def test_schema_model_section_defaults_are_representative() -> None:
     assert paths.model_dump() == {
         "input_dir": "comparison_videos",
         "generated_dir": "generated",
-        "config_dir": "config",
     }
     assert analysis.user_frames == []
     assert analysis.random_frame_count == 10
@@ -277,17 +276,13 @@ def test_schema_model_section_defaults_are_representative() -> None:
     assert logging.format == LogFormat.CONSOLE
 
 
-def test_root_config_ignores_unknown_keys() -> None:
-    config = ConfigSchema.model_validate({"unknown_future_section": {"enabled": True}})
+@pytest.mark.parametrize("section", ["unknown_future_section", "diagnostics"])
+def test_root_config_rejects_unknown_and_retired_sections(section: str) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        ConfigSchema.model_validate({section: {"enabled": True}})
 
-    assert "unknown_future_section" not in config.model_fields_set
-
-
-def test_root_config_ignores_removed_diagnostics_section() -> None:
-    config = ConfigSchema.model_validate({"diagnostics": {"per_frame_nits": True}})
-
-    assert "diagnostics" not in config.model_fields_set
-    assert not hasattr(config, "diagnostics")
+    errors = exc_info.value.errors()
+    assert [(error["loc"], error["type"]) for error in errors] == [((section,), "extra_forbidden")]
 
 
 @pytest.mark.parametrize("mode", ["majority", "nearest"])
@@ -582,7 +577,7 @@ def test_audio_alignment_new_config_controls_validate_and_reject_unknown_values(
             "use_vsview": True,
             "force_interactive": True,
             "cache_results": False,
-            "previous_offsets": "always",
+            "previous_offsets": "disabled",
             "channel_strategy": "best_channel",
             "reference_stream": 1,
             "comparison_streams": {"encode": 2},
@@ -594,7 +589,7 @@ def test_audio_alignment_new_config_controls_validate_and_reject_unknown_values(
     assert audio.use_vsview is True
     assert audio.force_interactive is True
     assert audio.cache_results is False
-    assert audio.previous_offsets == "always"
+    assert audio.previous_offsets == "disabled"
     assert audio.channel_strategy == "best_channel"
     assert audio.reference_stream == 1
     assert audio.comparison_streams == {"encode": 2}
@@ -605,6 +600,8 @@ def test_audio_alignment_new_config_controls_validate_and_reject_unknown_values(
         {"max_offset_seconds": 0.5},
         {"reference_stream": -1},
         {"previous_offsets": "reuse"},
+        {"previous_offsets": "prompt", "cache_results": False},
+        {"previous_offsets": "always", "force_interactive": True},
         {"comparison_streams": {"encode": -1}},
     ):
         with pytest.raises(ValidationError):

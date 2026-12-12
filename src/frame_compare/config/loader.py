@@ -13,6 +13,7 @@ from typing import Any, cast
 from pydantic import ValidationError
 from pydantic_settings import (
     BaseSettings,
+    InitSettingsSource,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
     SettingsError,
@@ -52,17 +53,6 @@ class RawConfigDocument:
 
     payload: TomlPayload
     config: ConfigSchema
-
-
-def _defaults_only_settings_sources(
-    cls: type[BaseSettings],
-    settings_cls: type[BaseSettings],
-    init_settings: PydanticBaseSettingsSource,
-    env_settings: PydanticBaseSettingsSource,
-    dotenv_settings: PydanticBaseSettingsSource,
-    file_secret_settings: PydanticBaseSettingsSource,
-) -> tuple[PydanticBaseSettingsSource, ...]:
-    return (init_settings,)
 
 
 def _toml_suppressed_settings_schema(
@@ -143,7 +133,11 @@ def _environment_settings_sources(
     dotenv_settings: PydanticBaseSettingsSource,
     file_secret_settings: PydanticBaseSettingsSource,
 ) -> tuple[PydanticBaseSettingsSource, ...]:
-    return init_settings, EnvironmentSettingsSource(settings_cls), file_secret_settings
+    return (
+        init_settings,
+        EnvironmentSettingsSource(settings_cls, case_sensitive=False),
+        file_secret_settings,
+    )
 
 
 def _load_settings(
@@ -208,19 +202,28 @@ def validate_raw_config_payload(
     *,
     redact_inputs: bool,
     source_path: Path | None = None,
-    effective: bool = False,
 ) -> ConfigSchema:
     """Validate parsed or already resolved values without reacquiring sources.
 
     Config merges must retain their acquired values and authored field presence;
     neither ambient TOML nor environment settings may fill omitted placeholders.
     """
-    defaults_only_schema = _toml_suppressed_settings_schema(
-        "RawConfigSchema",
-        _defaults_only_settings_sources,
-    )
+
+    # Raw TOML keys must reach validation as data, never as BaseSettings
+    # constructor controls such as _env_prefix or _build_sources.
+    def raw_source(
+        cls: type[BaseSettings],
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (InitSettingsSource(settings_cls, dict(payload)),)
+
+    defaults_only_schema = _toml_suppressed_settings_schema("RawConfigSchema", raw_source)
     try:
-        return defaults_only_schema(**cast(Any, payload))
+        return defaults_only_schema()
     except ValidationError as exc:
         normalized = normalize_pydantic_errors(cast(Any, exc.errors()))
         if redact_inputs:
@@ -228,7 +231,7 @@ def validate_raw_config_payload(
                 if "input" in error:
                     error["input"] = "<redacted>"
         raise ConfigValidationError(
-            normalized, source_path=source_path, schema=defaults_only_schema, effective=effective
+            normalized, source_path=source_path, schema=defaults_only_schema
         ) from None
 
 
@@ -257,8 +260,4 @@ def _narrow_toml_value(value: object, *, path: str) -> TomlValue:
 
 def get_default_config() -> ConfigSchema:
     """Get config with all default values (no TOML, no env)."""
-    defaults_only_schema = _toml_suppressed_settings_schema(
-        "DefaultsOnlySchema",
-        _defaults_only_settings_sources,
-    )
-    return defaults_only_schema()
+    return validate_raw_config_payload({}, redact_inputs=True)

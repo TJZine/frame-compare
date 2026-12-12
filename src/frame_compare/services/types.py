@@ -21,6 +21,7 @@ type AlignmentWriteProvenance = Literal[
 ]
 type AlignmentEvidenceAvailability = Literal[
     "current_attempt",
+    "no_audio_attempt",
     "historical_details_unavailable",
 ]
 
@@ -102,11 +103,11 @@ class ComparisonResolution:
 
     @property
     def evidence_availability(self) -> AlignmentEvidenceAvailability:
-        return (
-            "current_attempt"
-            if self.result.audio_attempt is not None
-            else "historical_details_unavailable"
-        )
+        if self.result.audio_attempt is not None:
+            return "current_attempt"
+        if self.origin == "computed_this_run" or self.result.diagnostic is not None:
+            return "no_audio_attempt"
+        return "historical_details_unavailable"
 
     @property
     def accepted_offset(self) -> int | None:
@@ -185,8 +186,6 @@ class TmdbMetadata:
     year: int
     media_type: Literal["movie", "tv"]
     original_language: str | None = None
-    poster_url: str | None = None
-    backdrop_url: str | None = None
 
 
 @dataclass(frozen=True)

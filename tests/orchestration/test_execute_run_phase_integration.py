@@ -63,7 +63,6 @@ def test_execute_run_align_applies_trim_first_frame_mapping(
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [audio_alignment]
 enable = true
@@ -165,7 +164,7 @@ def real_cli_runner(monkeypatch: pytest.MonkeyPatch) -> list[RunResult]:
 
 @pytest.mark.usefixtures("real_cli_runner")
 @pytest.mark.parametrize(
-    "mode", ["forced-failure", "warned-fallback", "plain-success", "write-failure"]
+    "mode", ["forced-failure", "no-aligned-selection", "plain-success", "write-failure"]
 )
 def test_cli_reports_alignment_diagnostics_from_the_actual_write(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
@@ -209,7 +208,7 @@ enabled = false
             "--skip-metadata",
             "--no-upload",
             "--frames",
-            "0" if mode == "warned-fallback" else "30",
+            "0" if mode == "no-aligned-selection" else "30",
             "--random-frame-count",
             "0",
             "--no-color",
@@ -217,7 +216,8 @@ enabled = false
         env={"TERM": "dumb", "COLUMNS": "120"},
     )
     output = _normalize_cli_output(result.output)
-    assert result.exit_code == (int(ExitCode.PROCESSING_ERROR) if forced else 0), output
+    failed = forced or mode == "no-aligned-selection"
+    assert result.exit_code == (int(ExitCode.PROCESSING_ERROR) if failed else 0), output
     written = list(tmp_path.glob("generated/*/alignment_diagnostics/comparison-*.json"))
     if mode == "write-failure":
         assert not written and "diagnostics     generated/" not in output
@@ -231,10 +231,12 @@ enabled = false
             display_path
         )
         assert "Comparison complete" not in output
+    elif mode == "no-aligned-selection":
+        assert "No selected frames remain after alignment." in output
+        assert "Comparison complete" not in output
+        assert not list(tmp_path.glob("generated/*/screenshots/*.png"))
     else:
         assert output.index("Comparison complete") < output.index(display_path)
-    if mode == "warned-fallback":
-        assert "No selected frames remain after alignment." in output
     if mode == "plain-success":
         assert re.search(
             r"\[OK\] PLAN [^\n]+\n\nreference: \+3f · applied\n"
@@ -258,6 +260,8 @@ def test_cli_full_window_retry_preserves_precise_settings_and_block_spacing(
 min_window_seconds = 0
 ignore_lead_seconds = 12.0
 ignore_trail_seconds = 0.03
+[screenshots]
+active_rect_detection = "provided"
 [audio_alignment]
 enable = false
 [report]
@@ -362,7 +366,6 @@ def test_execute_run_forced_alignment_failure_stops_before_render_and_records_fa
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [audio_alignment]
 enable = true
@@ -416,7 +419,6 @@ def test_execute_run_report_confirmed_decline_skips_publish(
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [slowpics]
 auto_upload = true

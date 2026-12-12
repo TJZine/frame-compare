@@ -12,6 +12,7 @@ import pytest
 
 from frame_compare.config.loader import get_default_config
 from frame_compare.orchestration import preparation
+from frame_compare.orchestration.execution_types import ExecutionState
 from frame_compare.orchestration.run_inputs import acquire_run_config, resolve_run_workspace
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.vs.types import SourceInfo
@@ -96,7 +97,7 @@ def test_execute_prep_rejects_mutually_exclusive_cache_flags(tmp_path: Path) -> 
     )
 
     with pytest.raises(ConfigValidationError, match="mutually exclusive"):
-        asyncio.run(preparation.execute_prep(request, RunDependencies()))
+        asyncio.run(preparation.execute_prep(request, RunDependencies(), ExecutionState()))
 
 
 def test_execute_prep_no_cache_removes_only_matching_shared_metrics_cache(tmp_path: Path) -> None:
@@ -111,6 +112,7 @@ def test_execute_prep_no_cache_removes_only_matching_shared_metrics_cache(tmp_pa
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
     fingerprint = _prepared_metric_cache_fingerprint(
@@ -131,6 +133,7 @@ def test_execute_prep_no_cache_removes_only_matching_shared_metrics_cache(tmp_pa
         preparation.execute_prep(
             make_run_request(root=tmp_path, no_cache=True),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -152,6 +155,7 @@ def test_execute_prep_no_cache_uses_analysis_active_rect_fingerprint(tmp_path: P
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
     rect_fingerprint = _prepared_metric_cache_fingerprint(
@@ -177,6 +181,7 @@ def test_execute_prep_no_cache_uses_analysis_active_rect_fingerprint(tmp_path: P
         preparation.execute_prep(
             make_run_request(root=tmp_path, no_cache=True),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -199,6 +204,7 @@ def test_execute_prep_no_cache_removes_only_selected_reference_metrics_cache(
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
     metrics_dir = tmp_path / "generated" / "cache" / "analysis"
@@ -221,6 +227,7 @@ def test_execute_prep_no_cache_removes_only_selected_reference_metrics_cache(
         preparation.execute_prep(
             make_run_request(root=tmp_path, no_cache=True),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -238,7 +245,9 @@ def test_execute_prep_from_cache_only_does_not_require_cached_alignment_offsets(
     request = make_run_request(root=tmp_path, from_cache_only=True, skip_analysis=True)
 
     prep = asyncio.run(
-        preparation.execute_prep(request, RunDependencies(vs_loader=cast(Any, FakeVSLoader())))
+        preparation.execute_prep(
+            request, RunDependencies(vs_loader=cast(Any, FakeVSLoader())), ExecutionState()
+        )
     )
 
     assert [clip.label for clip in prep.clips] == ["a_source", "b_comp"]
@@ -257,7 +266,9 @@ def test_execute_prep_from_cache_only_validates_metrics_cache_when_analysis_runs
 
     with pytest.raises(MetricsCalculationError, match="No cached analysis for this selection"):
         asyncio.run(
-            preparation.execute_prep(request, RunDependencies(vs_loader=cast(Any, FakeVSLoader())))
+            preparation.execute_prep(
+                request, RunDependencies(vs_loader=cast(Any, FakeVSLoader())), ExecutionState()
+            )
         )
 
 
@@ -295,6 +306,7 @@ def test_execute_prep_reprobes_snapshot_with_mismatched_persisted_identity(
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
 
@@ -330,6 +342,7 @@ def test_execute_prep_cache_only_rejects_metadata_mismatch_before_run_folder_res
             preparation.execute_prep(
                 make_run_request(root=tmp_path, from_cache_only=True),
                 RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+                ExecutionState(),
             )
         )
 
@@ -350,6 +363,7 @@ def test_execute_prep_rejects_skip_analysis_with_metric_frame_selection(tmp_path
             preparation.execute_prep(
                 make_run_request(root=tmp_path, skip_analysis=True),
                 RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+                ExecutionState(),
             )
         )
 
@@ -379,6 +393,7 @@ def test_execute_prep_from_cache_only_rejects_missing_probe_snapshot_for_selecte
             preparation.execute_prep(
                 make_run_request(root=tmp_path, from_cache_only=True),
                 RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+                ExecutionState(),
             )
         )
 
@@ -390,7 +405,6 @@ def test_execute_prep_shared_analysis_cache_stays_outside_run_folder(
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "custom_generated"
-config_dir = "config"
 
 [audio_alignment]
 enable = false
@@ -406,6 +420,7 @@ enable = false
         preparation.execute_prep(
             make_run_request(root=tmp_path, skip_analysis=True),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
 
@@ -440,6 +455,7 @@ def test_execute_prep_preserves_explicit_reference_effective_fps_cache_domain_wh
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
 

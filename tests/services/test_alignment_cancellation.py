@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.orchestration import execution
 from frame_compare.orchestration.execution_types import (
     ExecutionState,
@@ -310,7 +311,7 @@ async def test_optional_alignment_probe_and_progress_error_precedence(
     request = make_run_request(
         root=tmp_path, config=ctx.config, skip_analysis=True, skip_metadata=True
     )
-    prep = prep_for_context(ctx, state)
+    prep = prep_for_context(ctx)
     deps = RunDependencies()
     started = threading.Event()
     cleanup_release = threading.Event()
@@ -330,7 +331,9 @@ async def test_optional_alignment_probe_and_progress_error_precedence(
 
     monkeypatch.setattr(alignment_audio, "run_subprocess", probe)
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *_a, **_kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *_a, **_kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     render = MagicMock(return_value=RenderPhaseOutput(RenderArtifacts((), None)))
     monkeypatch.setattr(execution, "run_render_phase", render)

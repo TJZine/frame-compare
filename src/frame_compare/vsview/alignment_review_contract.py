@@ -13,7 +13,7 @@ from typing import Literal, TypeGuard, cast, get_args
 from frame_compare.utils.atomic_write import write_text_atomic
 from frame_compare.utils.serialized_decode import SERIALIZED_DECODE_FAILURES
 
-ALIGNMENT_REVIEW_METADATA_VERSION = 6
+ALIGNMENT_REVIEW_METADATA_VERSION = 7
 ALIGNMENT_REVIEW_RESULT_VERSION = 1
 ALIGNMENT_REVIEW_RESULT_SUFFIX = ".alignment-result.json"
 
@@ -24,12 +24,16 @@ ALIGNMENT_REVIEW_METADATA_ORDINAL_KEY = "frame_compare_comparison_ordinal"
 ALIGNMENT_REVIEW_METADATA_ROLE_KEY = "frame_compare_output_role"
 ALIGNMENT_REVIEW_METADATA_NAME_KEY = "frame_compare_presentation_name"
 ALIGNMENT_REVIEW_METADATA_AUDIO_REVIEW_KEY = "frame_compare_audio_review"
+ALIGNMENT_REVIEW_METADATA_BASE_START_KEY = "frame_compare_base_start"
+ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY = "frame_compare_base_stop"
 ALIGNMENT_REVIEW_REFERENCE_METADATA_KEYS = frozenset(
     {
         ALIGNMENT_REVIEW_METADATA_VERSION_KEY,
         ALIGNMENT_REVIEW_METADATA_SESSION_ID_KEY,
         ALIGNMENT_REVIEW_METADATA_ROLE_KEY,
         ALIGNMENT_REVIEW_METADATA_NAME_KEY,
+        ALIGNMENT_REVIEW_METADATA_BASE_START_KEY,
+        ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY,
     }
 )
 ALIGNMENT_REVIEW_COMPARISON_METADATA_KEYS = frozenset(
@@ -41,6 +45,8 @@ ALIGNMENT_REVIEW_COMPARISON_METADATA_KEYS = frozenset(
         ALIGNMENT_REVIEW_METADATA_ROLE_KEY,
         ALIGNMENT_REVIEW_METADATA_NAME_KEY,
         ALIGNMENT_REVIEW_METADATA_AUDIO_REVIEW_KEY,
+        ALIGNMENT_REVIEW_METADATA_BASE_START_KEY,
+        ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY,
     }
 )
 
@@ -105,6 +111,7 @@ class AlignmentReviewReferenceMetadata:
     source_frame_count: int
     session_id: str
     presentation_name: str
+    base_frames: range
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +138,7 @@ class AlignmentReviewComparisonMetadata:
     comparison_ordinal: int
     presentation_name: str
     audio_review: AlignmentReviewAudioReview
+    base_frames: range
 
 
 @dataclass(frozen=True, slots=True)
@@ -350,12 +358,22 @@ def _parse_output_metadata(
     session_id = _validated_session_id(session_id)
     if not isinstance(name, str) or not name:
         raise AlignmentReviewContractError("alignment review output presentation name is invalid")
+    start = metadata[ALIGNMENT_REVIEW_METADATA_BASE_START_KEY]
+    stop = metadata[ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY]
+    if (
+        not _is_int(start)
+        or not _is_int(stop)
+        or not 0 <= start < stop <= candidate.source_frame_count
+    ):
+        raise AlignmentReviewContractError("alignment review output base frame range is invalid")
+    base_frames = range(start, stop)
     if role == "reference":
         return AlignmentReviewReferenceMetadata(
             output_id=candidate.output_id,
             source_frame_count=candidate.source_frame_count,
             session_id=session_id,
             presentation_name=name,
+            base_frames=base_frames,
         )
     comparison_key = metadata[ALIGNMENT_REVIEW_METADATA_ALIGNMENT_KEY]
     ordinal = metadata[ALIGNMENT_REVIEW_METADATA_ORDINAL_KEY]
@@ -373,6 +391,7 @@ def _parse_output_metadata(
         comparison_ordinal=ordinal,
         presentation_name=name,
         audio_review=audio_review,
+        base_frames=base_frames,
     )
 
 

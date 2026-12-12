@@ -69,10 +69,7 @@ try {
   Remove-Item Env:VAPOURSYNTH_PLUGIN_PATH -ErrorAction SilentlyContinue
   $env:FRAME_COMPARE_MEDIA_RUNTIME_FINGERPRINT = [string]$runtimeFingerprintProperty.Value
   $env:FRAME_COMPARE_RUNTIME_KIND = "windows-portable"
-  $manifestVersionProperty = $bundleInfo.PSObject.Properties["manifest_version"]
-  if ($null -ne $manifestVersionProperty -and $manifestVersionProperty.Value -eq 3) {
-    $env:QT_MEDIA_BACKEND = "windows"
-  }
+  $env:QT_MEDIA_BACKEND = "windows"
   $env:FRAME_COMPARE_RUNTIME_FFMS2_REQUIRED = "0"
   $env:FRAME_COMPARE_FFMPEG_EXECUTABLE = "$bundleRoot\ffmpeg\bin\ffmpeg.exe"
   $env:FRAME_COMPARE_FFPROBE_EXECUTABLE = "$bundleRoot\ffmpeg\bin\ffprobe.exe"

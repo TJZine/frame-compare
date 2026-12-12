@@ -5,12 +5,18 @@ from __future__ import annotations
 import asyncio
 import inspect
 from collections.abc import Sequence
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from frame_compare.analysis.types import ClipIdentity, FrameMetrics, MetricsMetadata
+from frame_compare.analysis.types import (
+    ClipIdentity,
+    FrameMetrics,
+    MetricsMetadata,
+    SelectionBreakdown,
+)
 from frame_compare.analysis.window import SelectionWindow
 from frame_compare.config.loader import load_config
 from frame_compare.config.schema import ConfigSchema
@@ -22,7 +28,6 @@ from frame_compare.orchestration.context import (
 )
 from frame_compare.orchestration.execution_types import (
     AlignPhaseOutput,
-    ExecutionState,
     MetadataPrefetch,
     PrepState,
     RenderArtifacts,
@@ -55,7 +60,6 @@ MINIMAL_CONFIG = """\
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [analysis]
 random_frame_count = 3
@@ -76,21 +80,25 @@ enable = false
 """
 
 
-def _run_align_phase(*args: Any, **kwargs: Any) -> AlignPhaseOutput:
+def _run_align_phase(
+    ctx: RunContext, selection: SelectionBreakdown, **kwargs: Any
+) -> AlignPhaseOutput:
     """Run the async phase while adapting existing synchronous test doubles."""
+
+    ctx.selection = replace(ctx.selection, breakdown=selection)
 
     async def invoke() -> AlignPhaseOutput:
         from frame_compare.orchestration import phase_alignment
 
         collaborator = phase_alignment.align_clips_from_request
         if inspect.iscoroutinefunction(collaborator):
-            return await phase_alignment.run_align_phase(*args, **kwargs)
+            return await phase_alignment.run_align_phase(ctx, **kwargs)
 
         async def async_collaborator(*inner_args: Any, **inner_kwargs: Any) -> Any:
             return collaborator(*inner_args, **inner_kwargs)
 
         with patch.object(phase_alignment, "align_clips_from_request", async_collaborator):
-            return await phase_alignment.run_align_phase(*args, **kwargs)
+            return await phase_alignment.run_align_phase(ctx, **kwargs)
 
     return asyncio.run(invoke())
 
@@ -148,7 +156,6 @@ def _workspace(
     input_subdir: str = "comparison_videos",
     run_subdir: str | None = "run",
     screenshots_subdir: str = "screenshots",
-    config_filename: str | None = "config.toml",
 ) -> WorkspacePaths:
     return WorkspacePaths(
         root=tmp_path,
@@ -157,8 +164,6 @@ def _workspace(
         run_dir=None if run_subdir is None else tmp_path / run_subdir,
         screenshots_dir=tmp_path / screenshots_subdir,
         generated_dir=tmp_path / "generated",
-        config_dir=tmp_path / "config",
-        config_file=None if config_filename is None else tmp_path / "config" / config_filename,
     )
 
 
@@ -216,17 +221,14 @@ def _context(tmp_path: Path, *, comparisons: list[ClipState] | None = None) -> R
     )
 
 
-def prep_for_context(ctx: RunContext, state: ExecutionState) -> PrepState:
+def prep_for_context(ctx: RunContext) -> PrepState:
     clips = [ctx.reference, *ctx.comparisons]
     return PrepState(
         workspace=ctx.workspace,
         config=ctx.config,
         input_videos=[clip.path for clip in clips],
         clips=clips,
-        artifacts=state.artifacts,
         metadata_prefetch=MetadataPrefetch(None, False),
-        preflight_warnings=[],
-        preflight_duration=0.0,
         load_sources_start=0.0,
         selection_domain=ctx.selection_domain,
     )

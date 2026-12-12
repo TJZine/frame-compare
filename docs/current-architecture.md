@@ -30,8 +30,8 @@ The CLI keeps VS-heavy imports lazy through proxy functions so help text and sim
 
 `config.overrides.CLIConfigOverrides` owns typed persistent CLI overrides. Parsing
 creates one value consumed by `orchestration.run_inputs.acquire_run_config`.
-That dependency-light owner selects and loads TOML/environment once, applies CLI
-overrides, and validates configured paths. Admission, callbacks, preview, preparation,
+It merges CLI overrides over environment and TOML before validating the effective
+settings and configured paths. Unknown keys are rejected at every level. Admission, callbacks, preview, preparation,
 execution, and post-actions consume `RunRequest.inputs: AcquiredRunConfig`.
 Programmatic callers use `build_run_request`; the CLI constructs its request from
 the value already acquired. Raw flag parsing and run-mode controls remain CLI-owned.
@@ -79,14 +79,13 @@ dependency, result, and callback DTO contract; internal phase outputs and
 mutable preparation/execution carriers live in
 `frame_compare.orchestration.execution_types`.
 
-`RunContext.selection` is one frozen `SelectionSnapshot`: comparison-relative frame
-indices, reference-source breakdown/details, and analysis-source metric evidence.
-`execution.py` is its only production writer. FramePlan clears metric evidence,
-Analyze replaces the full snapshot, and Align updates the selection together with
-the reference/comparison trims. Align, render, publish, and report read the current
-snapshot when they execute.
-`selection_rows` maps comparison frames through the current reference trim and supplies
-the same source-detail/label lookup to render overlays and report frame details.
+`RunContext.selection` holds a frozen `SelectionSnapshot` with five immutable
+categories of original reference-frame numbers and optional analysis metrics.
+FramePlan installs the initial selection without metrics. Analyze replaces the
+snapshot on success. Align commits the surviving categories and both sets of
+trims together. `RunContext.selected_frames` derives comparison indices from
+the current reference trim. Overlays and reports use `selection_rows` to look up
+the same source frames and category labels.
 
 `PreparedSelectionDomain` carries the trim-relative shared window, pre-alignment
 analysis clip, cache-domain token, and accepted full-window retry override. Preparation
@@ -130,8 +129,8 @@ remain writable. Main-task metric, active-rectangle sampling and source-benchmar
 loops check before each frame request. Render expansion checks admission before
 each source preparation. Source preparation checks between native source loading,
 frame inspection, HDR probing, and index recovery/retry operations. Tonemap preparation
-checks between capability probing, frame inspection, native conversion/filter
-operations, and fallback admission. Already admitted native work still drains before
+checks between capability probing, frame inspection and native conversion/filter
+operations. Already admitted native work still drains before
 cleanup. Experimental native still reuse is default-off and owned by
 `vs.tonemap_runtime` and `vs.tonemap_libplacebo`; it requires the explicit
 `FRAME_COMPARE_EXPERIMENTAL_NATIVE_STILLS=1` runtime opt-in, a reviewed actual
@@ -140,8 +139,7 @@ HDR10/PQ-to-SDR input without an enhancement layer. The generic safety probe mus
 load that same experimental binary; its cached result does not authorize another
 plugin. Unsupported inputs and old/unknown plugins retain fresh per-frame mapping.
 The native node owns reusable resources and permanent poisoning; late errors
-propagate without per-frame fallback or retry. Constructor fallback remains
-source-level and carries truthful fallback facts. The experimental native-still
+propagate without retry. Constructor errors also fail rendering. The experimental native-still
 opt-in changes no persisted color settings, sequence controls, mathematical frame
 policy or output encoding, and does not declare the experimental binary accepted for
 production. The fast HDR still setting is separate from that experimental native
@@ -212,7 +210,10 @@ source overrides, configured dimension/aspect-ratio detection, or a full-frame
 fallback. When `screenshots.active_rect_detection = "auto"`, preparation runs optional
 post-selection-window content refinement through
 `frame_compare.orchestration.active_rect_content` before analysis-source
-resolution and analysis-cache validation. Content refinement requires an edge
+resolution and analysis-cache validation. Recovery restores the static aspect
+ratio inferences before sampling again over the new window. Cache-only runs
+resolve the same domain before reservation and check the cache again in Analyze.
+Content refinement requires an edge
 baseline near black in normalized source luma before considering a crop. Quality
 returns a contiguous metric series. Performance returns a sampled metric series
 with an explicit source-frame map. Metric-based dark, bright, and motion selection
@@ -576,7 +577,7 @@ Selected-video identity is not persisted.
   Script filenames use a prefix of the reference stem capped at 64 characters and
   150 UTF-8 bytes, followed by a timestamp and session UUID. Session metadata retains
   the full display name. Frame Compare metadata in generated
-  sessions is schema v6. Older, unknown, or mixed versions require regeneration.
+  sessions is schema v7. Older, unknown, or mixed versions require regeneration.
 - `<run-folder>/generated/vsview_sessions/vsview_*.alignment-result.json`: the
   session-scoped native alignment-review result sidecar. It is written atomically by
   the VSView panel only after one complete whole-set confirm action (positions or
@@ -635,7 +636,7 @@ value as authority. See [Supported Media Runtime](supported-media-runtime.md).
 ### Workspace containment and run reservation
 
 `frame_compare.orchestration.preflight` owns hybrid path enforcement. The selected
-config file and configured `paths.config_dir` resolve under the workspace root after
+config file resolves under the workspace root after
 environment expansion and symlink resolution; escaping paths raise `FC-3009` before
 config or output side effects. The sole generated-data root is resolved once and may
 be external, while its managed descendants are checked before runtime use.
@@ -682,9 +683,11 @@ rendering, or other runtime-heavy work. If reservation validation, the workspace
 transition, or the metadata write fails, the run fails immediately and cleanup
 attempts to remove the empty reserved directory as best effort.
 
-Preparation reports the reserved `WorkspacePaths` through an internal dependency
-capture after the workspace transition and before writing `run_info.toml`. The
-coordinator owns whole-run outcome timing and asks the run-result service to
+Preparation records the reserved `WorkspacePaths` and source count on the
+coordinator's `ExecutionState` before writing `run_info.toml`. This state also
+collects timing and warnings, including warnings raised before preparation fails.
+The same validated V1 model reads and writes history. The coordinator owns
+whole-run timing and asks the run-result service to
 write success after post-run phases and owned HTTP client cleanup, or to make
 one best-effort failure write while re-raising the original exception.
 Completed-run record failures add a stable warning and leave the run successful.
@@ -735,7 +738,10 @@ worker and collector cleanup to finish, and then re-raises the original cancella
 unless that cleanup failed; no partial worker result reaches phase-output application.
 Incomplete child, reader, pipe, or handle cleanup is a distinct fatal alignment error,
 including after cancellation, even when ordinary dependency or decode failures remain
-warning-only for optional alignment.
+warning-only for optional alignment. Missing audio is local to the affected pair.
+The panel, parent and reuse path require a common range for the complete set of
+offsets after base trims. Once an offset is accepted, failing to construct the
+aligned selection stops the run before rendering.
 The attempt retains resolved pathless stream
 facts, per-chunk columnar evidence, contiguous chunk runs, the global lag, start
 compensation, the sub-frame estimate, the A4b authority recount, the video
@@ -873,7 +879,7 @@ and votes. `services.alignment_review_projection` derives the P4/P4a reasons, re
 and check points used by `services.alignment_presentation`. That parent-process
 service renders terminal/Rich output and structured warnings, and builds the text for
 the VSView panel. The panel uses the supplied summary and detail lines and appends
-origin-bound messages from the source frame counts. Metadata v6 carries these
+origin-bound messages from the source frame counts. Metadata v7 carries these
 presentation lines and the authority and candidate fields.
 `frame_compare.services.alignment_keys` owns the stable reference/comparison
 alignment key shared by alignment sequencing and previous-offset policy.
@@ -884,7 +890,11 @@ result, write origin, original evidence, and optional computed fallback in one f
 record. Evidence availability is derived from the retained attempt. The alignment
 service keeps one map of these records; `alignment_resolution.confirm_manual` replaces
 one record without changing the original attempt, and retains an applied computed
-result as the fallback when appropriate.
+result as the fallback when appropriate. The accepted offsets must leave a
+common frame range across all trimmed sources. A manual correction can be
+cached even if the computed alternative is infeasible. In that case publication
+omits the infeasible fallback. A fresh comparison missing an audio stream
+reports `no_audio_attempt` rather than missing historical details.
 `alignment_reuse_cache.prepare_reusable_source_set` admits complete source sets with
 matching comparison identities, trusted current-run or shared-computed authority,
 required stability, and at least one current-run computation or confirmation. The
@@ -897,7 +907,7 @@ Warm cache entries report historical stream and chunk details as unavailable.
 data and a bootstrap that imports the installed Frame Compare package.
 `vsview.session_runtime` loads every untrimmed preview source through L-SMASH,
 applies preview defaults, retains actual color props and FPS, and registers outputs
-with reserved `hdr=False` separately from strict metadata-v6 kwargs. It also prints
+with reserved `hdr=False` separately from strict metadata-v7 kwargs. It also prints
 console guidance. Ordinary SDR packing is used even with the HDR viewer
 environment flag; final rendering/tone-map settings are unaffected.
 `vsview.alignment_overlay` uses one public ModifyFrame per source, with n/f together,
@@ -918,14 +928,16 @@ Reference remains the persistence baseline rather than a required visual first s
 
 The runtime uses the generated script name for session identity and registers one
 `Reference` output and the ordered `Comparison N` outputs with role, key, ordinal,
-and name metadata. The per-comparison v6 JSON contains `current_authority`
+and name metadata. Outputs carry half-open base trim bounds in original frame
+coordinates. The panel checks the shared range without trimming the preview clips.
+The per-comparison v7 JSON contains `current_authority`
 (origin and applied integer or null offset), `decision_state`, `candidate_offset`,
 `summary_lines`, and `detail_lines`. An unapplied comparison has origin `none`
 and a null authority offset. The candidate is the original attempt's candidate,
 which can differ from the video-confirmed offset used in summary text. Opening hints
 use current authority first, then the raw candidate for a provisional attempt. A
 zero offset remains valid. `frame_compare.vsview.alignment_review_contract` validates
-the workspace shape and v6 field types, derives the UUID and sibling result path from
+the workspace shape and v7 field types, derives the UUID and sibling result path from
 the given script path, and owns atomic result-v1 writes and result validation.
 `frame_compare.vsview.alignment_review_panel`
 is the sole human review surface inside VSView: it stays inert for rejected/ordinary
@@ -1222,22 +1234,19 @@ its safe http(s) href; no viewer script re-derives it. The viewer's Inspector bu
 the Report Information source cards, Opens in, and Default pair at startup; renderer.py
 emits only their containers.
 
-Tonemap dispatch returns a `TonemapResult`: the prepared graph and immutable
-`AppliedTonemap` facts. `LibplaceboTonemap` and `FallbackTonemap` retain the actual
-algorithm, controls and resolved source peak; requested `TonemapSettings` remain
-separate. The shared peak resolver preserves configured → MaxCLL → 1000-nit
-precedence. Fallback reasons are plugin unavailable, runtime unusable, and runtime
-call failed. Preparation, rendered clip facts, diagnostic overlays, orchestration,
-and report serialization carry the same per-clip facts. One render warning aggregates
-fallback clips. The fallback graph and frame properties are unchanged.
+Tonemap dispatch returns a `TonemapResult` with the prepared graph and
+immutable `AppliedTonemap` facts. HDR mapping uses libplacebo. The applied
+algorithm, controls and resolved source peak are separate from the requested
+`TonemapSettings`. Peak precedence is configured value, MaxCLL, then 1000 nits.
+The same facts reach diagnostic overlays, rendered clips and report serialization.
+An unavailable backend or failed conversion stops the screenshot run.
 
 Screenshot preparation defaults to fresh independent native frames: an eager one-frame
-libplacebo prototype preserves backend admission/fallback behavior, and FrameEval
+libplacebo prototype checks backend admission, and FrameEval
 creates a transient one-frame mapper for each other source position. Looping takes
 place after Tonemap to preserve original frame addressing without sharing native
 peak-detector history across source frames. No Python node cache retains per-frame
-GPU contexts. Subsequent native failures propagate rather than silently mixing
-fallback pixels into a source labeled libplacebo. Other callers retain sequence
+GPU contexts. Subsequent native failures propagate. Other callers retain sequence
 mode; preset kwargs, including temporal smoothing settings, remain unchanged.
 When `dynamic_peak_detection` is disabled by the fast speed setting, still preparation
 instead applies one `placebo.Tonemap` node over the clip and reports
@@ -1259,14 +1268,17 @@ Configured VSView previews receive immutable settings resolved by
 `render.prepare.resolve_tonemap_settings` in the alignment orchestration phase,
 through `AlignmentConfig`, `VSViewSessionRequest`, and the generated JSON payload.
 Session startup validates that payload back into `TonemapSettings`, including its
-enums. Original loaded frame evidence and, when unspecified, the existing HDR
-metadata probe determine whether to map each source before preview defaults and
-overlays. Successfully mapped sRGB props are preserved. Disabled tonemapping, SDR,
-and legacy sessions without settings retain the existing preview-default path.
+enums. The current session always carries the settings field, with a null value
+when mapping is disabled. Original frame properties and the admitted stream's
+HDR metadata determine whether to map each source before defaults and overlays.
+Mapped sRGB properties are preserved. Disabled tonemapping and SDR sources use
+the regular preview defaults.
+Only a backend availability error allows an untonemapped HDR review with an
+explicit display warning. The original clip keeps its signal properties.
 Both preview speeds use `sequence`: quality retains temporal peak measurement;
 fast disables it, using the same metadata peak policy as fast screenshots. Original
-frame addresses, counts, effective reference FPS, output order, `hdr=False`
-registration, metadata-v6 review authority and result-v1 sidecar identity are
+frame addresses, counts, native reference FPS, output order, `hdr=False`
+registration, metadata-v7 review authority and result-v1 sidecar identity are
 preserved by preview tone mapping.
 
 The known libplacebo SDR destination is BT.709-primary BT.1886 encoded RGB. After
@@ -1276,7 +1288,7 @@ and encodes sRGB in RGBS before RGB8 quantization. The resulting props specify
 RGB/full-range/sRGB/BT.709 and remove stale source HDR metadata. Source diagnostics
 read the original node. Pillow declares sRGB without changing supplied samples;
 fpng writes the same sRGB samples with its existing metadata behavior. This boundary
-does not convert arbitrary SDR or fallback output. Both tonemapping backends reject
+does not convert arbitrary SDR output. Tonemapping rejects
 an inspected input frame explicitly tagged as limited-range RGB before conversion,
 rather than relabeling those samples as full-range. Applied report controls and
 report identity include output encoding and frame policy separately from requested
@@ -1296,9 +1308,9 @@ shortened. The closed select caps its width and can clip long names. The option 
 primary identity and displayed basename. Stage chips and source details continue
 to use their existing profiles.
 Per-clip presentation contains applied tonemap facts; the rendering summary derives a
-shared implementation/algorithm/control projection, excluding clip-specific peaks and
-causes. Identity includes applied output facts and excludes requested settings and
-fallback causes in both clip and rendering projections. Resolved source-peak origin,
+shared implementation/algorithm/control projection, excluding clip-specific peaks.
+Identity includes applied output facts and excludes requested settings.
+Resolved source-peak origin,
 tonemap speed, and frame policy participate in applied report identity; reports note
 when fast mode supplies the default 1000-nit input hint because MaxCLL is unavailable.
 Stage labels show the control name plus muted resolution and size, adding an
@@ -1559,7 +1571,7 @@ Runtime ownership matrix:
 | Human artifact-path display and terminal hyperlinks | `frame_compare.utils.artifact_paths` |
 | Memory-only final alignment summary carried to phase and completion output | `frame_compare.utils.progress_protocol` |
 | Native VSView result acceptance and offset computation | `frame_compare.services.alignment_vsview` |
-| Native VSView workspace metadata v6 validation, script-derived identity, and result-v1 validation and atomic persistence | `frame_compare.vsview.alignment_review_contract` |
+| Native VSView workspace metadata v7 validation, script-derived identity, and result-v1 validation and atomic persistence | `frame_compare.vsview.alignment_review_contract` |
 | Native VSView alignment-review panel, public callback observation, and source-lineup decisions | `frame_compare.vsview.alignment_review_panel` |
 | VSView availability, launch adapter, and selected media-runtime preload | `frame_compare.vsview.adapter`, `frame_compare.vsview.launcher` |
 | VapourSynth import, Windows DLL registration, plugin detection/loading helpers | `frame_compare.vs.env` |

@@ -170,7 +170,9 @@ class ConfigValidationError(ConfigError):
         sanitized_errors: list[dict[str, JSONValue]] = []
         for error in errors:
             sanitized_error = error.copy()
-            if "input" in sanitized_error:
+            if sanitized_error.get("type") == "extra_forbidden":
+                sanitized_error.pop("input", None)
+            elif "input" in sanitized_error:
                 location = _config_location(sanitized_error)
                 sanitized_error["input"] = _redact_config_input(sanitized_error["input"], location)
             sanitized_errors.append(sanitized_error)

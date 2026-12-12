@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
+
+import pytest
 
 from ._helpers import read_text_or_fail as _read_text_or_fail
 
@@ -24,20 +27,29 @@ def test_published_shims_read_install_state_as_utf8(repo_root: Path) -> None:
     assert "Get-Content -LiteralPath $configPath -Raw -Encoding UTF8" in shim
 
 
-def test_windows_51_shims_read_bomless_nonascii_bundle_state(
-    repo_root: Path, tmp_path: Path
+@pytest.mark.parametrize("shell", ["powershell", "pwsh"])
+@pytest.mark.parametrize(
+    ("schema_version", "short_path", "expected_exit"),
+    [(1, False, 0), ("1", False, 15), (1, True, 13)],
+    ids=["bomless-nonascii", "string-schema", "relative-bundle"],
+)
+def test_windows_shims_validate_bundle_state(
+    repo_root: Path,
+    tmp_path: Path,
+    shell: str,
+    schema_version: int | str,
+    short_path: bool,
+    expected_exit: int,
 ) -> None:
     import json
     import os
     import subprocess
 
-    import pytest
-
     if os.name != "nt":
-        pytest.skip("Windows PowerShell 5.1 encoding semantics required")
-    exe = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    if not exe.exists():
-        pytest.skip("Windows PowerShell 5.1 not available")
+        pytest.skip("Windows PowerShell path semantics required")
+    exe = shutil.which(shell)
+    if exe is None:
+        pytest.skip(f"{shell} not available")
     install_root = tmp_path / "install"
     shim_dir = install_root / "shim"
     state_dir = install_root / "state"
@@ -47,9 +59,9 @@ def test_windows_51_shims_read_bomless_nonascii_bundle_state(
     (state_dir / "config.json").write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "schema_version": schema_version,
                 "install_type": "portable_bundle",
-                "bundle_path": str(bundle_dir),
+                "bundle_path": bundle_dir.name if short_path else str(bundle_dir),
             },
             ensure_ascii=False,
         ),
@@ -61,11 +73,17 @@ def test_windows_51_shims_read_bomless_nonascii_bundle_state(
     shim = shim_dir / "frame-compare.ps1"
     shim.write_bytes((repo_root / "tools/windows_portable/shim/frame-compare.ps1").read_bytes())
     proc = subprocess.run(
-        [str(exe), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(shim), "version"],
+        [exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(shim), "version"],
+        cwd=install_root,
         capture_output=True,
         text=True,
         timeout=30,
         check=False,
     )
-    assert proc.returncode == 0, proc.stderr
-    assert "frame-compare 1.0.0" in proc.stdout
+    assert proc.returncode == expected_exit, proc.stderr
+    if expected_exit == 0:
+        assert "frame-compare 1.0.0" in proc.stdout
+    elif short_path:
+        assert "Bundle path is not fully qualified" in proc.stderr
+    else:
+        assert "Unsupported config schema version" in proc.stderr

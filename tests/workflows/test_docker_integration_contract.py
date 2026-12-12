@@ -20,22 +20,6 @@ from ._helpers import write_bash_env as _write_bash_env
 
 RESOURCE_TEST = "tests/integration/test_alignment_streaming_resources.py"
 
-DOCKER_TRIGGER_PATHS = (
-    "src/**",
-    "tests/**",
-    "pyproject.toml",
-    "uv.lock",
-    "Dockerfile",
-    "README.md",
-    "LICENSE",
-    "docker-compose*.yml",
-    "tools/verify_docker_*.sh",
-    "tools/docker_runtime_smoke.py",
-    "tools/checkout_source_commit.sh",
-    ".dockerignore",
-    ".github/workflows/docker-integration.yml",
-)
-
 
 def _write_fake_docker(path: Path) -> None:
     path.write_text(
@@ -418,25 +402,20 @@ def test_workflow_runs_opt_in_resources_after_canonical_gate_without_rebuild(
     ]
 
 
-def test_workflow_triggers_all_docker_runtime_and_test_paths(repo_root: Path) -> None:
-    workflow_paths = _pull_request_paths(repo_root)
-
-    assert workflow_paths == list(DOCKER_TRIGGER_PATHS)
-    assert all(
-        _path_matches_workflow(path, workflow_paths)
-        for path in (
-            "src/frame_compare/services/release_identity.py",
-            "src/frame_compare/orchestration/phase_render.py",
-            "tests/e2e/test_media_render.py",
-            "Dockerfile",
-            RESOURCE_TEST,
-        )
-    )
-
-
 @pytest.mark.parametrize(
     ("path", "selected"),
     [
+        ("src/frame_compare/orchestration/phase_render.py", True),
+        ("tests/e2e/test_media_render.py", True),
+        (RESOURCE_TEST, True),
+        ("Dockerfile", True),
+        ("docker-compose.yml", True),
+        ("pyproject.toml", True),
+        ("uv.lock", True),
+        ("tools/benchmark_analysis_tiers.py", True),
+        ("tools/verify_docker_integration.sh", True),
+        ("tools/verify_docker_context.sh", True),
+        (".github/workflows/docker-integration.yml", True),
         ("tools/checkout_source_commit.sh", True),
         ("tools/docker_runtime_smoke.py", True),
         (".dockerignore", True),

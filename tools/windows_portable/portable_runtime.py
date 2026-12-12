@@ -436,9 +436,7 @@ def _trim_webengine(site: Path, expected: tuple[int, int]) -> list[Path]:
     return excluded
 
 
-def _trim_site_packages(
-    site: Path, *, webengine_trim: tuple[int, int], exclude_qt_ffmpeg: bool
-) -> None:
+def _trim_site_packages(site: Path, *, webengine_trim: tuple[int, int]) -> None:
     # uv's dependency entry-point launchers refer to the build interpreter.
     # Frame Compare ships its own relocatable launchers at the bundle root.
     # The Qt wheels also contain bytecode for a different Python version.
@@ -456,12 +454,11 @@ def _trim_site_packages(
     for directory in [*script_dirs, *site.rglob("__pycache__")]:
         shutil.rmtree(directory)
     excluded = _trim_webengine(site, webengine_trim)
-    if exclude_qt_ffmpeg:
-        excluded.extend(
-            path
-            for path in (site / "PySide6").rglob("*")
-            if path.name.casefold() in QT_FFMPEG_FILES and path.is_file()
-        )
+    excluded.extend(
+        path
+        for path in (site / "PySide6").rglob("*")
+        if path.name.casefold() in QT_FFMPEG_FILES and path.is_file()
+    )
     for path in excluded:
         path.unlink()
 
@@ -507,15 +504,14 @@ def _unique_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def _read_portable_manifest(manifest: bytes) -> dict:
     configuration = json.loads(manifest, object_pairs_hook=_unique_json_keys)
     version = configuration.get("manifest_version")
-    if type(version) is not int or version not in (2, 3):
-        raise ValueError("Unsupported portable manifest version (expected 2 or 3)")
+    if type(version) is not int or version != 3:
+        raise ValueError("Unsupported portable manifest version (expected 3)")
     return configuration
 
 
 def assemble(root: Path, manifest: bytes, lock: bytes, requirements: bytes, cache: Path) -> None:
     layout = Layout(root)
     configuration = _read_portable_manifest(manifest)
-    manifest_version = configuration["manifest_version"]
     python_version = configuration["bundle"]["python_version"]
     version = re.fullmatch(r"(3)\.(\d{1,2})\.\d+", python_version)
     if version is None:
@@ -549,11 +545,7 @@ def assemble(root: Path, manifest: bytes, lock: bytes, requirements: bytes, cach
                 download(pin, cache),
                 destination,
                 install.get("strip_prefix", ""),
-                omit_files=(
-                    PYTHON_SQLITE_BINARIES
-                    if manifest_version == 3 and destination == "python"
-                    else frozenset()
-                ),
+                omit_files=PYTHON_SQLITE_BINARIES if destination == "python" else frozenset(),
             )
         elif install["type"] == "python_wheel" and pin.filename.endswith(".whl"):
             name = normalize(pin.filename.split("-")[0])
@@ -574,9 +566,7 @@ def assemble(root: Path, manifest: bytes, lock: bytes, requirements: bytes, cach
     site = root / SITE
     if not (site / "vapoursynth/libvapoursynth.dll").is_file():
         raise ValueError("VapourSynth wheel lacks the managed package DLL")
-    _trim_site_packages(
-        site, webengine_trim=webengine_trim, exclude_qt_ffmpeg=manifest_version == 3
-    )
+    _trim_site_packages(site, webengine_trim=webengine_trim)
     _python_licenses(root)
     for source, name in (("ffmpeg/LICENSE.txt", "ffmpeg"), ("python/LICENSE.txt", "python")):
         shutil.copyfile(root / source, root / f"licenses/{name}-LICENSE.txt")

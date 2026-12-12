@@ -394,7 +394,6 @@ cat > "$config_dir/config.toml" <<CONFIG
 [paths]
 input_dir = "$media_dir"
 generated_dir = "$generated_root"
-config_dir = "config"
 
 [sources]
 reference = "reference.mp4"

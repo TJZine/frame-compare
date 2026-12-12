@@ -28,7 +28,7 @@ disabled. No login, real media or native plugins are needed.
 
 After the parent skill's Launch, use this read-only doctor and inspect the chosen
 console path. It must belong to the intended contributor environment; the resolver
-can otherwise fall back to PATH:
+uses the installed distribution’s recorded launcher:
 
 ```sh
 uv run --no-sync python -c "import pytest,sys; from tests.e2e.harness import resolve_entry_point; print(sys.executable); print(resolve_entry_point())" > "$verifyRun/evidence/cli-doctor.log" 2>&1

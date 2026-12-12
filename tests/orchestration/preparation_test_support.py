@@ -8,7 +8,6 @@ MINIMAL_CONFIG = """\
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [audio_alignment]
 enable = false
@@ -41,7 +40,6 @@ ALIGNMENT_CONFIG = """\
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [audio_alignment]
 enable = true

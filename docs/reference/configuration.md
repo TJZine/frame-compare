@@ -16,9 +16,9 @@ Settings take precedence in this order, highest first:
 3. The TOML file
 4. Built-in defaults
 
-The default file is `config/config.toml` under the workspace root. Unknown top-level
-tables are ignored. For an unknown key inside a Frame Compare table, the error
-shows the dotted key and suggests up to three valid keys in that table. Errors
+Frame Compare owns its configuration file. The default is `config/config.toml`
+under the workspace root. Unknown keys and tables are rejected. The error shows
+the dotted key and suggests up to three valid keys in the same table. Errors
 in the effective configuration name the selected file for context.
 For an invalid value, the error shows what the setting accepts and what you supplied.
 
@@ -60,16 +60,6 @@ Default
 :   `"generated"`
 
 Generated-data root for run folders and shared caches; may be outside the workspace root.
-
-#### `paths.config_dir` { #paths.config_dir .fc-key }
-
-Values
-:   path
-
-Default
-:   `"config"`
-
-Configuration directory; must stay inside the workspace root.
 
 ## Runtime
 
@@ -898,18 +888,6 @@ Default
 
 Look up TMDB metadata.
 
-#### `tmdb.unattended` { #tmdb.unattended .fc-key }
-
-Values
-:   `true`, `false`
-
-Default
-:   `false`
-
-Retained for configuration compatibility. Both values currently use noninteractive
-selection: a selected match is returned, while ambiguous or missing matches produce
-no metadata. This setting does not enable a chooser.
-
 #### `tmdb.timeout_seconds` { #tmdb.timeout_seconds .fc-key }
 
 Values
@@ -928,7 +906,7 @@ Values
 Default
 :   `2`
 
-Release-year difference accepted for a match.
+Maximum allowed difference when both the filename and TMDB result have a known release year.
 
 #### `tmdb.category_preference` { #tmdb.category_preference .fc-key }
 

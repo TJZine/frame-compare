@@ -5,9 +5,10 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import tomli_w
 
-from frame_compare.config.loader import get_default_config
-from frame_compare.config.overrides import CLIConfigOverrides, apply_cli_overrides
+from frame_compare.config.loader import get_default_config, load_config
+from frame_compare.config.overrides import CLIConfigOverrides, cli_config_overrides
 from frame_compare.config.schema import ColorConfig, ConfigSchema, ToneCurve, TonemapPreset
 from frame_compare.config.schema_enums import TonemapSpeed
 from frame_compare.render.errors import RenderError
@@ -108,13 +109,14 @@ def test_resolve_tonemap_settings_cases(
     preset_settings: TonemapSettings,
     expected: dict[str, object],
     expected_preset: TonemapPreset | None,
+    tmp_path: Path,
 ) -> None:
     with patch(
         "frame_compare.vs.tonemap.get_preset_settings", return_value=preset_settings
     ) as get_preset:
-        config = ConfigSchema(color=color)
-        if overrides:
-            config = apply_cli_overrides(config, overrides)
+        path = tmp_path / "config.toml"
+        path.write_text(tomli_w.dumps({"color": color.model_dump(mode="json", exclude_unset=True)}))
+        config = load_config(path, cli_config_overrides(overrides) if overrides else None)
         settings = resolve_tonemap_settings(config)
     if expected_preset is not None:
         get_preset.assert_called_once_with(expected_preset)
@@ -189,7 +191,6 @@ def test_preparation_stops_native_admission_after_interruption(interruption_stag
         ("probe_true", ["probe"]),
         ("probe_false", ["probe"]),
         ("libplacebo_frame", ["probe", "frame"]),
-        ("fallback_frame", ["frame"]),
         ("conversion", ["probe", "frame", "bicubic"]),
         ("placebo_failure", ["probe", "frame", "props", "placebo"]),
         ("placebo_success", ["probe", "frame", "props", "placebo"]),
@@ -227,7 +228,7 @@ def test_preparation_tonemap_dispatch_stops_after_interruption(
         def detect_plugins(_core: object) -> dict[str, bool]:
             if stage == "before_probe":
                 task.cancel()
-            return {"libplacebo": stage != "fallback_frame"}
+            return {"libplacebo": True}
 
         def probe() -> bool:
             calls.append("probe")
@@ -237,7 +238,7 @@ def test_preparation_tonemap_dispatch_stops_after_interruption(
 
         def frame(_index: int) -> MagicMock:
             calls.append("frame")
-            if stage in {"libplacebo_frame", "fallback_frame"}:
+            if stage == "libplacebo_frame":
                 task.cancel()
             return MagicMock(props={"_Matrix": 9, "_Transfer": 16, "_Primaries": 9})
 
@@ -268,7 +269,7 @@ def test_preparation_tonemap_dispatch_stops_after_interruption(
             loader_cls.return_value.load.return_value = source
             with pytest.raises(_RunInterrupt):
                 prepare_clip_for_render(Path("hdr.mkv"), get_default_config())
-        # Exercise the real prepare -> dispatch -> conversion/libplacebo/fallback
+        # Exercise the real prepare -> dispatch -> conversion/libplacebo
         # chain; only native entry points and the probe's external result are faked.
         assert calls == expected_calls
         assert task.cancelling() == 1

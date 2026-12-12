@@ -2,24 +2,16 @@
 
 from __future__ import annotations
 
-from fractions import Fraction
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import structlog
 
 import frame_compare.analysis.cache_io as cache_io
 from frame_compare.analysis.errors import AnalysisCacheMissError, MetricsCalculationError
-from frame_compare.analysis.types import MetricCacheRequest
-from frame_compare.analysis.window import SelectionWindow
 from frame_compare.config.schema import ConfigSchema
-from frame_compare.config.schema_enums import ScreenshotActiveRectDetection
-from frame_compare.config.schema_models import SourceOverrideConfig
 from frame_compare.errors import PathEscapesRootError
-from frame_compare.orchestration.active_rect import (
-    propagate_resolved_aspect_ratio_evidence,
-)
 from frame_compare.orchestration.active_rect_content import (
-    ActiveRectContentDetectionError,
     VSActiveRectFrameSampler,
     refine_auto_content_active_rects_for_clips,
 )
@@ -39,11 +31,14 @@ from frame_compare.orchestration.errors import (
     MixedSourceFpsError,
 )
 from frame_compare.orchestration.execution_types import (
+    ExecutionState,
     MetadataPrefetch,
     PrepState,
-    RunArtifacts,
 )
-from frame_compare.orchestration.full_window_retry import compute_selection_window_with_recovery
+from frame_compare.orchestration.full_window_retry import (
+    compute_selection_window_with_recovery,
+    retry_runtime_failure,
+)
 from frame_compare.orchestration.phase_post_render import resolve_run_metadata
 from frame_compare.orchestration.preflight import discover_inputs
 from frame_compare.orchestration.probing.probe_cache import (
@@ -57,7 +52,6 @@ from frame_compare.orchestration.probing.probe_cache import (
 from frame_compare.orchestration.probing.probe_props import compute_preserved_frame_props
 from frame_compare.orchestration.run_inputs import resolve_run_workspace
 from frame_compare.orchestration.selection_domain import (
-    PreparedSelectionDomain,
     build_prepared_selection_domain,
     build_selection_domain_clips_with_diagnostics,
     metric_request_for_domain,
@@ -65,7 +59,6 @@ from frame_compare.orchestration.selection_domain import (
 from frame_compare.orchestration.source_labels import resolve_source_label_details
 from frame_compare.orchestration.source_selection import resolve_source_selection
 from frame_compare.orchestration.types import (
-    ReservedRunCapture,
     RunDependencies,
     RunRequest,
 )
@@ -91,27 +84,12 @@ from frame_compare.utils.paths import (
     require_managed_descendant,
     require_managed_immediate_child,
 )
-from frame_compare.utils.run_warnings import RunWarning
 from frame_compare.utils.types import WorkspacePaths
 
+if TYPE_CHECKING:
+    from frame_compare.vs.loader import VSLoader
+
 log = structlog.get_logger()
-
-
-def _remove_cached_metrics(
-    *,
-    workspace: WorkspacePaths,
-    config: ConfigSchema,
-    input_videos: list[Path],
-    selection_domain: str | None,
-    metric_request: MetricCacheRequest,
-) -> None:
-    fingerprint = cache_io.compute_cache_key(
-        input_videos,
-        config.analysis,
-        selection_domain=selection_domain,
-        metric_request=metric_request,
-    )
-    cache_io.delete_metrics_cache_entry(workspace.cache_dir, fingerprint)
 
 
 async def _resolve_run_directory(
@@ -122,9 +100,7 @@ async def _resolve_run_directory(
     input_videos: list[Path],
     naming_sources: list[ShortNameSource],
     deps: RunDependencies,
-    preflight_duration: float,
-    preflight_warnings: list[RunWarning],
-    run_warnings: list[RunWarning],
+    state: ExecutionState,
 ) -> tuple[WorkspacePaths, MetadataPrefetch]:
     await cancellation_checkpoint()
     metadata = None
@@ -184,16 +160,8 @@ async def _resolve_run_directory(
     except (OSError, RuntimeError) as exc:
         _cleanup_empty_reserved_run_dir(run_dir.path, original_error=exc)
         raise GeneratedDataReservationError(workspace.generated_root, exc) from exc
-    if deps.capture_reserved_run is not None:
-        deps.capture_reserved_run(
-            ReservedRunCapture(
-                workspace=new_workspace,
-                clip_count=len(input_videos),
-                preflight_duration=preflight_duration,
-                preflight_warnings=preflight_warnings,
-                run_warnings=run_warnings,
-            )
-        )
+    state.workspace = new_workspace
+    state.clip_count = len(input_videos)
     raise_if_cancelling()
     try:
         write_run_info(
@@ -271,37 +239,6 @@ def _cleanup_empty_reserved_run_dir(run_dir: Path, *, original_error: Exception)
         )
 
 
-def _validate_cache_state(
-    *,
-    request: RunRequest,
-    workspace: WorkspacePaths,
-    config: ConfigSchema,
-    input_videos: list[Path],
-    selection_domain: str | None,
-    metric_request: MetricCacheRequest,
-) -> None:
-    if not needs_analysis(config.analysis):
-        return
-
-    if request.no_cache:
-        _remove_cached_metrics(
-            workspace=workspace,
-            config=config,
-            input_videos=input_videos,
-            selection_domain=selection_domain,
-            metric_request=metric_request,
-        )
-
-    if request.from_cache_only and not request.skip_analysis:
-        cache_io.acquire_required_metrics(
-            metric_request,
-            video_paths=input_videos,
-            config=config.analysis,
-            cache_dir=workspace.cache_dir,
-            selection_domain=selection_domain,
-        )
-
-
 def _cached_probe_snapshots_for_cache_only(
     *,
     workspace: WorkspacePaths,
@@ -340,17 +277,12 @@ def _persist_probe_snapshots_for_run(
     merge_shared_clip_probe_cache(shared_cache_path, current_entries)
 
 
-def _probe_input_videos(
+def _load_probe_snapshots(
     *,
     workspace: WorkspacePaths,
     input_videos: list[Path],
-    deps: RunDependencies,
-    config: ConfigSchema,
-    overrides_by_path: dict[Path, SourceOverrideConfig],
-    labels_by_path: dict[Path, str],
-    release_identities_by_path: dict[Path, ReleaseIdentity],
-    explicit_labels_by_path: dict[Path, bool],
-) -> tuple[list[ClipState], list[str], list[RunWarning]]:
+    vs_loader: VSLoader,
+) -> dict[Path, ClipProbeSnapshot]:
     entries_by_key = load_clip_probe_cache(_shared_probe_cache_path(workspace))
     snapshots_by_path: dict[Path, ClipProbeSnapshot] = {}
 
@@ -360,9 +292,7 @@ def _probe_input_videos(
         fingerprint = live.fingerprint
         snapshot = live.find_snapshot(entries_by_key)
         if snapshot is None:
-            if deps.vs_loader is None:
-                raise RuntimeError("VS loader must be initialized before probing clips.")
-            source_info = deps.vs_loader.load(fingerprint.path)
+            source_info = vs_loader.load(fingerprint.path)
             preserved_props = compute_preserved_frame_props(source_info.frame_props)
             snapshot = ClipProbeSnapshot(
                 fingerprint=fingerprint,
@@ -380,21 +310,7 @@ def _probe_input_videos(
 
         snapshots_by_path[path] = snapshot
 
-    _persist_probe_snapshots_for_run(
-        workspace=workspace,
-        snapshots_by_path=snapshots_by_path,
-    )
-    result = build_selection_domain_clips_with_diagnostics(
-        ordered_paths=input_videos,
-        snapshots_by_path=snapshots_by_path,
-        overrides_by_path=overrides_by_path,
-        labels_by_path=labels_by_path,
-        release_identities_by_path=release_identities_by_path,
-        explicit_labels_by_path=explicit_labels_by_path,
-        match_fps=config.sources.match_fps,
-        active_rect_detection=config.screenshots.active_rect_detection,
-    )
-    return result.clips, result.fps_diagnostics.messages(), result.fps_diagnostics.warnings()
+    return snapshots_by_path
 
 
 def _validate_source_fps_compatibility(clips: list[ClipState]) -> None:
@@ -402,9 +318,8 @@ def _validate_source_fps_compatibility(clips: list[ClipState]) -> None:
         return
 
     reference = clips[0]
-    reference_fps = _normalized_fps(reference.effective_fps)
     for comparison in clips[1:]:
-        if _normalized_fps(comparison.effective_fps) != reference_fps:
+        if comparison.effective_fps != reference.effective_fps:
             raise MixedSourceFpsError(
                 reference_path=reference.path,
                 reference_fps=reference.effective_fps,
@@ -414,67 +329,10 @@ def _validate_source_fps_compatibility(clips: list[ClipState]) -> None:
             )
 
 
-def _normalized_fps(fps: Fraction) -> Fraction:
-    return Fraction(fps.numerator, fps.denominator)
-
-
-def _refine_auto_active_rects_after_selection_window(
-    *,
-    clips: list[ClipState],
-    selection_window: SelectionWindow,
-    config: ConfigSchema,
-    deps: RunDependencies,
-    fail_closed: bool,
-) -> tuple[list[ClipState], list[RunWarning]]:
-    if config.screenshots.active_rect_detection != ScreenshotActiveRectDetection.AUTO:
-        return clips, []
-
-    sampler = VSActiveRectFrameSampler(deps.vs_loader) if deps.vs_loader is not None else None
-    try:
-        refined, warnings = refine_auto_content_active_rects_for_clips(
-            clips=clips,
-            selection_window=selection_window,
-            detection=config.screenshots.active_rect_detection,
-            sampler=sampler,
-            fail_closed=fail_closed,
-        )
-        return (
-            propagate_resolved_aspect_ratio_evidence(
-                clips=refined,
-                detection=config.screenshots.active_rect_detection,
-            ),
-            warnings,
-        )
-    except ActiveRectContentDetectionError as exc:
-        raise MetricsCalculationError(str(exc)) from exc
-
-
-def _probe_input_videos_from_snapshots(
-    *,
-    input_videos: list[Path],
-    config: ConfigSchema,
-    overrides_by_path: dict[Path, SourceOverrideConfig],
-    labels_by_path: dict[Path, str],
-    release_identities_by_path: dict[Path, ReleaseIdentity],
-    explicit_labels_by_path: dict[Path, bool],
-    snapshots_by_path: dict[Path, ClipProbeSnapshot],
-) -> tuple[list[ClipState], list[str], list[RunWarning]]:
-    result = build_selection_domain_clips_with_diagnostics(
-        ordered_paths=input_videos,
-        snapshots_by_path=snapshots_by_path,
-        overrides_by_path=overrides_by_path,
-        labels_by_path=labels_by_path,
-        release_identities_by_path=release_identities_by_path,
-        explicit_labels_by_path=explicit_labels_by_path,
-        match_fps=config.sources.match_fps,
-        active_rect_detection=config.screenshots.active_rect_detection,
-    )
-    return result.clips, result.fps_diagnostics.messages(), result.fps_diagnostics.warnings()
-
-
 async def execute_prep(
     request: RunRequest,
     deps: RunDependencies,
+    state: ExecutionState,
 ) -> PrepState:
     preflight_start = deps.monotonic_timer()
     validate_cache_mode_flags(
@@ -486,7 +344,7 @@ async def execute_prep(
     config = request.inputs.config
     if not workspace.input_dir.exists():
         raise DirectoryNotFoundError(workspace.input_dir)
-    preflight_duration = max(0.0, deps.monotonic_timer() - preflight_start)
+    state.phase_timings["preflight"] = max(0.0, deps.monotonic_timer() - preflight_start)
 
     load_sources_start = deps.monotonic_timer()
     if deps.vs_loader is None:
@@ -531,187 +389,129 @@ async def execute_prep(
         path: detail.explicit for path, detail in label_details_by_path.items()
     }
     analysis_required = not request.skip_analysis and needs_analysis(config.analysis)
-    if (
-        request.from_cache_only
-        and analysis_required
-        and config.sources.analysis_source == "fastest"
-    ):
+    cache_only_analysis = request.from_cache_only and analysis_required
+    if cache_only_analysis and config.sources.analysis_source == "fastest":
         raise FastestAnalysisSourceCacheOnlyError()
 
-    artifacts = RunArtifacts()
-    prevalidated_clips: list[ClipState] | None = None
-    prevalidated_analysis_clip: ClipState | None = None
-    prevalidated_selection_window: SelectionWindow | None = None
-    prevalidated_selection_domain: PreparedSelectionDomain | None = None
-    prevalidated_snapshots_by_path: dict[Path, ClipProbeSnapshot] | None = None
-    full_window_retry_override = None
-    load_source_diagnostics: list[str] = []
-    source_warnings: list[RunWarning] = []
-
-    if request.from_cache_only and analysis_required:
-        prevalidated_snapshots_by_path = _cached_probe_snapshots_for_cache_only(
-            workspace=workspace,
-            input_videos=input_videos,
-        )
-        (
-            prevalidated_clips,
-            load_source_diagnostics,
-            source_warnings,
-        ) = _probe_input_videos_from_snapshots(
-            input_videos=input_videos,
-            config=config,
-            overrides_by_path=overrides_by_path,
-            labels_by_path=labels_by_path,
-            release_identities_by_path=release_identities_by_path,
-            explicit_labels_by_path=explicit_labels_by_path,
-            snapshots_by_path=prevalidated_snapshots_by_path,
-        )
-        _validate_source_fps_compatibility(prevalidated_clips)
-        prevalidated_window_state = compute_selection_window_with_recovery(
-            clips=prevalidated_clips,
-            config=config,
-            confirm=None,
-        )
-        config = prevalidated_window_state.config
-        prevalidated_selection_window = prevalidated_window_state.selection_window
-        full_window_retry_override = prevalidated_window_state.override
-        artifacts.warnings.extend(prevalidated_window_state.warnings)
-        prevalidated_clips, auto_warnings = _refine_auto_active_rects_after_selection_window(
-            clips=prevalidated_clips,
-            selection_window=prevalidated_selection_window,
-            config=config,
-            deps=deps,
-            fail_closed=True,
-        )
-        source_warnings.extend(auto_warnings)
-        prevalidated_analysis_selection = resolve_analysis_source(
-            selector=config.sources.analysis_source,
-            input_dir=workspace.input_dir,
-            clips=prevalidated_clips,
-            vs_loader=deps.vs_loader,
-        )
-        prevalidated_analysis_clip = prevalidated_analysis_selection.clip
-        if prevalidated_analysis_selection.warning is not None:
-            load_source_diagnostics.append(prevalidated_analysis_selection.warning.text)
-        prevalidated_selection_domain = build_prepared_selection_domain(
-            clips=prevalidated_clips,
-            analysis_clip=prevalidated_analysis_clip,
-            config=config,
-            selection_window=prevalidated_selection_window,
-            override=full_window_retry_override,
-        )
-        _validate_cache_state(
+    async def reserve_run() -> tuple[WorkspacePaths, MetadataPrefetch]:
+        return await _resolve_run_directory(
             request=request,
             workspace=workspace,
             config=config,
             input_videos=input_videos,
-            selection_domain=prevalidated_selection_domain.token,
-            metric_request=metric_request_for_domain(prevalidated_selection_domain, config),
+            naming_sources=[
+                ShortNameSource(
+                    identity=release_identities_by_path[path],
+                    label=labels_by_path[path],
+                    label_is_explicit=explicit_labels_by_path[path],
+                    stem=path.stem,
+                )
+                for path in input_videos
+            ],
+            deps=deps,
+            state=state,
         )
 
-    workspace, metadata_prefetch = await _resolve_run_directory(
-        request=request,
-        workspace=workspace,
-        config=config,
-        input_videos=input_videos,
-        naming_sources=[
-            ShortNameSource(
-                identity=release_identities_by_path[path],
-                label=labels_by_path[path],
-                label_is_explicit=explicit_labels_by_path[path],
-                stem=path.stem,
-            )
-            for path in input_videos
-        ],
-        deps=deps,
-        preflight_duration=preflight_duration,
-        preflight_warnings=[],
-        run_warnings=artifacts.warnings,
-    )
-
-    if prevalidated_clips is not None:
-        if (
-            prevalidated_selection_window is None
-            or prevalidated_selection_domain is None
-            or prevalidated_snapshots_by_path is None
-        ):
-            raise RuntimeError("Prevalidated selection domain was not resolved.")
-        _persist_probe_snapshots_for_run(
-            workspace=workspace,
-            snapshots_by_path=prevalidated_snapshots_by_path,
-        )
-        clips = prevalidated_clips
-        analysis_clip = prevalidated_analysis_clip
-        selection_window = prevalidated_selection_window
-        selection_domain = prevalidated_selection_domain
-    else:
-        clips, load_source_diagnostics, source_warnings = _probe_input_videos(
+    # Cache-only analysis must prove the prepared domain before reserving a run folder.
+    reservation = None if cache_only_analysis else await reserve_run()
+    if reservation is None:
+        snapshots_by_path = _cached_probe_snapshots_for_cache_only(
             workspace=workspace,
             input_videos=input_videos,
-            deps=deps,
-            config=config,
-            overrides_by_path=overrides_by_path,
-            labels_by_path=labels_by_path,
-            release_identities_by_path=release_identities_by_path,
-            explicit_labels_by_path=explicit_labels_by_path,
         )
-        _validate_source_fps_compatibility(clips)
-        window_state = compute_selection_window_with_recovery(
-            clips=clips,
-            config=config,
-            confirm=deps.confirm_full_window_retry,
-            warning_sink=artifacts.warnings,
+    else:
+        snapshots_by_path = _load_probe_snapshots(
+            workspace=workspace,
+            input_videos=input_videos,
+            vs_loader=deps.vs_loader,
         )
-        config = window_state.config
-        selection_window = window_state.selection_window
-        full_window_retry_override = window_state.override
-        artifacts.warnings.extend(window_state.warnings)
-        clips, auto_warnings = _refine_auto_active_rects_after_selection_window(
-            clips=clips,
-            selection_window=selection_window,
-            config=config,
-            deps=deps,
-            fail_closed=False,
+        _persist_probe_snapshots_for_run(
+            workspace=reservation[0], snapshots_by_path=snapshots_by_path
         )
-        source_warnings.extend(auto_warnings)
-        analysis_clip = None
-        if analysis_required:
-            analysis_selection = resolve_analysis_source(
-                selector=config.sources.analysis_source,
-                input_dir=workspace.input_dir,
-                clips=clips,
-                vs_loader=deps.vs_loader,
-            )
-            analysis_clip = analysis_selection.clip
-            if analysis_selection.warning is not None:
-                load_source_diagnostics.append(analysis_selection.warning.text)
-        selection_domain = build_prepared_selection_domain(
-            clips=clips,
-            analysis_clip=analysis_clip,
-            config=config,
-            selection_window=selection_window,
-            override=full_window_retry_override,
-        )
-        if request.no_cache:
-            _validate_cache_state(
-                request=request,
-                workspace=workspace,
-                config=config,
-                input_videos=input_videos,
-                selection_domain=selection_domain.token,
-                metric_request=metric_request_for_domain(selection_domain, config),
-            )
 
+    prepared_clips = build_selection_domain_clips_with_diagnostics(
+        ordered_paths=input_videos,
+        snapshots_by_path=snapshots_by_path,
+        overrides_by_path=overrides_by_path,
+        labels_by_path=labels_by_path,
+        release_identities_by_path=release_identities_by_path,
+        explicit_labels_by_path=explicit_labels_by_path,
+        match_fps=config.sources.match_fps,
+        active_rect_detection=config.screenshots.active_rect_detection,
+    )
+    clips = prepared_clips.clips
+    load_source_diagnostics = prepared_clips.fps_diagnostics.messages()
+    state.preflight_warnings.extend(prepared_clips.fps_diagnostics.warnings())
+    _validate_source_fps_compatibility(clips)
+    window_state = compute_selection_window_with_recovery(
+        clips=clips,
+        config=config,
+        confirm=None if cache_only_analysis else deps.confirm_full_window_retry,
+    )
+    config = window_state.config
+    selection_window = window_state.selection_window
+    state.warnings.extend(window_state.warnings)
+    try:
+        clips, auto_warnings = refine_auto_content_active_rects_for_clips(
+            clips=clips,
+            selection_window=selection_window,
+            detection=config.screenshots.active_rect_detection,
+            sampler=VSActiveRectFrameSampler(deps.vs_loader),
+            fail_closed=cache_only_analysis or window_state.override is not None,
+        )
+    except MetricsCalculationError as exc:
+        if window_state.override is not None:
+            raise retry_runtime_failure(config, exc) from exc
+        raise
+    state.preflight_warnings.extend(auto_warnings)
+    analysis_clip = None
+    if analysis_required:
+        analysis_selection = resolve_analysis_source(
+            selector=config.sources.analysis_source,
+            input_dir=workspace.input_dir,
+            clips=clips,
+            vs_loader=deps.vs_loader,
+        )
+        analysis_clip = analysis_selection.clip
+        if analysis_selection.warning is not None:
+            load_source_diagnostics.append(analysis_selection.warning.text)
+    selection_domain = build_prepared_selection_domain(
+        clips=clips,
+        analysis_clip=analysis_clip,
+        config=config,
+        selection_window=selection_window,
+        override=window_state.override,
+    )
+
+    if reservation is None:
+        cache_io.acquire_required_metrics(
+            metric_request_for_domain(selection_domain, config),
+            video_paths=input_videos,
+            config=config.analysis,
+            cache_dir=workspace.cache_dir,
+            selection_domain=selection_domain.token,
+        )
+        reservation = await reserve_run()
+        _persist_probe_snapshots_for_run(
+            workspace=reservation[0], snapshots_by_path=snapshots_by_path
+        )
+    elif analysis_required and request.no_cache:
+        fingerprint = cache_io.compute_cache_key(
+            input_videos,
+            config.analysis,
+            selection_domain=selection_domain.token,
+            metric_request=metric_request_for_domain(selection_domain, config),
+        )
+        cache_io.delete_metrics_cache_entry(workspace.cache_dir, fingerprint)
+
+    reserved_workspace, metadata_prefetch = reservation
     return PrepState(
-        workspace=workspace,
+        workspace=reserved_workspace,
         config=config,
         input_videos=input_videos,
         selection_domain=selection_domain,
         clips=clips,
-        artifacts=artifacts,
         metadata_prefetch=metadata_prefetch,
-        preflight_warnings=list(source_warnings),
-        preflight_duration=preflight_duration,
         load_sources_start=load_sources_start,
         load_source_diagnostics=load_source_diagnostics,
     )

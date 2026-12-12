@@ -19,7 +19,6 @@ from frame_compare.utils.media_facts import (
 )
 from frame_compare.utils.run_warnings import RunWarning
 from frame_compare.vs.props import parse_mastering_display_luminance, range_label_from_props
-from frame_compare.vs.types import FallbackTonemap
 
 if TYPE_CHECKING:
     from frame_compare.vs.loader import VSLoader
@@ -92,21 +91,6 @@ def run_render_phase(
                     f"{label}; screenshots were rendered without picture-type metadata",
                 )
             )
-
-    fallbacks = [
-        f"{clip.label} ({clip.clip_facts.tonemap.transform.cause.value})"
-        for clip in rendered
-        if clip.clip_facts.tonemap is not None
-        and isinstance(clip.clip_facts.tonemap.transform, FallbackTonemap)
-    ]
-    if fallbacks:
-        warnings.append(
-            RunWarning(
-                "render",
-                "warning",
-                "render: fallback tonemap (peak-scaled) applied to " + "; ".join(fallbacks),
-            )
-        )
 
     screenshot_total = sum(len(clip.screenshots) for clip in rendered)
     source_total = len(rendered)

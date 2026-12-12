@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from frame_compare.analysis.selection import select_frames
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.orchestration import execution, phase_alignment, phase_post_render, phase_render
 from frame_compare.orchestration.context import RunContext
 from frame_compare.orchestration.execution import RunSteps
@@ -44,7 +45,7 @@ async def _run_selection_and_output(ctx: RunContext, *, skip_analysis: bool) -> 
     request = make_run_request(
         root=ctx.workspace.root, config=ctx.config, skip_analysis=skip_analysis, skip_metadata=True
     )
-    prep = prep_for_context(ctx, state)
+    prep = prep_for_context(ctx)
     steps = RunSteps(reporter=NullProgressReporter(), state=state, monotonic_timer=lambda: 0.0)
     deps = RunDependencies(vs_loader=FakeVSLoader())
     await execution.run_selection_steps(
@@ -141,22 +142,20 @@ async def test_output_phases_use_reselected_metric_metadata_after_real_initial_s
     monkeypatch.setattr(
         execution,
         "select_initial_frame_plan",
-        lambda *a, **kw: FramePlanPhaseOutput(list(initial_selection.frames)),
+        lambda *a, **kw: FramePlanPhaseOutput(initial_selection),
     )
     monkeypatch.setattr(
         execution,
         "run_analyze_phase",
         lambda *a, **kw: AnalyzePhaseOutput(
-            selected_frames=list(initial_selection.frames),
-            selection_breakdown=initial_selection.breakdown,
+            selection=initial_selection,
             metrics_cache_hit=False,
             analysis_metrics=metrics,
-            selection_details_by_source_frame=dict(initial_selection.selection_details),
         ),
     )
     state = await _run_selection_and_output(ctx, skip_analysis=False)
 
-    assert list(ctx.selection.frames) == [0, 1]
+    assert ctx.selected_frames == [0, 1]
     assert [
         [selection.source_frame for selection in request.frames]
         for request in render_capture["batch_requests"]
@@ -311,11 +310,13 @@ async def test_run_report_phase_labels_skipped_analysis_alignment_fallback_rando
     monkeypatch.setattr(phase_post_render, "generate_report", _fake_generate_report)
 
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0, 66])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,), random=(66,))),
     )
     state = await _run_selection_and_output(ctx, skip_analysis=True)
 
-    assert list(ctx.selection.frames) == [16]
+    assert ctx.selected_frames == [16]
     assert [
         [selection.source_frame for selection in request.frames]
         for request in render_capture["batch_requests"]

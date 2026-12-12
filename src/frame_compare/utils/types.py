@@ -50,8 +50,6 @@ class WorkspacePaths:
         generated_dir: Generated files directory for the current run
         analysis_cache_dir: Workspace-level shared analysis cache directory
         alignment_cache_dir: Workspace-level shared alignment cache directory
-        config_dir: Config and presets directory
-        config_file: Path to config.toml (or None if using defaults)
     """
 
     root: Path
@@ -60,8 +58,6 @@ class WorkspacePaths:
     run_dir: Path | None
     screenshots_dir: Path
     generated_dir: Path
-    config_dir: Path
-    config_file: Path | None
     analysis_cache_dir: Path | None = None
     alignment_cache_dir: Path | None = None
 
@@ -204,6 +200,13 @@ class AlignmentClipRequest:
                 raise ValueError(
                     "active rectangle fields must describe a positive source rectangle"
                 )
+
+    @property
+    def base_frames(self) -> range:
+        """Source frame coordinates after applying the requested base trim."""
+        end = self.trim_end_frame_inclusive
+        stop = self.source_frame_count if end is None else min(end + 1, self.source_frame_count)
+        return range(self.trim_start_frames, stop)
 
     @property
     def timeline_scale(self) -> Fraction:

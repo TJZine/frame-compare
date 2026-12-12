@@ -18,12 +18,10 @@ import vapoursynth as vs
 
 from frame_compare.config.schema_enums import TonemapSpeed
 from frame_compare.vs import tonemap, tonemap_libplacebo, tonemap_runtime
-from frame_compare.vs.errors import TonemapError
+from frame_compare.vs.errors import LibplaceboUnavailableError, TonemapError
 from frame_compare.vs.types import (
     HDRMetadata,
     LibplaceboTonemap,
-    TonemapFallbackCause,
-    TonemapResult,
     TonemapSettings,
 )
 
@@ -240,7 +238,6 @@ def test_fast_still_bypasses_experimental_native_still_gate(
         still_image=True,
     )
 
-    assert isinstance(result, TonemapResult)
     assert result.applied is not None
     assert isinstance(result.applied.transform, LibplaceboTonemap)
     assert result.applied.transform.frame_policy == "shared_stateless"
@@ -300,7 +297,7 @@ def test_concurrent_safety_probes_publish_their_own_identity() -> None:
         pytest.param("shared_stateless", False, True, id="fast-still"),
         pytest.param("independent_frames", False, True, id="quality-still"),
         pytest.param("independent_frames", True, True, id="forced-quality-still"),
-        pytest.param("independent_frames", False, False, id="unverified-fallback"),
+        pytest.param("independent_frames", False, False, id="unverified-refused"),
         pytest.param("independent_frames", True, False, id="forced-fresh-still"),
     ],
 )
@@ -349,39 +346,31 @@ def test_experimental_backend_admission_uses_identity_receipt(
     core.placebo.Tonemap.return_value = clip
     fresh = Mock(return_value=clip)
     monkeypatch.setattr(tonemap_libplacebo, "_independent_frame_tonemap", fresh)
-    fallback = Mock(return_value=TonemapResult(clip, None))
-    monkeypatch.setattr(tonemap.tonemap_fallback, "fallback_tonemap", fallback)
 
     fast = frame_policy == "shared_stateless"
     settings = TonemapSettings(
         tonemap_speed=TonemapSpeed.FAST if fast else TonemapSpeed.QUALITY,
         dynamic_peak_detection=not fast,
     )
-    result = tonemap.apply_tonemap(clip, settings, still_image=frame_policy != "sequence")
-
     if not override and not matching:
-        assert result is fallback.return_value
-        fallback.assert_called_once_with(
-            clip, settings, None, cause=TonemapFallbackCause.RUNTIME_UNUSABLE
-        )
+        with pytest.raises(LibplaceboUnavailableError):
+            tonemap.apply_tonemap(clip, settings, still_image=frame_policy != "sequence")
         core.placebo.Tonemap.assert_not_called()
         fresh.assert_not_called()
-    elif matching:
+    else:
+        result = tonemap.apply_tonemap(clip, settings, still_image=frame_policy != "sequence")
         assert result.applied is not None
         assert isinstance(result.applied.transform, LibplaceboTonemap)
         assert result.applied.transform.frame_policy == frame_policy
-        core.placebo.Tonemap.assert_called_once()
-        assert core.placebo.Tonemap.call_args.kwargs.get("independent") == (
-            1 if frame_policy == "independent_frames" else None
-        )
-        fallback.assert_not_called()
-        fresh.assert_not_called()
-    else:
-        assert result.applied is not None
-        assert isinstance(result.applied.transform, LibplaceboTonemap)
-        core.placebo.Tonemap.assert_not_called()
-        fresh.assert_called_once()
-        fallback.assert_not_called()
+        if matching:
+            core.placebo.Tonemap.assert_called_once()
+            assert core.placebo.Tonemap.call_args.kwargs.get("independent") == (
+                1 if frame_policy == "independent_frames" else None
+            )
+            fresh.assert_not_called()
+        else:
+            core.placebo.Tonemap.assert_not_called()
+            fresh.assert_called_once()
     child.assert_called_once()
     assert "plugin_sha256" in child.call_args.args[0][-1]
 

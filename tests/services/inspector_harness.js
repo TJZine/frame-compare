@@ -23,7 +23,7 @@ async function inspectorContracts() {
             filename: 'exact.release.name.mkv',
         },
         signal: { is_hdr: true },
-        presentation: { state: 'hdr_tonemapped', tonemap: {implementation: 'libplacebo', algorithm: 'bt2390', target_nits: 203, source_peak_nits: 1000, source_peak_origin: 'default', effective_controls: {}, fallback_cause: null} },
+        presentation: { state: 'hdr_tonemapped', tonemap: {implementation: 'libplacebo', algorithm: 'bt2390', target_nits: 203, source_peak_nits: 1000, source_peak_origin: 'default', effective_controls: {}} },
     };
 
     assert.equal(format.clipDisplay(clip), 'Control identity');
@@ -104,17 +104,6 @@ async function inspectorContracts() {
     assert.equal(format.stageLabelNeedsRangeWord('Cut (HDR) · GRP'), false);
     assert.equal(format.formatSignal({ is_hdr: true, transfer: 16, range: 'limited' }), 'HDR · PQ · Limited');
     assert.equal(format.formatPresentation(clip), 'Tonemapped · BT.2390 → 203 nits · source peak 1000 nits (default)');
-    const fallback = {
-        implementation: 'fallback', algorithm: 'frame_compare_peak_scaled_rational_v1',
-        target_nits: 203, source_peak_nits: 609, source_peak_origin: 'max_cll',
-        effective_controls: { target_nits: 203, gamma_lift: true }, fallback_cause: 'runtime_call_failed',
-    };
-    assert.equal(format.formatPresentation({presentation: {state: 'hdr_tonemapped', tonemap: fallback}}),
-        'Tonemapped · fallback (peak-scaled) → 203 nits · source peak 609 nits (max_cll) · runtime call failed');
-    assert.equal(format.formatTonemapSummary({ran: true, requested: {tone_curve: 'spline'}, shared: {
-        implementation: fallback.implementation, algorithm: fallback.algorithm,
-        effective_controls: fallback.effective_controls,
-    }}), 'fallback (peak-scaled) · 203 nits');
     assert.equal(format.formatTonemapSummary({ran: true, shared: null}), 'Applied · varies by source');
     assert.equal(format.formatActivePicture(null, [1920, 1080]), '1920×1080 · full frame');
     assert.equal(
@@ -305,7 +294,7 @@ async function inspectorContracts() {
             provenance: 'explicit',
             is_full_frame: false,
         },
-        presentation: { state: 'hdr_tonemapped', tonemap: {implementation: 'libplacebo', algorithm: 'bt2390', target_nits: 100, source_peak_nits: 1000, source_peak_origin: 'default', effective_controls: {}, fallback_cause: null} },
+        presentation: { state: 'hdr_tonemapped', tonemap: {implementation: 'libplacebo', algorithm: 'bt2390', target_nits: 100, source_peak_nits: 1000, source_peak_origin: 'default', effective_controls: {}} },
     };
     const cardExplicitClip = {
         display: {

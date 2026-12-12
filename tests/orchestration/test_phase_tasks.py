@@ -30,12 +30,10 @@ from frame_compare.analysis.sampling import plan_performance_bursts
 from frame_compare.analysis.types import (
     CacheLoadResult,
     FrameMetrics,
-    FrameSelection,
     MetricCacheRequest,
     MetricsAcquisition,
     MetricsMetadata,
     SelectionBreakdown,
-    SelectionDetail,
 )
 from frame_compare.analysis.window import SelectionWindow
 from frame_compare.config.errors import ConfigValidationError
@@ -115,6 +113,10 @@ def test_run_analyze_phase_confirmed_full_window_retry_recomputes_cache_domain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ctx = _context(tmp_path)
+    ctx.reference = replace(
+        ctx.reference,
+        active_rect=ClipActiveRect(0, 140, 1920, 800, "explicit", "auto"),
+    )
     config_path = tmp_path / "config" / "config.toml"
     config_path.write_text(
         config_path.read_text(encoding="utf-8").replace(
@@ -138,6 +140,7 @@ def test_run_analyze_phase_confirmed_full_window_retry_recomputes_cache_domain(
     )
     ctx.selection_domain = replace(
         ctx.selection_domain,
+        analysis_clip=ctx.reference,
         selection_window=SelectionWindow(start_frame=40, end_frame_exclusive=60),
     )
     ctx.preflight_warnings = [
@@ -178,15 +181,10 @@ def test_run_analyze_phase_confirmed_full_window_retry_recomputes_cache_domain(
     )
 
     assert calculate_ranges == [(40, 60), (0, 100)]
-    assert len(output.selected_frames) == 25
-    assert output.selection_breakdown.user == [10]
-    assert len(output.selection_breakdown.motion) == 12
-    assert len(output.selection_breakdown.random) == 12
-    assert {detail.label for detail in output.selection_details_by_source_frame.values()} == {
-        "User",
-        "Motion",
-        "Random",
-    }
+    assert len(output.selection.frames) == 25
+    assert output.selection.user == (10,)
+    assert len(output.selection.motion) == 12
+    assert len(output.selection.random) == 12
     assert any("disabled for this run only" in warning.text for warning in output.warnings)
     assert any(warning.text.endswith(": 120") for warning in output.warnings)
     assert not any(warning.text.endswith(": 10") for warning in output.warnings)
@@ -197,7 +195,7 @@ def test_run_analyze_phase_confirmed_full_window_retry_recomputes_cache_domain(
             "sources", "warning", "active-rect auto detection skipped reference.mkv: probe warning"
         )
     ]
-    assert output.replaces_frame_plan_selection is True
+    assert output.supersedes_frame_plan_warnings is True
 
 
 @pytest.mark.parametrize("narrowed", [False, True], ids=["unchanged-window", "sample-budget"])
@@ -305,7 +303,7 @@ def test_run_analyze_phase_satisfied_selection_never_prompts(
         workspace=ctx.workspace,
     )
 
-    assert len(output.selected_frames) == 1
+    assert len(output.selection.frames) == 1
 
 
 @pytest.mark.parametrize(
@@ -892,52 +890,24 @@ def test_run_analyze_phase_maps_analysis_metrics_into_reference_domain(
             [0] if domain == "analysis-source" else [0, 47 if domain == "global-window" else 4]
         )
 
-        def _fake_select_frames(**_kwargs: object) -> FrameSelection:
+        def _fake_select_frames(**_kwargs: object) -> SelectionBreakdown:
             selection_inputs.update(_kwargs)
-            details = {
-                0: SelectionDetail(
-                    frame_index=0,
-                    label="Dark",
-                    source="analysis",
-                    notes=None if domain == "global-window" else "quantile_dark",
-                )
-            }
-            bright = local_frames[1:]
-            if bright:
-                details[bright[0]] = SelectionDetail(
-                    frame_index=bright[0],
-                    label="Bright",
-                    source="analysis",
-                    notes=None if domain == "global-window" else "quantile_bright",
-                )
-            return FrameSelection(
-                frames=local_frames,
-                seed=ctx.config.analysis.random_seed,
-                breakdown=SelectionBreakdown(quantile_dark=[0], quantile_bright=bright),
-                selection_details=details,
-            )
+            return SelectionBreakdown(quantile_dark=(0,), quantile_bright=tuple(local_frames[1:]))
 
         monkeypatch.setattr(phase_selection, "select_frames", _fake_select_frames)
 
     output = phase_selection.run_analyze_phase(
         ctx, input_videos=input_videos, workspace=ctx.workspace, require_cache_only=True
     )
-    assert output.selected_frames == expected_frames
+    assert [
+        frame - ctx.reference.trim.trim_start_frames for frame in output.selection.frames
+    ] == expected_frames
     if expected_bright is None:
-        assert output.selection_breakdown.quantile_dark == expected_dark
+        assert output.selection.quantile_dark == tuple(expected_dark)
     else:
-        assert output.selection_breakdown == SelectionBreakdown(
-            quantile_dark=expected_dark, quantile_bright=expected_bright
+        assert output.selection == SelectionBreakdown(
+            quantile_dark=tuple(expected_dark), quantile_bright=tuple(expected_bright)
         )
-    details_by_frame = output.selection_details_by_source_frame
-    assert set(details_by_frame) == set(expected_dark + (expected_bright or []))
-    if domain == "untrimmed-analysis":
-        assert details_by_frame[10].timecode == "00:00:00.417"
-        assert details_by_frame[14].timecode == "00:00:00.583"
-
-    if domain in {"base-trim", "untrimmed-analysis"}:
-        assert details_by_frame[10].frame_index == 10
-
     if domain == "base-trim":
         assert cast(FrameMetrics, selection_inputs["metrics"]).luminance == [
             10.0,
@@ -979,8 +949,8 @@ def test_select_initial_frame_plan_uses_effective_selection_domain(tmp_path: Pat
 
     output = phase_selection.select_initial_frame_plan(ctx)
 
-    assert len(output.selected_frames) == 3
-    assert all(0 <= frame < 10 for frame in output.selected_frames)
+    assert len(output.selection.frames) == 3
+    assert all(10 <= frame < 20 for frame in output.selection.frames)
 
 
 def test_select_initial_frame_plan_uses_global_selection_window(tmp_path: Path) -> None:
@@ -992,8 +962,8 @@ def test_select_initial_frame_plan_uses_global_selection_window(tmp_path: Path) 
 
     output = phase_selection.select_initial_frame_plan(ctx)
 
-    assert len(output.selected_frames) == 3
-    assert all(24 <= frame < 48 for frame in output.selected_frames)
+    assert len(output.selection.frames) == 3
+    assert all(24 <= frame < 48 for frame in output.selection.frames)
 
 
 def test_select_initial_frame_plan_fails_when_user_random_candidates_are_empty(
@@ -1028,7 +998,7 @@ def test_select_initial_frame_plan_warns_when_user_frames_are_dropped(
 
     output = phase_selection.select_initial_frame_plan(ctx)
 
-    assert 2 in output.selected_frames
+    assert 12 in output.selection.frames
     assert [warning.text for warning in output.warnings] == [
         "1 requested frame falls outside the shared range and was skipped: 0"
     ]
@@ -1044,12 +1014,9 @@ def test_select_initial_frame_plan_labels_user_and_random_frames(
 
     output = phase_selection.select_initial_frame_plan(ctx)
 
-    assert output.selection_breakdown.user == [0]
-    assert len(output.selection_breakdown.random) == 1
-    assert output.selection_breakdown.random[0] != 0
-    assert output.selection_details_by_source_frame[0].label == "User"
-    random_frame = output.selection_breakdown.random[0]
-    assert output.selection_details_by_source_frame[random_frame].label == "Random"
+    assert output.selection.user == (0,)
+    assert len(output.selection.random) == 1
+    assert output.selection.random[0] != 0
 
 
 def test_select_initial_frame_plan_refills_random_after_user_collision(tmp_path: Path) -> None:
@@ -1060,10 +1027,10 @@ def test_select_initial_frame_plan_refills_random_after_user_collision(tmp_path:
 
     output = phase_selection.select_initial_frame_plan(ctx)
 
-    assert output.selection_breakdown.user == [8]
-    assert len(output.selection_breakdown.random) == 10
-    assert 8 not in output.selection_breakdown.random
-    assert len(output.selected_frames) == 11
+    assert output.selection.user == (8,)
+    assert len(output.selection.random) == 10
+    assert 8 not in output.selection.random
+    assert len(output.selection.frames) == 11
 
 
 def test_select_initial_frame_plan_fails_when_random_request_exceeds_remaining_domain(
@@ -1134,7 +1101,6 @@ def test_resolve_run_metadata_builds_metadata_config_and_delegates(
 [tmdb]
 api_key = "test-key"
 enabled = true
-unattended = true
 timeout_seconds = 3.5
 year_tolerance = 4
 category_preference = "tv"

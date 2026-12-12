@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,9 +19,12 @@ from frame_compare.services.alignment_vsview import (
     AlignmentVSViewOutcome,
     maybe_launch_alignment_vsview,
 )
-from frame_compare.services.errors import AudioAlignmentError
+from frame_compare.services.errors import AudioAlignmentCleanupError, AudioAlignmentError
 from frame_compare.services.types import AlignmentConfig, AlignmentResult, ComparisonResolution
+from frame_compare.utils.progress_protocol import ProgressReporter
+from frame_compare.utils.subproc import SubprocessCleanupError
 from frame_compare.utils.types import AlignmentClipIdentity, AlignmentClipRequest
+from frame_compare.vsview import adapter
 from frame_compare.vsview.adapter import VSViewAvailability, VSViewAvailabilityStatus
 from frame_compare.vsview.alignment_review_contract import (
     AlignmentReviewResult,
@@ -91,6 +95,7 @@ def _call(
     *,
     config: AlignmentConfig,
     comparisons: list[AlignmentClipRequest] | None = None,
+    progress: ProgressReporter | None = None,
 ) -> AlignmentVSViewOutcome:
     reference = _clip(tmp_path / "ref.mkv")
     resolved_comparisons = comparisons or [_clip(tmp_path / "comparison.mkv", frame_count=150)]
@@ -106,9 +111,10 @@ def _call(
                 for path in paths
             },
         ),
+        current_offsets={alignment_key(reference.path, path): 3 for path in paths},
         cache_dir=tmp_path,
         config=config,
-        progress=None,
+        progress=progress,
     )
 
 
@@ -116,6 +122,7 @@ def test_audio_review_envelopes_distinguish_current_attempt_and_reused_offset() 
     reference = Path("ref")
     fresh = Path("fresh")
     reused = Path("reused")
+    video_only = Path("video_only")
     attempt = provisional_audio_attempt(frame_offset=0, chunk_count=5)
     fresh_result = AlignmentResult(
         reference.name,
@@ -130,16 +137,28 @@ def test_audio_review_envelopes_distinguish_current_attempt_and_reused_offset() 
     )
     fresh_key = alignment_key(reference, fresh)
     reused_key = alignment_key(reference, reused)
+    video_only_key = alignment_key(reference, video_only)
+    missing_audio = ComparisonResolution(
+        replace(
+            fresh_result,
+            comparison_clip=video_only.name,
+            audio_attempt=None,
+            diagnostic="no_comparison_audio_stream",
+        ),
+        "fixture",
+        "computed_this_run",
+    )
     reviews = _build_audio_review_map(
         reference=reference,
-        comparisons=[fresh, reused],
+        comparisons=[fresh, reused, video_only],
         resolutions={
             fresh_key: ComparisonResolution(fresh_result, "fixture", "computed_this_run"),
             reused_key: _cached_resolution(reference, reused),
+            video_only_key: missing_audio,
         },
     )
 
-    assert set(reviews) == {fresh_key, reused_key}
+    assert set(reviews) == {fresh_key, reused_key, video_only_key}
     current = json.loads(reviews[fresh_key])
     historical = json.loads(reviews[reused_key])
     assert (
@@ -163,6 +182,12 @@ def test_audio_review_envelopes_distinguish_current_attempt_and_reused_offset() 
     assert historical["decision_state"] is None
     assert historical["candidate_offset"] is None
     assert historical["detail_lines"] == ["Historical audio details unavailable."]
+    absent = json.loads(reviews[video_only_key])
+    assert absent["summary_lines"] == [
+        "No usable audio candidate (comparison has no audio track) — NOT APPLIED"
+    ]
+    assert absent["detail_lines"] == []
+    assert missing_audio.evidence_availability == "no_audio_attempt"
 
 
 def test_disabled_review_has_no_runtime_side_effects(
@@ -304,6 +329,36 @@ def test_failed_launch_leaves_review_summary_empty(
     assert summary.review_unresolved is True
     assert summary.review_ran is False
     assert summary.review_seconds == 0.0
+
+
+def test_vsview_tree_cleanup_failure_prevents_result_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_interactive(monkeypatch)
+    monkeypatch.setattr(adapter, "check_vsview_availability", _available)
+    monkeypatch.setattr(
+        adapter,
+        "_run_startup_probe",
+        MagicMock(return_value=subprocess.CompletedProcess([], 0, "", "")),
+    )
+    process = MagicMock()
+    process.wait.return_value = 0
+    tree = MagicMock()
+    tree.reap.side_effect = SubprocessCleanupError("could not release job")
+    monkeypatch.setattr(adapter, "spawn_owned_process", MagicMock(return_value=(process, tree)))
+    read_result = MagicMock(side_effect=AssertionError("cleanup failure must prevent result read"))
+    monkeypatch.setattr(alignment_vsview, "read_alignment_review_result", read_result)
+    progress = MagicMock(spec=ProgressReporter)
+    progress.resume.side_effect = RuntimeError("could not restart progress")
+
+    with pytest.raises(AudioAlignmentCleanupError, match="VSView process cleanup failed") as raised:
+        _call(tmp_path, config=AlignmentConfig(use_vsview=True), progress=progress)
+
+    assert raised.value.category == "cleanup_failed"
+    tree.reap.assert_called_once_with(process)
+    read_result.assert_not_called()
+    progress.suspend.assert_called_once_with()
+    progress.resume.assert_called_once_with()
 
 
 def test_disabled_launch_leaves_review_summary_empty(
@@ -486,6 +541,35 @@ def test_result_bounds_come_from_typed_request_not_sidecar(
     ) == AlignmentVSViewOutcome(
         None,
         "rejected_result",
+    )
+
+
+def test_review_rejects_offsets_with_no_overlap_after_base_trims(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_interactive(monkeypatch)
+    comparisons = [
+        replace(_clip(tmp_path / "first.mkv"), trim_start_frames=20),
+        _clip(tmp_path / "second.mkv"),
+    ]
+
+    def launch(*_args: object, **_kwargs: object):
+        session = _session(tmp_path)
+        write_alignment_review_result(
+            session,
+            AlignmentReviewResult(
+                session_id=session.session_id,
+                decisions=(
+                    ConfirmedAlignmentReviewDecision("ref:first", 90, 0),
+                    ConfirmedAlignmentReviewDecision("ref:second", 0, 90),
+                ),
+            ),
+        )
+        return session, 0.0
+
+    monkeypatch.setattr(alignment_vsview, "launch_alignment_verification_session", launch)
+    assert _call(tmp_path, config=AlignmentConfig(use_vsview=True), comparisons=comparisons) == (
+        AlignmentVSViewOutcome(None, "rejected_result")
     )
 
 

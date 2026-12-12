@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from frame_compare.orchestration import preparation
+from frame_compare.orchestration.execution_types import ExecutionState
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.vs.loader import DefaultVSLoader
 from frame_compare.vs.source_index_cache import ManagedSourceIndexCache
@@ -65,6 +66,7 @@ def test_execute_prep_probes_uncached_clips_and_persists_probe_snapshot(tmp_path
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
 
@@ -92,6 +94,7 @@ def test_execute_prep_reuses_probe_cache_with_lazy_managed_loader(
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+            ExecutionState(),
         )
     )
     constructed: list[ManagedSourceIndexCache | None] = []
@@ -114,7 +117,9 @@ def test_execute_prep_reuses_probe_cache_with_lazy_managed_loader(
 
     monkeypatch.setattr(DefaultVSLoader, "__init__", observe_init)
     deps = RunDependencies()
-    second = asyncio.run(preparation.execute_prep(make_run_request(root=tmp_path), deps))
+    second = asyncio.run(
+        preparation.execute_prep(make_run_request(root=tmp_path), deps, ExecutionState())
+    )
 
     assert second.clips[0].label == "source"
     assert second.clips[0].probe == first.clips[0].probe
@@ -161,9 +166,11 @@ def test_cold_probe_caches_facts_from_the_frozen_symlink_target(tmp_path: Path) 
 
     run = make_run_request(root=tmp_path)
     cold = asyncio.run(
-        preparation.execute_prep(run, RunDependencies(vs_loader=RetargetingVSLoader()))
+        preparation.execute_prep(
+            run, RunDependencies(vs_loader=RetargetingVSLoader()), ExecutionState()
+        )
     )
-    warm = asyncio.run(preparation.execute_prep(run, RunDependencies()))
+    warm = asyncio.run(preparation.execute_prep(run, RunDependencies(), ExecutionState()))
 
     (cold_clip,) = cold.clips
     (warm_clip,) = warm.clips
@@ -195,11 +202,19 @@ def test_execute_prep_uses_one_acquisition_and_discovers_sources_at_use(tmp_path
     inputs = acquire_run_config(root=tmp_path, load_config_fn=load)
     config_file.write_text("[runtime]\nmemory_limit_mb = 1\n")
     request = RunRequest(inputs=inputs, skip_metadata=True, skip_analysis=True)
-    prep = asyncio.run(preparation.execute_prep(request, RunDependencies(vs_loader=FakeVSLoader())))
+    prep = asyncio.run(
+        preparation.execute_prep(
+            request, RunDependencies(vs_loader=FakeVSLoader()), ExecutionState()
+        )
+    )
     assert prep.config is inputs.config
     assert prep.config.runtime.memory_limit_mb is None
     assert calls == 1
     (input_dir / "source.mkv").unlink()
     with pytest.raises(NoVideosFoundError):
-        asyncio.run(preparation.execute_prep(request, RunDependencies(vs_loader=FakeVSLoader())))
+        asyncio.run(
+            preparation.execute_prep(
+                request, RunDependencies(vs_loader=FakeVSLoader()), ExecutionState()
+            )
+        )
     assert calls == 1

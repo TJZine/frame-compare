@@ -856,6 +856,36 @@ def test_prespawn_cancellation_spawns_nothing(
     assert not failed.reference_cleanup.termination_requested
 
 
+def test_cancellation_after_reference_spawn_reaps_it_without_starting_comparison(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cancellation = threading.Event()
+    spawned: list[subprocess.Popen[bytes]] = []
+    spawn = alignment_streaming._spawn_child
+
+    def spawn_then_cancel(argv: Sequence[str]):
+        child, tree = spawn(argv)
+        spawned.append(child)
+        cancellation.set()
+        return child, tree
+
+    monkeypatch.setattr(alignment_streaming, "_spawn_child", spawn_then_cancel)
+    accumulator = _StrictAccumulator()
+    result = collect_paired_audio_chunks(
+        _child_argv(delay_seconds=10.0),
+        _child_argv(delay_seconds=10.0),
+        **_paired_kwargs(accumulator, cancellation=cancellation),
+    )
+
+    failed = _assert_failed(result, "cancelled", None)
+    (child,) = spawned
+    assert child.poll() is not None
+    assert failed.reference_cleanup.completed
+    assert failed.reference_cleanup.termination_requested
+    assert failed.comparison_cleanup.completed
+    assert not failed.comparison_cleanup.termination_requested
+
+
 def _cancel_after(cancellation: threading.Event, delay: float) -> threading.Thread:
     def wait_and_cancel() -> None:
         time.sleep(delay)

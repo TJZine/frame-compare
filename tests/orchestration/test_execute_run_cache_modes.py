@@ -33,13 +33,14 @@ from frame_compare.config.loader import load_config
 from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.config.schema import AnalysisConfig
 from frame_compare.config.schema_enums import AnalysisPerformanceMode
-from frame_compare.orchestration import phase_selection
+from frame_compare.orchestration import phase_alignment, phase_selection
 from frame_compare.orchestration.coordinator import RunDependencies, execute_run
 from frame_compare.orchestration.execution_types import PublishPhaseOutput
 from frame_compare.orchestration.types import (
     FullWindowRetryConfirmationDecision,
     FullWindowRetryConfirmationRequest,
 )
+from frame_compare.services.types import AlignmentOperationOutcome, AlignmentResult
 from frame_compare.utils.cache_errors import CacheCorruptionError
 from tests.e2e.harness import read_report_data
 from tests.run_request_support import make_run_request
@@ -62,7 +63,6 @@ def _cache_config(*, analysis: str, audio_alignment: str, screenshots: str, repo
     return f"""[paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [analysis]
 {analysis}
@@ -297,15 +297,17 @@ def test_execute_run_cache_only_requires_valid_metrics_after_prevalidation(
     assert compute_calls == []
 
 
+@pytest.mark.parametrize("alignment_enabled", [False, True])
 def test_execute_run_optional_analysis_failure_retains_initial_frame_plan(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    alignment_enabled: bool,
 ) -> None:
     create_config(
         tmp_path,
         content=_cache_config(
             analysis="user_frames = [9]\nrandom_frame_count = 1\nrandom_seed = 7\ndark_frame_count = 1",
-            audio_alignment="enable = false",
+            audio_alignment=f"enable = {str(alignment_enabled).lower()}",
             screenshots='active_rect_detection = "aspect_ratio"',
             report="enable = true\nauto_open = false",
         ),
@@ -315,6 +317,16 @@ def test_execute_run_optional_analysis_failure_retains_initial_frame_plan(
     def _fail_metrics(_request: MetricCacheRequest, **_kwargs: object) -> MetricsAcquisition:
         raise MetricsCalculationError("analysis unavailable")
 
+    async def _accept_zero(*_args: object, **_kwargs: object) -> AlignmentOperationOutcome:
+        return AlignmentOperationOutcome(
+            (
+                AlignmentResult(
+                    "a_source.mkv", "b_comp.mkv", 0, 0.0, 0.9, "cross_correlation", "computed"
+                ),
+            )
+        )
+
+    monkeypatch.setattr(phase_alignment, "align_clips_from_request", _accept_zero)
     monkeypatch.setattr(phase_selection, "calculate_metrics", _fail_metrics)
     recorded = install_fake_frame_render(monkeypatch)
     result = asyncio.run(
@@ -668,7 +680,6 @@ def test_execute_run_from_cache_only_rejects_full_frame_cache_for_active_rect_so
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [sources.overrides."source.mkv"]
 active_rect = { x = 10, y = 20, width = 300, height = 200 }

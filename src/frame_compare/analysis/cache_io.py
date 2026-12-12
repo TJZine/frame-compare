@@ -282,9 +282,6 @@ def delete_metrics_cache_entry(cache_dir: Path, fingerprint: str) -> None:
         if not path.is_file() or not path.name.endswith(fingerprint_suffix):
             continue
         path.unlink()
-        sidecar_path = path.with_suffix(".meta.json")
-        if sidecar_path.exists():
-            sidecar_path.unlink()
 
 
 def _sanitize_cache_label(value: str) -> str:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
 from unittest.mock import Mock
@@ -14,7 +15,6 @@ from structlog.testing import capture_logs
 
 from frame_compare.analysis.types import (
     SelectionBreakdown,
-    SelectionDetail,
 )
 from frame_compare.config.loader import get_default_config
 from frame_compare.orchestration import execution
@@ -34,8 +34,9 @@ from frame_compare.orchestration.execution_types import (
     ReportPhaseOutput,
     RunArtifacts,
 )
+from frame_compare.orchestration.run_result_lifecycle import record_run_result
 from frame_compare.services.errors import AudioAlignmentCleanupError
-from frame_compare.utils.post_upload_actions import PostUploadActionResult
+from frame_compare.services.run_result_record import RUN_RESULT_FILENAME, read_run_result
 from frame_compare.utils.progress import (
     LogProgressReporter,
     NullProgressReporter,
@@ -76,27 +77,19 @@ async def test_frame_plan_step_applies_selection_labels(
         comparisons=[],
     )
     state = ExecutionState(artifacts=RunArtifacts())
-    breakdown = SelectionBreakdown(user=[0], random=[66])
-    details = {
-        0: SelectionDetail(frame_index=0, label="User", source="frame_plan"),
-        66: SelectionDetail(frame_index=66, label="Random", source="frame_plan"),
-    }
-
+    breakdown = SelectionBreakdown(user=(0,), random=(66,))
     monkeypatch.setattr(
         execution,
         "select_initial_frame_plan",
         lambda *a, **kw: FramePlanPhaseOutput(
-            selected_frames=[0, 66],
-            selection_breakdown=breakdown,
-            selection_details_by_source_frame=details,
+            selection=breakdown,
         ),
     )
 
     ctx.config.audio_alignment.enable = False
     await _run_selection(ctx, state, skip_analysis=True)
-    assert list(ctx.selection.frames) == [0, 66]
+    assert ctx.selected_frames == [0, 66]
     assert ctx.selection.breakdown == breakdown
-    assert ctx.selection.details_by_source_frame == details
 
 
 async def test_analyze_retry_replaces_superseded_frame_plan_warnings(
@@ -127,14 +120,15 @@ async def test_analyze_retry_replaces_superseded_frame_plan_warnings(
     monkeypatch.setattr(
         execution,
         "select_initial_frame_plan",
-        lambda *a, **kw: FramePlanPhaseOutput(selected_frames=[20], warnings=[stale_warning]),
+        lambda *a, **kw: FramePlanPhaseOutput(
+            SelectionBreakdown(random=(20,)), warnings=[stale_warning]
+        ),
     )
     monkeypatch.setattr(
         execution,
         "run_analyze_phase",
         lambda *a, **kw: AnalyzePhaseOutput(
-            selected_frames=[4, 20],
-            selection_breakdown=SelectionBreakdown(user=[4], random=[20]),
+            selection=SelectionBreakdown(user=(4,), random=(20,)),
             metrics_cache_hit=False,
             analysis_metrics=_frame_metrics(
                 luminance=[0.5],
@@ -145,7 +139,7 @@ async def test_analyze_retry_replaces_superseded_frame_plan_warnings(
                 clips=[],
             ),
             warnings=[RunWarning("analysis", "warning", "accepted override warning")],
-            replaces_frame_plan_selection=True,
+            supersedes_frame_plan_warnings=True,
         ),
     )
 
@@ -155,114 +149,10 @@ async def test_analyze_retry_replaces_superseded_frame_plan_warnings(
     assert state.artifacts.metrics_cache_hit is False
     assert state.artifacts.metrics_cache_status == "miss"
     assert ctx.selection.analysis_metrics is not None
-    assert list(ctx.selection.frames) == [4, 20]
+    assert ctx.selected_frames == [4, 20]
     assert [warning.text for warning in state.warnings] == [
         "preflight warning",
         "accepted override warning",
-    ]
-    assert state.frame_plan_warnings == []
-
-
-async def test_publish_step_keeps_post_upload_actions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    workspace = _workspace(
-        tmp_path,
-        input_subdir="comparison_videos",
-        run_subdir=None,
-        screenshots_subdir="screenshots",
-    )
-    reference = clip_state(tmp_path / "ref.mkv", label="Reference")
-    ctx = execution_context(
-        config=get_default_config(),
-        workspace=workspace,
-        reference=reference,
-        comparisons=[],
-    )
-    state = ExecutionState(artifacts=RunArtifacts())
-    uploaded = tmp_path / "screenshots" / "reference.png"
-    shortcut = PostUploadActionResult(
-        kind="shortcut",
-        success=True,
-        path=tmp_path / "Slowpics.url",
-        message="Shortcut written.",
-    )
-    webhook = PostUploadActionResult(
-        kind="webhook",
-        success=False,
-        warning=RunWarning("sources", "warning", "webhook: delivery failed"),
-    )
-    collection_warning = RunWarning(
-        "slow.pics", "warning", "slow.pics: collection metadata differed"
-    )
-
-    monkeypatch.setattr(
-        execution,
-        "run_publish_phase",
-        lambda *a, **kw: PublishPhaseOutput(
-            slowpics_url="https://slow.pics/c/example",
-            uploaded_file_paths=(uploaded,),
-            post_upload_actions=(shortcut, webhook),
-            warnings=(collection_warning,),
-        ),
-    )
-
-    ctx.config.slowpics.auto_upload = True
-    ctx.config.slowpics.confirm_upload_after_report = False
-    ctx.config.report.enable = False
-    monkeypatch.setattr(
-        execution,
-        "run_render_phase",
-        lambda *a, **kw: RenderPhaseOutput(
-            _render_artifacts(screenshots_by_label={}, screenshot_dir=None)
-        ),
-    )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(_reject_request)) as client:
-        await _run_output(ctx, state, deps=RunDependencies(http_client=client))
-    assert state.artifacts.slowpics_url == "https://slow.pics/c/example"
-    assert state.artifacts.uploaded_slowpics_file_paths == (uploaded,)
-    assert state.artifacts.post_upload_actions == (shortcut, webhook)
-    assert state.warnings == [collection_warning, webhook.warning]
-
-
-async def test_render_step_extends_warnings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    workspace = _workspace(
-        tmp_path,
-        input_subdir="comparison_videos",
-        run_subdir=None,
-        screenshots_subdir="screenshots",
-    )
-    reference = clip_state(tmp_path / "ref.mkv", label="Reference")
-    ctx = execution_context(
-        config=get_default_config(),
-        workspace=workspace,
-        reference=reference,
-        comparisons=[],
-    )
-    state = ExecutionState(
-        artifacts=RunArtifacts(warnings=[RunWarning("sources", "warning", "pre-existing warning")])
-    )
-    render = _render_artifacts(
-        screenshots_by_label={"Reference": [tmp_path / "reference.png"]},
-        screenshot_dir=tmp_path / "screenshots",
-    )
-    render.warnings.append(
-        RunWarning(
-            "sources", "warning", "Screenshot geometry alignment skipped: using native geometry."
-        )
-    )
-
-    ctx.config.slowpics.auto_upload = False
-    ctx.config.report.enable = False
-    monkeypatch.setattr(execution, "run_render_phase", lambda *a, **kw: RenderPhaseOutput(render))
-    await _run_output(ctx, state, deps=RunDependencies())
-
-    assert state.artifacts.render is render
-    assert [warning.text for warning in state.warnings] == [
-        "pre-existing warning",
-        "Screenshot geometry alignment skipped: using native geometry.",
     ]
 
 
@@ -291,7 +181,7 @@ async def test_align_step_extends_warnings(tmp_path: Path, monkeypatch: pytest.M
         lambda *a, **kw: AlignPhaseOutput(
             reference=reference,
             comparisons=[comparison],
-            selected_frames=[0, 2, 50],
+            selection=SelectionBreakdown(user=(0, 2, 50)),
             warnings=[
                 RunWarning(
                     "alignment",
@@ -304,12 +194,14 @@ async def test_align_step_extends_warnings(tmp_path: Path, monkeypatch: pytest.M
 
     ctx.config.audio_alignment.enable = True
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     await _run_selection(ctx, state, skip_analysis=True)
     assert ctx.reference is reference
     assert ctx.comparisons == [comparison]
-    assert list(ctx.selection.frames) == [0, 2, 50]
+    assert ctx.selected_frames == [0, 2, 50]
     assert [warning.text for warning in state.warnings] == [
         "pre-existing warning",
         "align: encode_b low confidence; left unapplied and untrimmed",
@@ -333,7 +225,7 @@ async def _run_selection(
         request=make_run_request(
             root=ctx.workspace.root, config=ctx.config, skip_analysis=skip_analysis
         ),
-        prep=prep_for_context(ctx, state),
+        prep=prep_for_context(ctx),
         state=state,
         deps=RunDependencies(),
     )
@@ -348,7 +240,7 @@ async def _run_output(ctx: RunContext, state: ExecutionState, *, deps: RunDepend
             monotonic_timer=lambda: 0.0,
         ),
         request=make_run_request(root=ctx.workspace.root, config=ctx.config, skip_metadata=True),
-        prep=prep_for_context(ctx, state),
+        prep=prep_for_context(ctx),
         state=state,
         deps=deps,
     )
@@ -370,26 +262,31 @@ async def test_steps_preserve_align_boundary_and_progress_total(
     ctx.config.report.enable = True
     state = ExecutionState()
     request = make_run_request(root=tmp_path, config=ctx.config)
-    prep = prep_for_context(ctx, state)
+    prep = prep_for_context(ctx)
     starts = Mock(wraps=execution.start_phase_progress)
     monkeypatch.setattr(execution, "start_phase_progress", starts)
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(
         execution,
         "run_analyze_phase",
         lambda *a, **kw: AnalyzePhaseOutput(
-            [1],
-            SelectionBreakdown(),
-            False,
-            _frame_metrics(luminance=[0.5], motion=[0.0], frame_count=1, fps=Fraction(24)),
+            selection=SelectionBreakdown(user=(1,)),
+            metrics_cache_hit=False,
+            analysis_metrics=_frame_metrics(
+                luminance=[0.5], motion=[0.0], frame_count=1, fps=Fraction(24)
+            ),
         ),
     )
     monkeypatch.setattr(
         execution,
         "run_align_phase",
-        lambda *a, **kw: AlignPhaseOutput(ctx.reference, ctx.comparisons, [1]),
+        lambda *a, **kw: AlignPhaseOutput(
+            ctx.reference, ctx.comparisons, SelectionBreakdown(user=(1,))
+        ),
     )
     monkeypatch.setattr(
         execution,
@@ -471,12 +368,16 @@ async def test_steps_distinguish_disabled_from_runtime_skips(
     else:
         reporter = LogProgressReporter()
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(
         execution,
         "run_align_phase",
-        lambda *a, **kw: AlignPhaseOutput(ctx.reference, ctx.comparisons, [0]),
+        lambda *a, **kw: AlignPhaseOutput(
+            ctx.reference, ctx.comparisons, SelectionBreakdown(user=(0,))
+        ),
     )
     monkeypatch.setattr(
         execution,
@@ -496,7 +397,7 @@ async def test_steps_distinguish_disabled_from_runtime_skips(
         execution, "run_post_report_cleanup_phase", lambda *a, **kw: PostReportCleanupPhaseOutput()
     )
     steps = RunSteps(reporter=reporter, state=state, monotonic_timer=lambda: 0.0)
-    prep = prep_for_context(ctx, state)
+    prep = prep_for_context(ctx)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(_reject_request)) as client:
         deps = RunDependencies(http_client=client)
@@ -546,7 +447,9 @@ async def test_analyze_step_skips_when_request_disables_analysis(
     state = ExecutionState()
     analyze = Mock(side_effect=AssertionError("disabled analysis ran"))
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(execution, "run_analyze_phase", analyze)
 
@@ -570,7 +473,7 @@ async def test_align_warns_on_ordinary_error_unless_prepared_config_forces_revie
     ctx = _context(tmp_path)
     ctx.config.audio_alignment.force_interactive = force_interactive
     state = ExecutionState()
-    prep = prep_for_context(ctx, state)
+    prep = prep_for_context(ctx)
     # Step policy must use the prepared config, regardless of the effective config.
     ctx.config = ctx.config.model_copy(deep=True)
     ctx.config.audio_alignment.force_interactive = not force_interactive
@@ -585,7 +488,9 @@ async def test_align_warns_on_ordinary_error_unless_prepared_config_forces_revie
     ctx.config.slowpics.auto_upload = False
     error = RuntimeError("align failed")
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(execution, "run_align_phase", Mock(side_effect=error))
 
@@ -622,7 +527,9 @@ async def test_align_cleanup_error_is_fatal_and_still_records_warning(
     state = ExecutionState()
     error = AudioAlignmentCleanupError("could not release alignment resources")
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(execution, "run_align_phase", Mock(side_effect=error))
 
@@ -642,19 +549,21 @@ async def test_align_step_records_review_split_duration_text(
     output = AlignPhaseOutput(
         reference=ctx.reference,
         comparisons=ctx.comparisons,
-        selected_frames=[1],
+        selection=SelectionBreakdown(user=(1,)),
         success_summary="1 pair confirmed in VSView",
         review_seconds=42.5,
     )
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(execution, "run_align_phase", lambda *a, **kw: output)
     await execution.run_selection_steps(
         ctx,
         RunSteps(reporter=reporter, state=state, monotonic_timer=lambda: next(clock)),
         request=make_run_request(root=tmp_path, config=ctx.config, skip_analysis=True),
-        prep=prep_for_context(ctx, state),
+        prep=prep_for_context(ctx),
         state=state,
         deps=RunDependencies(),
     )
@@ -666,3 +575,15 @@ async def test_align_step_records_review_split_duration_text(
         duration_text="17.5 s + 42.5 s review",
     )
     assert state.vsview_review_seconds == pytest.approx(42.5)
+    state.workspace = ctx.workspace
+    run_dir = ctx.workspace.run_dir
+    assert run_dir is not None
+    run_dir.mkdir()
+    started = datetime(2026, 12, 11, tzinfo=UTC)
+    assert record_run_result(
+        state, started_at=started, completed_at=lambda: started, duration_seconds=60.0
+    )
+    assert read_run_result(run_dir / RUN_RESULT_FILENAME).phase_timings["align"] == 60.0
+    assert "vsview_review_seconds" not in (run_dir / RUN_RESULT_FILENAME).read_text(
+        encoding="utf-8"
+    )

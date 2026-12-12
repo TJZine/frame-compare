@@ -583,10 +583,15 @@ def _check_tmdb_api_key(selection: DoctorConfigSelection | None = None) -> Check
     tmdb_enabled, resolved_api_key, config_error = _resolve_tmdb_config(selection)
 
     if config_error is not None:
+        reason = config_error.get("reason")
+        hint = config_error.get("hint")
+        message = "TMDB configuration could not be loaded"
         return CheckResult(
             passed=False,
-            message="TMDB configuration could not be loaded",
-            hint=_tmdb_config_error_hint(config_error),
+            message=f"{message}. {reason}" if isinstance(reason, str) else message,
+            hint=hint
+            if isinstance(hint, str)
+            else (f"Make {config_error['config_file']} readable and valid TOML, then rerun doctor"),
             details=config_error,
         )
 
@@ -616,12 +621,6 @@ def _check_tmdb_api_key(selection: DoctorConfigSelection | None = None) -> Check
     )
 
 
-def _tmdb_config_error_hint(config_error: dict[str, JSONValue]) -> str:
-    if config_error.get("exception_type") in {"ConfigNotFoundError", "ConfigParseError"}:
-        return f"Make {config_error['config_file']} readable and valid TOML, then rerun doctor"
-    return "Fix the reported config/environment validation errors, then rerun doctor"
-
-
 def _resolve_tmdb_config(
     selection: DoctorConfigSelection,
 ) -> tuple[bool | None, str | None, dict[str, JSONValue] | None]:
@@ -647,6 +646,7 @@ def _resolve_tmdb_config(
             "exception_type": type(exc).__name__,
             "validation_errors": cast(JSONValue, exc.validation_errors),
         }
+        details.update(reason=exc.context.message, hint=exc.hint)
         return None, None, details
 
     return config.tmdb.enabled, config.tmdb.api_key, None

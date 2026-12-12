@@ -686,7 +686,7 @@ def test_windows_portable_build_runtime_validation_proves_vs_plugins(repo_root: 
     assert "placebo_tonemap_api=ok" in proof_source
     assert "apply_tonemap=ok " in proof_source
     assert "unexpectedly reduced output below 10-bit" in proof_source
-    assert "libplacebo_runtime_usable=" in proof_source
+    assert "apply_tonemap=refused reason=vulkan_runtime_unavailable" in proof_source
 
 
 def test_windows_portable_build_fails_when_runtime_smoke_leaves_a_file(
@@ -910,8 +910,6 @@ def test_windows_portable_release_build_requires_clean_exact_source(repo_root: P
     )
     assert "git -C $RepoRoot status --porcelain=v1 --untracked-files=all" in build
     assert "Portable release builds require a clean, exact source checkout." in build
-    assert "if ($ReleaseBuild -and $manifestVersion -ne 3)" in build
-    assert "Portable release builds require manifest version 3." in build
     assert 'if ($ReleaseBuild) {\n    $arguments += "--require-clean-repo"' in build
 
 
@@ -1256,9 +1254,9 @@ def test_windows_portable_manifest_schema_models_current_install_shapes(repo_roo
     assert "oneOf" in install_def
 
     variants = {variant["properties"]["type"]["const"]: variant for variant in install_def["oneOf"]}
-    assert schema["properties"]["manifest_version"] == {"type": "integer", "enum": [2, 3]}
+    assert schema["properties"]["manifest_version"] == {"type": "integer", "const": 3}
     info_schema = json.loads(_read_text_or_fail(schema_path.with_name("bundle_info.schema.json")))
-    assert info_schema["properties"]["manifest_version"] == {"type": "integer", "enum": [2, 3]}
+    assert info_schema["properties"]["manifest_version"] == {"type": "integer", "const": 3}
     assert set(variants) == {"extract", "python_wheel"}
     assert variants["extract"]["required"] == ["type", "destination"]
     assert variants["python_wheel"]["required"] == ["type"]
@@ -1705,7 +1703,7 @@ def test_windows_portable_inventory_requires_each_manifest_notice(
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell build semantics required")
 @pytest.mark.parametrize(
-    "mode", ["committed-default", "explicit-custom", "historical-v2", "mixed-checkouts"]
+    "mode", ["committed-default", "explicit-custom", "older-commit", "mixed-checkouts"]
 )
 def test_windows_portable_builder_uses_one_manifest_for_notices_and_inventory(
     tmp_path: Path, repo_root: Path, inventory_source_repo: Path, mode: str
@@ -1714,7 +1712,7 @@ def test_windows_portable_builder_uses_one_manifest_for_notices_and_inventory(
     if pwsh is None:
         pytest.skip("PowerShell 7 is required")
     custom = mode == "explicit-custom"
-    historical = mode == "historical-v2"
+    historical = mode == "older-commit"
     mixed = mode == "mixed-checkouts"
     source = inventory_source_repo
     owner = source / "tools/windows_portable"
@@ -1726,8 +1724,6 @@ def test_windows_portable_builder_uses_one_manifest_for_notices_and_inventory(
     activation = owner / "portable_activation.ps1"
     activation_bytes = (original / activation.name).read_bytes()
     if historical:
-        manifest["manifest_version"] = 2
-        manifest_path.write_bytes(json.dumps(manifest).encode())
         activation.unlink()
     committed_manifest = manifest_path.read_bytes()
     artifact = next(
@@ -1825,7 +1821,6 @@ Main
     expected_notice = newer_notice if mixed else committed_notice
     env = os.environ | {"FIXTURE_PYTHON": sys.executable, "FIXTURE_LAYOUT": str(seed)}
     if custom:
-        manifest["manifest_version"] = 2
         custom_dir = tmp_path / "custom-manifest"
         shutil.copytree(owner / "licenses", custom_dir / "licenses")
         expected_notice = b"custom manifest notice\n"
@@ -1845,8 +1840,9 @@ Main
             timeout=30,
         )
         assert release.returncode != 0
-        assert "Portable release builds require manifest version 3." in _normalized_process_output(
-            release
+        assert (
+            "Portable release builds require the selected checkout's committed "
+            "manifest.windows-x64.json." in _normalized_process_output(release)
         )
         assert not (tmp_path / "out").exists()
         assert not (tmp_path / "cache").exists()
@@ -1873,7 +1869,7 @@ Main
     out = tmp_path / "out"
     assert (out / "manifest.json").read_bytes() == expected_manifest
     bundle_info = json.loads((out / "bundle_info.json").read_bytes())
-    assert bundle_info["manifest_version"] == (2 if custom or historical else 3)
+    assert bundle_info["manifest_version"] == 3
     assert bundle_info["app_version"] == "0.1.0"
     assert (out / "licenses" / destination).read_bytes() == expected_notice
     inventory = json.loads((out / "bundle_inventory.json").read_text(encoding="utf-8"))

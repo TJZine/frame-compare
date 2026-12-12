@@ -565,7 +565,6 @@ function Set-PortableRegistration(
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 "@
       $fallback = [Text.Encoding]::UTF8.GetBytes($defaultPortableConfigToml)
     }

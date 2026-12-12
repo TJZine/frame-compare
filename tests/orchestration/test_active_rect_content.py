@@ -17,10 +17,10 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
+from frame_compare.analysis.errors import MetricsCalculationError
 from frame_compare.analysis.window import SelectionWindow
 from frame_compare.config.schema_enums import ScreenshotActiveRectDetection
 from frame_compare.orchestration.active_rect_content import (
-    ActiveRectContentDetectionError,
     ActiveRectFrameSampler,
     ContentActiveRect,
     VSActiveRectFrameSampler,
@@ -462,7 +462,7 @@ def test_auto_refinement_maps_failure_raised_during_iterator_consumption() -> No
     assert len(warnings) == 1
     assert "RuntimeError: iteration boom" in warnings[0].text
 
-    with pytest.raises(ActiveRectContentDetectionError, match="RuntimeError: iteration boom"):
+    with pytest.raises(MetricsCalculationError, match="RuntimeError: iteration boom"):
         refine_auto_content_active_rects_for_clips(
             clips=[clip],
             selection_window=SelectionWindow(start_frame=0, end_frame_exclusive=100),

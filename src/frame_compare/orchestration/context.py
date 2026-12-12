@@ -5,6 +5,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.services.alignment_evidence import (
     AlignmentStabilitySummary,
     AudioAlignmentAttempt,
@@ -14,7 +15,7 @@ from frame_compare.utils.run_warnings import RunWarning
 from frame_compare.vs.types import HDRMetadata
 
 if TYPE_CHECKING:
-    from frame_compare.analysis.types import FrameMetrics, SelectionBreakdown, SelectionDetail
+    from frame_compare.analysis.types import FrameMetrics
     from frame_compare.config.schema import ConfigSchema
     from frame_compare.orchestration.selection_domain import PreparedSelectionDomain
     from frame_compare.orchestration.types import FullWindowRetryConfirmationFn
@@ -126,11 +127,9 @@ class ClipState:
 
 @dataclass(frozen=True, slots=True)
 class SelectionSnapshot:
-    """Selected comparison frames and their source-coordinate evidence."""
+    """Selected reference-source frames and reusable metric evidence."""
 
-    frames: tuple[int, ...] = ()
-    breakdown: SelectionBreakdown | None = None
-    details_by_source_frame: dict[int, SelectionDetail] | None = None
+    breakdown: SelectionBreakdown = SelectionBreakdown()
     analysis_metrics: FrameMetrics | None = None
 
 
@@ -150,3 +149,9 @@ class RunContext:
     reusable_cache_writes: set[Literal["analysis", "alignment"]] = field(
         default_factory=set[Literal["analysis", "alignment"]]
     )
+
+    @property
+    def selected_frames(self) -> list[int]:
+        """Return comparison-frame coordinates for the current reference trim."""
+        start = self.reference.trim.trim_start_frames
+        return [frame - start for frame in self.selection.breakdown.frames]

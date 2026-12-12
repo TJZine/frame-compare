@@ -185,30 +185,6 @@ def _validate_generated_descendants(generated_root: Path) -> None:
         raise _generated_root_resolution_error(generated_root, exc) from exc
 
 
-def resolve_contained_path(
-    path_value: str | Path,
-    root: Path,
-    *,
-    field_name: str = "config_dir",
-) -> Path:
-    """Resolve a path and require its final target to remain under ``root``."""
-    resolved_root = root.resolve()
-    expanded = os.path.expandvars(str(path_value))
-    _validate_filesystem_path(expanded, field_name=field_name)
-    try:
-        candidate = Path(expanded)
-        resolved_path = (
-            candidate.resolve()
-            if candidate.is_absolute()
-            else (resolved_root / candidate).resolve()
-        )
-    except ValueError as exc:
-        raise _invalid_filesystem_path_error(expanded, field_name=field_name) from exc
-    if not resolved_path.is_relative_to(resolved_root):
-        raise PathEscapesRootError(resolved_path, resolved_root)
-    return resolved_path
-
-
 def _windows_portable_state_config_path() -> Path | None:
     """Return the installed Windows shim's sole external config destination."""
     if os.name != "nt":
@@ -245,23 +221,15 @@ def resolve_selected_config_path(
     raise PathEscapesRootError(resolved_path, resolved_root)
 
 
-def validate_and_normalize_config_paths(
-    config: ConfigSchema,
-    root: Path,
-) -> ConfigSchema:
-    """Validate contained config paths without mutating the supplied config."""
-    resolved_root = root.resolve()
-    resolve_contained_path(config.paths.config_dir, resolved_root, field_name="config_dir")
-    _resolve_generated_root(config.paths.generated_dir, resolved_root)
-    return config
+def validate_config_paths(config: ConfigSchema, root: Path) -> None:
+    """Validate the configured generated root before persisting settings."""
+    _resolve_generated_root(config.paths.generated_dir, root.resolve())
 
 
 def resolve_paths(config: ConfigSchema, root: Path) -> WorkspacePaths:
     """Resolve all workspace paths from config."""
     resolved_root = root.resolve()
-    validated_config = validate_and_normalize_config_paths(config, resolved_root)
-    paths = validated_config.paths
-    config_dir = resolve_contained_path(paths.config_dir, resolved_root, field_name="config_dir")
+    paths = config.paths
     generated_dir = _resolve_generated_root(paths.generated_dir, resolved_root)
     _validate_generated_descendants(generated_dir)
 
@@ -272,49 +240,23 @@ def resolve_paths(config: ConfigSchema, root: Path) -> WorkspacePaths:
         run_dir=None,  # Real runs reserve a child before rendering.
         screenshots_dir=generated_dir / "screenshots",
         generated_dir=generated_dir,
-        config_dir=config_dir,
-        config_file=config_dir / "config.toml",
         analysis_cache_dir=generated_dir / "cache" / "analysis",
         alignment_cache_dir=generated_dir / "cache" / "alignment",
     )
 
 
-def discover_inputs(input_dir: Path, patterns: list[str] | None = None) -> list[Path]:
+def discover_inputs(input_dir: Path) -> list[Path]:
     """Discover video files in input directory."""
-    effective_patterns = _VIDEO_PATTERNS if patterns is None else patterns
-    normalized_patterns = [pattern.lower() for pattern in effective_patterns]
-    recursive = any("/" in pattern or "**" in pattern for pattern in effective_patterns)
-
     try:
-        candidates = input_dir.rglob("*") if recursive else input_dir.iterdir()
-        videos: list[Path] = []
-        for path in candidates:
-            try:
-                if not path.is_file():
-                    continue
-                if recursive:
-                    candidate = path.relative_to(input_dir).as_posix().lower()
-                else:
-                    candidate = path.name.lower()
-                if any(fnmatch.fnmatch(candidate, pattern) for pattern in normalized_patterns):
-                    videos.append(path)
-            except OSError as exc:
-                raise InputDiscoveryError(input_dir, exc) from exc
+        videos = [
+            path
+            for path in input_dir.iterdir()
+            if any(fnmatch.fnmatch(path.name.lower(), pattern) for pattern in _VIDEO_PATTERNS)
+            and path.is_file()
+        ]
     except OSError as exc:
         raise InputDiscoveryError(input_dir, exc) from exc
 
-    # Keep basename-first ordering while making recursive basename ties independent
-    # of filesystem traversal order on both case-sensitive and insensitive hosts.
-    def input_order_key(path: Path) -> tuple[str, str, str, str]:
-        relative_path = path.relative_to(input_dir).as_posix()
-        return (
-            path.name.casefold(),
-            path.name,
-            relative_path.casefold(),
-            relative_path,
-        )
-
-    ordered = sorted(videos, key=input_order_key)
-    if not ordered:
-        raise NoVideosFoundError(input_dir.resolve(), patterns=effective_patterns)
-    return ordered
+    if not videos:
+        raise NoVideosFoundError(input_dir.resolve(), patterns=_VIDEO_PATTERNS)
+    return sorted(videos, key=lambda path: (path.name.casefold(), path.name))

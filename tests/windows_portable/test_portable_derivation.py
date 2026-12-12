@@ -15,6 +15,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+
 from tools.windows_portable import portable_bundle as bundle
 from tools.windows_portable import portable_runtime as runtime
 from tools.windows_portable.portable_archive import checked_zip
@@ -224,12 +225,9 @@ def _lock_package(name: str, version: str, pin: runtime.Pin) -> str:
     )
 
 
-@pytest.mark.parametrize(
-    ("manifest_version", "webengine_version"),
-    [(2, "6.12.0.140"), (3, "6.12.0.140"), (3, "6.12.1.140")],
-)
+@pytest.mark.parametrize("webengine_version", ["6.12.0.140", "6.12.1.140"])
 def test_portable_assembly_is_inert_and_safely_packaged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest_version: int, webengine_version: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, webengine_version: str
 ) -> None:
     if shutil.which("uv") is None:
         pytest.skip("uv is required to exercise the offline wheel install")
@@ -334,7 +332,7 @@ def test_portable_assembly_is_inert_and_safely_packaged(
             "files": [{"path": "licenses/TEST.txt", "sha256": runtime.sha(older_notice)}]
         }
     manifest_data = {
-        "manifest_version": manifest_version,
+        "manifest_version": 3,
         "bundle": {"python_version": "3.15.3"},
         "artifacts": manifest_records,
     }
@@ -373,11 +371,7 @@ def test_portable_assembly_is_inert_and_safely_packaged(
     custom_manifest = manifest.replace(
         runtime.sha(older_notice).encode(), runtime.sha(newer_notice).encode()
     )
-    newer_manifest = json.loads(custom_manifest)
-    if manifest_version == 2:
-        # The live checkout moves on to v3 while replay still takes v2 from Git.
-        newer_manifest["manifest_version"] = 3
-    live_manifest.write_text(json.dumps(newer_manifest), encoding="utf-8")
+    live_manifest.write_bytes(custom_manifest)
     assert commit("newer runtime") != selected
     custom_manifest_path = tmp_path / "custom-manifest.json"
     custom_manifest_path.write_bytes(custom_manifest)
@@ -460,12 +454,8 @@ def test_portable_assembly_is_inert_and_safely_packaged(
         for name in _QT_FFMPEG_FILES:
             relative = f"PySide6/{name}"
             projected = projection / runtime.SITE / relative
-            if manifest_version == 3:
-                assert not projected.exists()
-                assert relative not in addons_record
-            else:
-                assert projected.read_bytes() == b"excluded Qt FFmpeg file"
-                assert addons_record[relative] == original_record[relative]
+            assert not projected.exists()
+            assert relative not in addons_record
         for relative in (
             "PySide6/QtMultimedia.pyd",
             "PySide6/Qt6Multimedia.dll",
@@ -473,16 +463,10 @@ def test_portable_assembly_is_inert_and_safely_packaged(
         ):
             assert addons_record[relative] == original_record[relative]
     assert (output / "python/python315._pth").read_bytes() == runtime.embedded_search_path("315")
-    sqlite_files = {
-        "python/_sqlite3.pyd": b"optional extension",
-        "python/sqlite3.dll": b"optional native library",
-    }
+    sqlite_files = ("python/_sqlite3.pyd", "python/sqlite3.dll")
     for projection in (output, custom):
-        for name, data in sqlite_files.items():
-            if manifest_version == 3:
-                assert not (projection / name).exists()
-            else:
-                assert (projection / name).read_bytes() == data
+        for name in sqlite_files:
+            assert not (projection / name).exists()
     assert (output / "python/_ssl.pyd").read_bytes() == b"retained extension"
     assert (output / "licenses/python-LICENSE.txt").read_bytes() == b"license"
     assert (
@@ -500,19 +484,11 @@ def test_portable_assembly_is_inert_and_safely_packaged(
         )
         assert archive.read(bundle.PREFIX + "licenses/python-LICENSE.txt") == b"license"
         assert archive.read(bundle.PREFIX + "python/_ssl.pyd") == b"retained extension"
-        for name, data in sqlite_files.items():
-            member = bundle.PREFIX + name
-            if manifest_version == 3:
-                assert member not in archive.namelist()
-            else:
-                assert archive.read(member) == data
+        for name in sqlite_files:
+            assert bundle.PREFIX + name not in archive.namelist()
         pyside_prefix = bundle.PREFIX + "app/site-packages/PySide6/"
         for name in _QT_FFMPEG_FILES:
-            member = pyside_prefix + name
-            if manifest_version == 3:
-                assert member not in archive.namelist()
-            else:
-                assert archive.read(member) == b"excluded Qt FFmpeg file"
+            assert pyside_prefix + name not in archive.namelist()
         assert archive.read(pyside_prefix + "QtMultimedia.pyd") == b"retained binding"
         assert archive.read(pyside_prefix + "Qt6Multimedia.dll") == b"retained Qt library"
         assert archive.read(pyside_prefix + "plugins/multimedia/windowsmediaplugin.dll") == (
@@ -527,7 +503,7 @@ def test_portable_assembly_is_inert_and_safely_packaged(
         runtime.assemble(tmp_path / "tampered", manifest, lock, requirements, cache)
 
 
-@pytest.mark.parametrize("version", [1, "3"])
+@pytest.mark.parametrize("version", [1, 2, "3"])
 def test_invalid_manifest_version_fails_before_runtime_inputs(
     tmp_path: Path, version: int | str
 ) -> None:

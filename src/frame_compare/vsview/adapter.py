@@ -24,6 +24,7 @@ import structlog
 from frame_compare.utils.cancellation import raise_if_cancelling
 from frame_compare.utils.subproc import (
     OwnedProcessTree,
+    SubprocessCleanupError,
     SubprocessOutputLimitExceeded,
     prepare_python_child,
     run_subprocess,
@@ -189,6 +190,7 @@ class VSViewSessionRequest:
     source_indexes: dict[Path, Path] | None = None
     source_index_generated_root: Path | None = None
     scan_frame_geometry: bool = False
+    base_frames: dict[Path, range] | None = None
 
 
 def launch_alignment_verification_session(
@@ -237,7 +239,7 @@ def launch_alignment_verification_session(
         returncode, wait_seconds = _run_vsview_command(command, env=env)
     except FileNotFoundError as e:
         raise VSViewError("launcher command was not found") from e
-    except VSViewError:
+    except (SubprocessCleanupError, VSViewError):
         raise
     except Exception as e:
         raise VSViewError(f"unexpected launch error ({type(e).__name__})") from e
@@ -406,35 +408,23 @@ def _shutdown_vsview_process(
     process: subprocess.Popen[bytes],
     process_tree: OwnedProcessTree,
 ) -> None:
-    """Boundedly stop and reap the VSView tree when its wait ends.
-
-    Cleanup must not replace the timeout, cancellation, or other control-flow
-    exception that caused it. In particular, a second interruption while
-    waiting for termination is treated as a cleanup failure and followed by a
-    kill attempt; there is deliberately no ``Popen`` context manager here,
-    because its ``__exit__`` wait is unbounded.
-    """
+    """Boundedly stop the leader even if cleanup of the owned tree fails."""
     try:
         process_tree.reap(process)
-    except BaseException:
-        pass
-    else:
-        return
-
-    with suppress(BaseException):
-        process.terminate()
-
-    try:
-        process.wait(timeout=_PROCESS_SHUTDOWN_TIMEOUT_SECONDS)
-        return
-    except BaseException:
-        pass
-
-    with suppress(BaseException):
-        process.kill()
-
-    with suppress(BaseException):
-        process.wait(timeout=_PROCESS_SHUTDOWN_TIMEOUT_SECONDS)
+    except BaseException as exc:
+        with suppress(BaseException):
+            process.terminate()
+        try:
+            process.wait(timeout=_PROCESS_SHUTDOWN_TIMEOUT_SECONDS)
+        except BaseException:
+            with suppress(BaseException):
+                process.kill()
+            with suppress(BaseException):
+                process.wait(timeout=_PROCESS_SHUTDOWN_TIMEOUT_SECONDS)
+        # Waiting for the leader cannot confirm release of the owned tree.
+        if isinstance(exc, Exception) and not isinstance(exc, SubprocessCleanupError):
+            raise SubprocessCleanupError("could not reap the VSView process tree") from exc
+        raise
 
 
 def _write_vsview_session_script(request: VSViewSessionRequest) -> Path:
@@ -451,6 +441,7 @@ def _write_vsview_session_script(request: VSViewSessionRequest) -> Path:
         source_indexes=request.source_indexes,
         source_index_generated_root=request.source_index_generated_root,
         scan_frame_geometry=request.scan_frame_geometry,
+        base_frames=request.base_frames,
     )
 
 

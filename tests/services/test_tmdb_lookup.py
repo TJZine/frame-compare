@@ -76,8 +76,6 @@ async def test_tmdb_api_key_is_hidden_from_httpx_logs(caplog: pytest.LogCaptureF
                     year=2016,
                     media_type="movie",
                     original_language="en",
-                    poster_url="https://image.tmdb.org/t/p/original/poster.jpg",
-                    backdrop_url=None,
                 )
             ],
         ),
@@ -104,8 +102,6 @@ async def test_tmdb_api_key_is_hidden_from_httpx_logs(caplog: pytest.LogCaptureF
                     original_title="Severance",
                     year=2022,
                     media_type="tv",
-                    poster_url="https://image.tmdb.org/t/p/original/poster.jpg",
-                    backdrop_url="https://image.tmdb.org/t/p/original/backdrop.jpg",
                 )
             ],
         ),
@@ -265,7 +261,8 @@ def test_tmdb_lookup_direct_module_validates_api_key_shape() -> None:
 
 
 @pytest.mark.anyio
-async def test_tmdb_lookup_skips_malformed_search_result_items() -> None:
+@pytest.mark.parametrize("missing_date", [None, ""])
+async def test_tmdb_lookup_skips_malformed_search_result_items(missing_date: str | None) -> None:
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(
             lambda request: httpx.Response(
@@ -280,7 +277,7 @@ async def test_tmdb_lookup_skips_malformed_search_result_items() -> None:
                             "id": "42",
                             "name": "Valid Show",
                             "original_name": "Valid Show Original",
-                            "first_air_date": 2020,
+                            "first_air_date": missing_date,
                             "media_type": "tv",
                             "poster_path": 123,
                         },
@@ -302,8 +299,6 @@ async def test_tmdb_lookup_skips_malformed_search_result_items() -> None:
             original_title="Valid Show Original",
             year=0,
             media_type="tv",
-            poster_url=None,
-            backdrop_url=None,
         )
     ]
 
@@ -342,13 +337,12 @@ async def test_search_tmdb_cache_hit_reuses_ordered_response_across_api_keys(
                     {
                         "id": 2,
                         "title": "Second",
-                        "original_title": "Second",
                         "release_date": "2020-01-01",
                     },
                     {
                         "id": 1,
                         "title": "First",
-                        "original_title": "First",
+                        "original_title": "  ",
                         "release_date": "2019-01-01",
                     },
                 ]
@@ -367,11 +361,12 @@ async def test_search_tmdb_cache_hit_reuses_ordered_response_across_api_keys(
             ParsedMetadata(title="Ordered"),
             MetadataConfig(api_key="b" * 32),
             client,
-            cache=cache,
+            cache=TmdbCache(cache.path),
         )
 
     assert second == first
     assert [item.tmdb_id for item in second] == [2, 1]
+    assert [item.original_title for item in second] == ["", ""]
     assert request_count == 1
 
 
@@ -408,6 +403,15 @@ async def test_search_tmdb_invalid_utf8_cache_falls_back_to_network(tmp_path: Pa
         "malformed-result",
         {"id": 1.5, "title": "Float ID", "release_date": "2020-01-01"},
         {"title": "Missing ID", "release_date": "2020-01-01"},
+        {"id": "²", "title": "Unsupported ID"},
+        {"id": "9" * 5000, "title": "Oversized ID"},
+        {"id": -1, "title": "Negative ID"},
+        {"id": "0", "title": "Zero ID"},
+        {"id": 2, "title": "Invalid Year", "release_date": "²²²²-01-01"},
+        {"id": 2, "title": "Nontext Date", "release_date": 2020},
+        {"id": 2, "title": "Date With Trailing Junk", "release_date": "2020junk"},
+        {"id": 2, "title": "Year Zero", "release_date": "0000-01-01"},
+        {"id": 2, "title": "Invalid Day", "release_date": "2020-02-30"},
     ],
 )
 async def test_lookup_does_not_cache_malformed_success_response(
@@ -529,6 +533,8 @@ async def test_multi_search_can_cache_while_ignoring_person_results(tmp_path: Pa
     [
         {"media_type": "person", "name": "Missing ID"},
         {"id": 1.5, "media_type": "person", "name": "Float ID"},
+        {"id": "²", "media_type": "person", "name": "Unsupported ID"},
+        {"id": -9, "media_type": "person", "name": "Negative ID"},
         {"id": 9, "media_type": "person"},
         {"id": 9, "media_type": "person", "name": "  "},
     ],

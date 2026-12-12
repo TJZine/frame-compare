@@ -639,6 +639,44 @@ def test_shared_reuse_cache_can_load_requested_subset_from_full_source_set(
     assert subset_entries[comparison_cache_key(second)].accepted_at == "2026-06-06T12:00:00Z"
 
 
+def test_shared_reuse_cache_rejects_offsets_without_a_common_base_trim(tmp_path: Path) -> None:
+    request = _request(tmp_path)
+    second = _clip(_touch_clip(tmp_path / "comp_b.mkv", b"second"), label="Encode 2")
+    request = replace(
+        request,
+        comparisons=[replace(request.comparisons[0], trim_start_frames=20), second],
+    )
+    resolutions = [
+        _resolution(
+            request,
+            comparison_index=index,
+            result=_result(request, comparison_index=index, frame_offset=0, source="manual"),
+            provenance="interactive_confirmed_this_run",
+        )
+        for index in range(2)
+    ]
+    save_resolutions(request, resolutions)
+
+    data = _cache_data(request)
+    source_sets = data["source_sets"]
+    assert isinstance(source_sets, dict)
+    entries = source_sets[source_set_cache_key(request)]["entries"]
+    offsets = (40, -40)  # Feasible on native 100-frame clips, incompatible with the 20-frame trim.
+    for clip, offset in zip(request.comparisons, offsets, strict=True):
+        entries[comparison_cache_key(clip)]["frame_offset"] = offset
+    _persist_cache_data(request, data)
+    assert load_reusable_offset_entries(request) is None
+
+    invalid = {
+        f"ref:{clip.path.stem}": replace(
+            resolution,
+            result=replace(resolution.result, frame_offset=offset),
+        )
+        for clip, resolution, offset in zip(request.comparisons, resolutions, offsets, strict=True)
+    }
+    assert reuse_cache.prepare_reusable_source_set(request, invalid) is None
+
+
 @pytest.mark.parametrize(
     "mutate",
     [

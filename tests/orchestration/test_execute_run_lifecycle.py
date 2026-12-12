@@ -24,6 +24,7 @@ from frame_compare.orchestration.context import RunContext
 from frame_compare.orchestration.coordinator import RunDependencies, RunRequest, execute_run
 from frame_compare.orchestration.errors import MixedSourceFpsError
 from frame_compare.orchestration.execution_types import (
+    ExecutionState,
     MetadataPrefetch,
     PrepState,
     PublishPhaseOutput,
@@ -31,7 +32,7 @@ from frame_compare.orchestration.execution_types import (
     RunArtifacts,
 )
 from frame_compare.orchestration.selection_domain import PreparedSelectionDomain
-from frame_compare.orchestration.types import InterruptedRun, ReservedRunCapture, RunResult
+from frame_compare.orchestration.types import InterruptedRun, RunResult
 from frame_compare.render.errors import RenderError
 from frame_compare.services.errors import AudioAlignmentCleanupError
 from frame_compare.services.publishers import PublishResult
@@ -41,7 +42,6 @@ from frame_compare.services.types import SlowpicsCollectionMetadata, TmdbMetadat
 from frame_compare.utils.post_upload_actions import PostUploadActionResult
 from frame_compare.utils.progress import NullProgressReporter
 from frame_compare.utils.run_warnings import RunWarning
-from frame_compare.utils.types import WorkspacePaths
 from frame_compare.vs.loader import DefaultVSLoader
 from frame_compare.vs.types import SourceInfo
 from tests.render_test_support import prepared_jobs
@@ -114,58 +114,6 @@ def test_execute_run_returns_success_and_records_preflight_timing(
     assert result.phase_timings["post_report_cleanup"] >= 0.0
 
 
-def test_execute_run_returns_preflight_and_runtime_warnings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    shortcut = PostUploadActionResult(
-        kind="shortcut",
-        success=True,
-        path=tmp_path / "Slowpics.url",
-        message="Shortcut written.",
-    )
-    prep = PrepState(
-        workspace=_workspace(tmp_path, run_subdir=None),
-        config=get_default_config(),
-        input_videos=[tmp_path / "reference.mkv"],
-        clips=[clip_state(tmp_path / "reference.mkv", label="Reference")],
-        artifacts=RunArtifacts(
-            post_upload_actions=(shortcut,),
-            warnings=[RunWarning("render", "warning", "report: warned")],
-        ),
-        metadata_prefetch=MetadataPrefetch(None, False),
-        preflight_warnings=[RunWarning("sources", "warning", "preflight: warned")],
-        preflight_duration=0.0,
-        load_sources_start=_zero_monotonic_timer(),
-        selection_domain=PreparedSelectionDomain(
-            token="test-selection-domain",
-            selection_window=SelectionWindow(start_frame=0, end_frame_exclusive=100),
-            analysis_clip=None,
-        ),
-    )
-
-    async def fake_execute_prep(_request: RunRequest, _deps: RunDependencies) -> PrepState:
-        return prep
-
-    async def fake_run_steps(*_args: object, **_kwargs: object) -> None:
-        return None
-
-    monkeypatch.setattr(coordinator, "execute_prep", fake_execute_prep)
-    monkeypatch.setattr(coordinator, "run_selection_steps", fake_run_steps)
-    monkeypatch.setattr(coordinator, "run_output_steps", fake_run_steps)
-    monkeypatch.setattr(coordinator, "emit_consolidated_fps_report", lambda *a, **kw: None)
-
-    result = asyncio.run(
-        execute_run(
-            make_run_request(config=get_default_config(), root=tmp_path, quiet=True),
-            deps=RunDependencies(monotonic_timer=_zero_monotonic_timer),
-        )
-    )
-
-    assert result.success is True
-    assert result.post_upload_actions == (shortcut,)
-    assert [warning.text for warning in result.warnings] == ["preflight: warned", "report: warned"]
-
-
 def test_execute_run_propagates_collection_warning_once_through_result_summary_and_record(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -186,6 +134,7 @@ def test_execute_run_propagates_collection_warning_once_through_result_summary_a
     config.audio_alignment.enable = False
     config.report.enable = False
     config.slowpics.auto_upload = True
+    config.slowpics.delete_after_upload = True
     config.slowpics.tmdb_id = 9
     config.slowpics.tmdb_media_type = "movie"
     config.slowpics.title = "Explicit title"
@@ -195,18 +144,7 @@ def test_execute_run_propagates_collection_warning_once_through_result_summary_a
         config=config,
         input_videos=[reference_path],
         clips=[reference],
-        artifacts=RunArtifacts(
-            resolved_metadata=TmdbMetadata(
-                tmdb_id=7,
-                title="Resolved title",
-                original_title="Resolved title",
-                year=2024,
-                media_type="tv",
-            )
-        ),
         metadata_prefetch=MetadataPrefetch(None, False),
-        preflight_warnings=[],
-        preflight_duration=0.0,
         load_sources_start=_zero_monotonic_timer(),
         selection_domain=PreparedSelectionDomain(
             token="test-selection-domain",
@@ -214,21 +152,35 @@ def test_execute_run_propagates_collection_warning_once_through_result_summary_a
             analysis_clip=None,
         ),
     )
-    capture = ReservedRunCapture(
-        workspace=workspace,
-        clip_count=1,
-        preflight_duration=0.0,
-        preflight_warnings=[],
-        run_warnings=[],
-    )
     captured_collection: SlowpicsCollectionMetadata | None = None
     prepared_loader = DefaultVSLoader()
+    preflight_warnings = [
+        RunWarning("sources", "warning", "sources: FPS match used reference"),
+        RunWarning("sources", "warning", "sources: active rectangle unavailable"),
+    ]
+    render_warning = RunWarning("render", "warning", "render: diagnostic unavailable")
+    shortcut = PostUploadActionResult(
+        kind="shortcut", success=True, path=run_dir / "Slowpics.url", message="Shortcut written."
+    )
+    webhook_warning = RunWarning("slow.pics", "warning", "slow.pics webhook: delivery failed")
+    webhook = PostUploadActionResult(kind="webhook", success=False, warning=webhook_warning)
+    uploaded: tuple[Path, ...] = ()
 
-    async def fake_execute_prep(request: RunRequest, deps: RunDependencies) -> PrepState:
+    async def fake_execute_prep(
+        request: RunRequest, deps: RunDependencies, state: ExecutionState
+    ) -> PrepState:
         del request
         deps.vs_loader = prepared_loader
-        assert deps.capture_reserved_run is not None
-        deps.capture_reserved_run(capture)
+        state.workspace = workspace
+        state.clip_count = 1
+        state.artifacts.resolved_metadata = TmdbMetadata(
+            tmdb_id=7,
+            title="Resolved title",
+            original_title="Resolved title",
+            year=2024,
+            media_type="tv",
+        )
+        state.preflight_warnings.extend(preflight_warnings)
         return prep
 
     def fake_render_phase(
@@ -246,29 +198,28 @@ def test_execute_run_propagates_collection_warning_once_through_result_summary_a
             screenshot = screenshot_dir / f"{frame}.png"
             screenshot.write_bytes(b"PNG")
             screenshots.append(screenshot)
-        return RenderPhaseOutput(
-            render=_render_artifacts(
-                screenshots_by_label={"Reference": screenshots},
-                screenshot_dir=screenshot_dir,
-            )
+        render = _render_artifacts(
+            screenshots_by_label={"Reference": screenshots}, screenshot_dir=screenshot_dir
         )
+        render.warnings.append(render_warning)
+        return RenderPhaseOutput(render=render)
 
     async def fake_publish_to_slowpics(**kwargs: object) -> PublishResult:
-        nonlocal captured_collection
+        nonlocal captured_collection, uploaded
         captured_collection = cast(SlowpicsCollectionMetadata, kwargs["collection_metadata"])
         upload_plan = cast(SlowpicsUploadPlan, kwargs["upload_plan"])
-        file_paths = tuple(upload_plan.file_paths)
+        uploaded = tuple(upload_plan.file_paths)
         return PublishResult(
             url="https://slow.pics/c/explicit",
-            screenshot_count=len(file_paths),
+            screenshot_count=len(uploaded),
             upload_duration_seconds=0.0,
-            uploaded_file_paths=file_paths,
+            uploaded_file_paths=uploaded,
         )
 
     async def fake_post_upload_actions(
         *_args: object, **_kwargs: object
     ) -> tuple[PostUploadActionResult, ...]:
-        return ()
+        return shortcut, webhook
 
     def reject_unexpected_http(request: httpx.Request) -> httpx.Response:
         raise AssertionError(f"unexpected HTTP request: {request.method} {request.url}")
@@ -309,7 +260,14 @@ def test_execute_run_propagates_collection_warning_once_through_result_summary_a
         "slow.pics: explicit TMDB association differs from resolved metadata; "
         "automatic title metadata was not combined with the explicit association"
     )
-    assert [warning.text for warning in result.warnings] == [mismatch]
+    assert [warning.text for warning in result.warnings] == [
+        *(warning.text for warning in preflight_warnings),
+        render_warning.text,
+        webhook_warning.text,
+        mismatch,
+    ]
+    assert result.post_upload_actions == (shortcut, webhook)
+    assert uploaded and all(not path.exists() for path in uploaded)
     assert result.slowpics_url == "https://slow.pics/c/explicit"
     assert captured_collection is not None
     assert captured_collection.title == "Explicit title"
@@ -317,14 +275,14 @@ def test_execute_run_propagates_collection_warning_once_through_result_summary_a
 
     record = read_run_result(run_dir / "run_result.toml")
     assert record.status == "completed_with_warnings"
-    assert record.warning_count == 1
-    assert record.warning_summaries == ("A run warning was reported.",)
+    assert record.warning_count == 5
+    assert record.warning_summaries == ("A run warning was reported.",) * 5
     console = Console(record=True, color_system=None, width=120)
     from frame_compare.cli.output import print_result_summary
 
     print_result_summary(console, result=result, quiet=False, root=tmp_path)
     summary = console.export_text()
-    assert "Comparison complete · 1 warning" in summary
+    assert "Comparison complete · 5 warnings" in summary
     assert summary.count("explicit TMDB association differs") == 1
 
     json_output: list[str] = []
@@ -374,10 +332,7 @@ def test_execute_run_initializes_enabled_step_map_before_phase_failure(
         config=config,
         input_videos=[tmp_path / "reference.mkv"],
         clips=[clip_state(tmp_path / "reference.mkv", label="Reference")],
-        artifacts=RunArtifacts(),
         metadata_prefetch=MetadataPrefetch(None, False),
-        preflight_warnings=[],
-        preflight_duration=0.0,
         load_sources_start=_zero_monotonic_timer(),
         selection_domain=PreparedSelectionDomain(
             token="test-selection-domain",
@@ -393,7 +348,9 @@ def test_execute_run_initializes_enabled_step_map_before_phase_failure(
 
     phase_error = RuntimeError("phase failed")
 
-    async def _execute_prep(_request: RunRequest, _deps: RunDependencies) -> PrepState:
+    async def _execute_prep(
+        _request: RunRequest, _deps: RunDependencies, _state: ExecutionState
+    ) -> PrepState:
         return prep
 
     async def _fail_selection_steps(*_args: object, **_kwargs: object) -> None:
@@ -438,10 +395,7 @@ def test_execute_run_cleanup_delete_error_returns_warning_not_failure(
         config=config,
         input_videos=[tmp_path / "reference.mkv"],
         clips=[clip_state(tmp_path / "reference.mkv", label="Reference")],
-        artifacts=RunArtifacts(),
         metadata_prefetch=MetadataPrefetch(None, False),
-        preflight_warnings=[],
-        preflight_duration=0.0,
         load_sources_start=_zero_monotonic_timer(),
         selection_domain=PreparedSelectionDomain(
             token="test-selection-domain",
@@ -450,7 +404,9 @@ def test_execute_run_cleanup_delete_error_returns_warning_not_failure(
         ),
     )
 
-    async def fake_execute_prep(_request: RunRequest, _deps: RunDependencies) -> PrepState:
+    async def fake_execute_prep(
+        _request: RunRequest, _deps: RunDependencies, _state: ExecutionState
+    ) -> PrepState:
         return prep
 
     def fake_render_phase(*_args: object, **_kwargs: object) -> RenderPhaseOutput:
@@ -513,87 +469,6 @@ def test_execute_run_cleanup_delete_error_returns_warning_not_failure(
     ]
 
 
-def test_execute_run_webhook_action_warning_is_warning_only(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    install_fake_frame_render(monkeypatch)
-    config = get_default_config()
-    config.slowpics.auto_upload = True
-    config.slowpics.confirm_upload_after_report = False
-    config.report.enable = False
-    webhook_warning = RunWarning("slow.pics", "warning", "slow.pics webhook: delivery failed")
-    render = _render_artifacts(
-        screenshots_by_label={"Reference": [tmp_path / "screenshots" / "planned.png"]},
-        screenshot_dir=tmp_path / "screenshots",
-    )
-    prep = PrepState(
-        workspace=_workspace(tmp_path, run_subdir=None),
-        config=config,
-        input_videos=[tmp_path / "reference.mkv"],
-        clips=[clip_state(tmp_path / "reference.mkv", label="Reference")],
-        artifacts=RunArtifacts(),
-        metadata_prefetch=MetadataPrefetch(None, False),
-        preflight_warnings=[],
-        preflight_duration=0.0,
-        load_sources_start=_zero_monotonic_timer(),
-        selection_domain=PreparedSelectionDomain(
-            token="test-selection-domain",
-            selection_window=SelectionWindow(start_frame=0, end_frame_exclusive=100),
-            analysis_clip=None,
-        ),
-    )
-
-    async def fake_execute_prep(_request: RunRequest, _deps: RunDependencies) -> PrepState:
-        return prep
-
-    def fake_render_phase(*_args: object, **_kwargs: object) -> RenderPhaseOutput:
-        return RenderPhaseOutput(render=render)
-
-    async def fake_publish_phase(*_args: object, **_kwargs: object) -> PublishPhaseOutput:
-        return PublishPhaseOutput(
-            slowpics_url="https://slow.pics/c/example",
-            post_upload_actions=(
-                PostUploadActionResult(
-                    kind="webhook",
-                    success=False,
-                    warning=webhook_warning,
-                ),
-            ),
-        )
-
-    monkeypatch.setattr(coordinator, "execute_prep", fake_execute_prep)
-    monkeypatch.setattr(coordinator, "emit_consolidated_fps_report", lambda *a, **kw: None)
-    monkeypatch.setattr(
-        "frame_compare.orchestration.execution.run_render_phase",
-        fake_render_phase,
-    )
-    monkeypatch.setattr(
-        "frame_compare.orchestration.execution.run_publish_phase",
-        fake_publish_phase,
-    )
-
-    request = make_run_request(
-        config=get_default_config(),
-        root=tmp_path,
-        skip_analysis=True,
-        skip_metadata=True,
-        quiet=True,
-    )
-    deps = RunDependencies(
-        vs_loader=FakeVSLoader(),
-        monotonic_timer=_zero_monotonic_timer,
-    )
-
-    result = asyncio.run(execute_run(request, deps=deps))
-
-    assert result.success is True
-    assert result.post_upload_actions == (
-        PostUploadActionResult(kind="webhook", success=False, warning=webhook_warning),
-    )
-    assert result.warnings == [webhook_warning]
-
-
 def test_execute_run_report_warning_blocks_delete_after_upload_cleanup(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -617,10 +492,7 @@ def test_execute_run_report_warning_blocks_delete_after_upload_cleanup(
         config=config,
         input_videos=[tmp_path / "reference.mkv"],
         clips=[clip_state(tmp_path / "reference.mkv", label="Reference")],
-        artifacts=RunArtifacts(),
         metadata_prefetch=MetadataPrefetch(None, False),
-        preflight_warnings=[],
-        preflight_duration=0.0,
         load_sources_start=_zero_monotonic_timer(),
         selection_domain=PreparedSelectionDomain(
             token="test-selection-domain",
@@ -629,7 +501,9 @@ def test_execute_run_report_warning_blocks_delete_after_upload_cleanup(
         ),
     )
 
-    async def fake_execute_prep(_request: RunRequest, _deps: RunDependencies) -> PrepState:
+    async def fake_execute_prep(
+        _request: RunRequest, _deps: RunDependencies, _state: ExecutionState
+    ) -> PrepState:
         return prep
 
     def fake_render_phase(*_args: object, **_kwargs: object) -> RenderPhaseOutput:
@@ -694,7 +568,6 @@ def test_execute_run_applies_cli_overrides_before_phase_execution(
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [audio_alignment]
 enable = false
@@ -753,7 +626,6 @@ def test_execute_run_publish_skip_follows_effective_slowpics_config(
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [audio_alignment]
 enable = false
@@ -890,7 +762,6 @@ def first_sigint_lifecycle_probe(root: Path, owner: str) -> None:
     from typer.testing import CliRunner
 
     from frame_compare.cli.entry import app
-    from frame_compare.orchestration.types import ReservedRunCapture
     from frame_compare.render.batch import orchestrator as batch
     from frame_compare.render.types import EncoderSettings, RenderedFrameResult, RenderRequest
     from frame_compare.services.run_result_record import RUN_RESULT_FILENAME, read_run_result
@@ -912,26 +783,19 @@ def first_sigint_lifecycle_probe(root: Path, owner: str) -> None:
     children: list[subprocess.Popen[Any]] = []
     later: list[str] = []
 
-    async def prep(_request: RunRequest, deps: RunDependencies) -> PrepState:
-        assert deps.capture_reserved_run is not None
-        deps.capture_reserved_run(
-            ReservedRunCapture(
-                workspace=workspace,
-                clip_count=1,
-                preflight_duration=0.0,
-                preflight_warnings=[],
-                run_warnings=artifacts.warnings,
-            )
-        )
+    async def prep(
+        _request: RunRequest, _deps: RunDependencies, state: ExecutionState
+    ) -> PrepState:
+        state.workspace = workspace
+        state.clip_count = 1
+        state.artifacts = artifacts
+        state.phase_timings["preflight"] = 0.0
         return PrepState(
             workspace=workspace,
             config=config,
             input_videos=[root / "reference.mkv"],
             clips=[clip_state(root / "reference.mkv", label="Reference")],
-            artifacts=artifacts,
             metadata_prefetch=MetadataPrefetch(None, False),
-            preflight_warnings=[],
-            preflight_duration=0.0,
             load_sources_start=time.monotonic(),
             selection_domain=PreparedSelectionDomain(
                 token="test", selection_window=SelectionWindow(0, 100), analysis_clip=None
@@ -1172,25 +1036,31 @@ async def test_cancellation_at_completed_record_guard_records_only_failure(
     create_video_files(tmp_path / "comparison_videos", "source.mkv")
     client = httpx.AsyncClient()
     monkeypatch.setattr(coordinator.httpx, "AsyncClient", lambda: client)
-    real_record_completed = coordinator.record_completed_run_result
+    real_record = coordinator.record_run_result
     client_closed_at_publication: list[bool] = []
 
     def cancel_before_publication(
+        state: ExecutionState,
         *,
-        workspace: WorkspacePaths | None,
-        result: RunResult,
         started_at: datetime,
-        completed_at: datetime,
-    ) -> RunResult:
-        client_closed_at_publication.append(client.is_closed)
-        task = asyncio.current_task()
-        assert task is not None
-        task.cancel()
-        return real_record_completed(
-            workspace=workspace, result=result, started_at=started_at, completed_at=completed_at
+        completed_at: Callable[[], datetime],
+        duration_seconds: float,
+        error: BaseException | None = None,
+    ) -> bool:
+        if error is None:
+            client_closed_at_publication.append(client.is_closed)
+            task = asyncio.current_task()
+            assert task is not None
+            task.cancel()
+        return real_record(
+            state,
+            started_at=started_at,
+            completed_at=completed_at,
+            duration_seconds=duration_seconds,
+            error=error,
         )
 
-    monkeypatch.setattr(coordinator, "record_completed_run_result", cancel_before_publication)
+    monkeypatch.setattr(coordinator, "record_run_result", cancel_before_publication)
     interrupted: list[InterruptedRun] = []
     worker = asyncio.create_task(
         execute_run(
@@ -1463,10 +1333,7 @@ async def test_confirmed_upload_facts_survive_cancellation(
         config=config,
         input_videos=[source],
         clips=[clip_state(source, label="Reference")],
-        artifacts=artifacts,
         metadata_prefetch=MetadataPrefetch(None, False),
-        preflight_warnings=[],
-        preflight_duration=0.0,
         load_sources_start=0.0,
         selection_domain=PreparedSelectionDomain(
             token="test", selection_window=SelectionWindow(0, 100), analysis_clip=None
@@ -1514,17 +1381,13 @@ async def test_confirmed_upload_facts_survive_cancellation(
         image_uploads.add(image_id)
         return httpx.Response(200)
 
-    async def fake_prep(_request: RunRequest, deps: RunDependencies) -> PrepState:
-        assert deps.capture_reserved_run is not None
-        deps.capture_reserved_run(
-            ReservedRunCapture(
-                workspace=workspace,
-                clip_count=1,
-                preflight_duration=0.0,
-                preflight_warnings=[],
-                run_warnings=artifacts.warnings,
-            )
-        )
+    async def fake_prep(
+        _request: RunRequest, _deps: RunDependencies, state: ExecutionState
+    ) -> PrepState:
+        state.workspace = workspace
+        state.clip_count = 1
+        state.artifacts = artifacts
+        state.phase_timings["preflight"] = 0.0
         return prep
 
     def fake_render(_ctx: RunContext, *, frames: list[int], vs_loader: object) -> RenderPhaseOutput:
@@ -1683,9 +1546,9 @@ async def test_confirmed_upload_facts_survive_cancellation(
     assert record.status == (
         "failed" if cancelled else "completed_with_warnings" if not confirmed else "completed"
     )
-    assert record.slowpics_outcome == ("uploaded" if confirmed else "not_uploaded")
-    assert record.slowpics_url == (known_url if confirmed else None)
-    assert artifacts.slowpics_url == record.slowpics_url
+    assert record.slowpics.outcome == ("uploaded" if confirmed else "not_uploaded")
+    assert record.slowpics.url == (known_url if confirmed else None)
+    assert artifacts.slowpics_url == record.slowpics.url
     assert artifacts.uploaded_slowpics_file_paths == uploaded_paths
     assert bool(artifacts.post_upload_actions) == (outcome == "success")
     assert bool(cleanup_started) == (not cancelled)

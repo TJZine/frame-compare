@@ -12,6 +12,8 @@ import pytest
 from frame_compare.vsview.alignment_review_contract import (
     ALIGNMENT_REVIEW_METADATA_ALIGNMENT_KEY,
     ALIGNMENT_REVIEW_METADATA_AUDIO_REVIEW_KEY,
+    ALIGNMENT_REVIEW_METADATA_BASE_START_KEY,
+    ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY,
     ALIGNMENT_REVIEW_METADATA_NAME_KEY,
     ALIGNMENT_REVIEW_METADATA_ORDINAL_KEY,
     ALIGNMENT_REVIEW_METADATA_ROLE_KEY,
@@ -49,6 +51,8 @@ def _reference_output(
             ALIGNMENT_REVIEW_METADATA_SESSION_ID_KEY: session_id,
             ALIGNMENT_REVIEW_METADATA_ROLE_KEY: "reference",
             ALIGNMENT_REVIEW_METADATA_NAME_KEY: "Reference",
+            ALIGNMENT_REVIEW_METADATA_BASE_START_KEY: 0,
+            ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY: frame_count,
         },
     )
 
@@ -73,6 +77,8 @@ def _comparison_output(
             ALIGNMENT_REVIEW_METADATA_ORDINAL_KEY: ordinal,
             ALIGNMENT_REVIEW_METADATA_ROLE_KEY: "comparison",
             ALIGNMENT_REVIEW_METADATA_NAME_KEY: f"Comparison {ordinal}",
+            ALIGNMENT_REVIEW_METADATA_BASE_START_KEY: 0,
+            ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY: frame_count,
             ALIGNMENT_REVIEW_METADATA_AUDIO_REVIEW_KEY: (
                 _audio_review(authority_offset) if audio_review is None else audio_review
             ),
@@ -129,7 +135,7 @@ def test_workspace_metadata_rejects_invalid_packing_overrides(
         parse_alignment_review_workspace_metadata(candidates)
 
 
-@pytest.mark.parametrize("old_version", [1])
+@pytest.mark.parametrize("old_version", [1, ALIGNMENT_REVIEW_METADATA_VERSION - 1])
 def test_workspace_metadata_rejects_old_or_unknown_versions_with_regeneration(
     old_version: int,
 ) -> None:
@@ -146,7 +152,7 @@ def test_workspace_metadata_rejects_old_or_unknown_versions_with_regeneration(
 
     with pytest.raises(
         AlignmentReviewContractError,
-        match=rf"newly generated session.*metadata v{old_version}.*requires v6",
+        match=rf"newly generated session.*metadata v{old_version}.*requires v{ALIGNMENT_REVIEW_METADATA_VERSION}",
     ):
         parse_alignment_review_workspace_metadata((_reference_output(0), old_comparison))
 

@@ -4,7 +4,9 @@ import os
 import subprocess
 import sys
 import textwrap
+from fractions import Fraction
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -22,10 +24,7 @@ if hasattr(vs, "_mock_methods"):
         pytest.fail("Real VapourSynth required for native proof; module is mocked", pytrace=False)
     pytest.skip("VapourSynth is mocked, skipping integration test", allow_module_level=True)
 
-from frame_compare.vs import (
-    detect_plugins,
-    is_vapoursynth_available,
-)
+from frame_compare.vs import detect_plugins
 from frame_compare.vs.env import ensure_vs_environment
 from frame_compare.vs.loader import DefaultVSLoader
 
@@ -99,75 +98,75 @@ def _require_native_libplacebo_still_runtime() -> None:
 
 
 @pytest.mark.vs_required
-def test_vs_integration_smoke():
-    """Real VapourSynth test (not mocked)."""
-    if not is_vapoursynth_available():
-        pytest.skip("VapourSynth not available")
+def test_native_screenshots_without_libplacebo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PIL import Image
 
-    result = _run_vs_script(
-        """
-        import vapoursynth as vs
-
-        from frame_compare.vs import TonemapSettings, ensure_vs_environment, apply_tonemap
-
-        core = ensure_vs_environment()
-        clip = core.std.BlankClip(width=16, height=16, format=vs.RGBS, length=1)
-        out = apply_tonemap(clip, TonemapSettings(enabled=True), hdr_metadata=None)
-        assert out.applied is not None
-        out = out.clip
-        frame = out.get_frame(0)
-
-        assert out.width == 16
-        assert out.height == 16
-        assert out.format.id == vs.RGBS
-        assert frame.width == 16
-        assert frame.height == 16
-        print("OK")
-        """
+    from frame_compare.config.schema import ConfigSchema, OverlayMode
+    from frame_compare.render.batch.orchestrator import render_screenshots_from_batch_detailed
+    from frame_compare.render.types import (
+        BatchRenderOptions,
+        ScreenshotBatchRequest,
+        SelectedScreenshot,
     )
-    _assert_vs_process_ok(result)
+    from frame_compare.utils.media_facts import ActivePictureFacts, SourceSignalFacts
+    from frame_compare.vs.errors import LibplaceboUnavailableError
+    from frame_compare.vs.types import SourceInfo
+
+    core = ensure_vs_environment()
+    clip = core.std.BlankClip(width=16, height=16, format=vs.RGB48, length=1, color=[32768] * 3)
+    hdr = clip.std.SetFrameProps(_Matrix=0, _Range=1, _Transfer=16, _Primaries=9)
+    sdr = clip.std.SetFrameProps(_Matrix=0, _Range=1, _Transfer=13, _Primaries=1)
+
+    def source(node: vs.VideoNode, *, is_hdr: bool) -> SourceInfo:
+        return SourceInfo(
+            node, node.width, node.height, 1, Fraction(24), node.format, {}, is_hdr, None
+        )
+
+    sources = {Path("sdr"): source(sdr, is_hdr=False), Path("hdr"): source(hdr, is_hdr=True)}
+    loader = Mock(spec=DefaultVSLoader)
+    loader.load.side_effect = sources.__getitem__
+    monkeypatch.setattr("frame_compare.vs.env.detect_plugins", lambda _core: {"libplacebo": False})
+    config = ConfigSchema.model_validate({"screenshots": {"vs_writer": "pillow"}})
+    options = BatchRenderOptions(overlay_mode=OverlayMode.NONE, vs_loader=loader)
+
+    def request(name: str) -> ScreenshotBatchRequest:
+        return ScreenshotBatchRequest(
+            clip_path=Path(name),
+            label=name,
+            frames=(SelectedScreenshot(0, 0, None),),
+            size_bytes=1,
+            source_resolution=(16, 16),
+            signal=SourceSignalFacts(is_hdr=name == "hdr"),
+            active_picture=ActivePictureFacts(0, 0, 16, 16, "full_frame", True),
+        )
+
+    with pytest.raises(LibplaceboUnavailableError, match="libplacebo.*missing"):
+        render_screenshots_from_batch_detailed(
+            [request("sdr"), request("hdr")], tmp_path, config, options
+        )
+    assert not list(tmp_path.glob("*.png"))
+
+    render_screenshots_from_batch_detailed([request("sdr")], tmp_path, config, options)
+    (screenshot,) = tmp_path.glob("*.png")
+    with Image.open(screenshot) as png:
+        assert png.size == (16, 16)
+        assert png.mode == "RGB"
 
 
 @pytest.mark.vs_required
 def test_libplacebo_tonemap_succeeds_in_docker():
-    """Exercise tonemap in Docker; require libplacebo only when configured.
-
-    By default, Docker Desktop environments (macOS/Windows) may not have a usable
-    Vulkan device. In that case, `apply_libplacebo` may return None and
-    `apply_tonemap` must fall back without raising.
-
-    Set `FRAME_COMPARE_REQUIRE_LIBPLACEBO=1` to require libplacebo to succeed.
-    Local PyPI VapourSynth installs without bundled plugins skip this Docker
-    runtime proof unless the require flag is set.
-    """
-    require_libplacebo = os.environ.get("FRAME_COMPARE_REQUIRE_LIBPLACEBO") == "1"
-    if not require_libplacebo and not bool(detect_plugins(vs.core).get("libplacebo")):
-        pytest.skip(
-            "libplacebo plugin unavailable in this local VapourSynth runtime; "
-            "Docker gate treats this as a required runtime proof"
-        )
+    """Decode a frame produced by the application's libplacebo tonemap."""
+    _require_native_libplacebo_still_runtime()
 
     result = _run_vs_script(
         """
-        import os
-
         import vapoursynth as vs
 
         from frame_compare.vs import HDRMetadata, TonemapSettings, apply_tonemap
-        from frame_compare.vs.env import detect_plugins
-        from frame_compare.vs.tonemap_libplacebo import apply_libplacebo
-        from frame_compare.vs.types import TonemapResult, LibplaceboTonemap
 
         core = vs.core
-        require_libplacebo = os.environ.get("FRAME_COMPARE_REQUIRE_LIBPLACEBO") == "1"
-
-        libplacebo_available = bool(detect_plugins(core).get("libplacebo"))
-        if require_libplacebo:
-            assert libplacebo_available, (
-                "FRAME_COMPARE_REQUIRE_LIBPLACEBO=1 but libplacebo is unavailable"
-            )
-        else:
-            assert libplacebo_available, "libplacebo plugin missing in Docker image (unexpected)"
 
         clip = core.std.BlankClip(
             width=16,
@@ -190,15 +189,6 @@ def test_libplacebo_tonemap_succeeds_in_docker():
             transfer=16,
             matrix=9,
         )
-
-        if require_libplacebo:
-            libplacebo_out = apply_libplacebo(clip, settings, core, hdr_metadata)
-            assert isinstance(libplacebo_out, TonemapResult), (
-                "apply_libplacebo returned None while FRAME_COMPARE_REQUIRE_LIBPLACEBO=1; "
-                "Vulkan/libplacebo backend is not usable in this environment."
-            )
-            assert isinstance(libplacebo_out.applied.transform, LibplaceboTonemap)
-            _ = libplacebo_out.clip.get_frame(0)
 
         out = apply_tonemap(clip, settings, hdr_metadata)
         assert out.applied is not None
@@ -278,7 +268,7 @@ def test_native_srgb_encoding_patches_and_png(tmp_path: Path) -> None:
 
 @pytest.mark.vs_required
 def test_native_tonemap_rejects_limited_rgb_before_backend() -> None:
-    """Both backends reject native limited-range RGB before conversion or execution."""
+    """Reject native limited-range RGB before conversion or execution."""
     result = _run_vs_script(
         """
         import vapoursynth as vs
@@ -286,37 +276,15 @@ def test_native_tonemap_rejects_limited_rgb_before_backend() -> None:
         from frame_compare.vs.env import ensure_vs_environment
         from frame_compare.vs.errors import TonemapError
         from frame_compare.vs.tonemap_conversion import resolve_hdr_tonemap_inputs
-        from frame_compare.vs.tonemap_fallback import fallback_tonemap
         from frame_compare.vs.tonemap_libplacebo import convert_for_libplacebo
-        from frame_compare.vs.types import TonemapFallbackCause, TonemapSettings
 
         core = ensure_vs_environment()
-        rgb48 = core.std.BlankClip(width=8, height=8, format=vs.RGB48, length=1).std.SetFrameProps(
-            _Range=0, _Matrix=0, _Transfer=16, _Primaries=9
-        )
-        rgbs = core.std.BlankClip(width=8, height=8, format=vs.RGBS, length=1).std.SetFrameProps(
-            _Range=0, _Matrix=0, _Transfer=16, _Primaries=9
-        )
-        assert int(rgb48.get_frame(0).props["_Range"]) == 0
-        assert int(rgbs.get_frame(0).props["_Range"]) == 0
-        rgb48_inputs = resolve_hdr_tonemap_inputs(rgb48, None)
-
-        checks = [
-            lambda: convert_for_libplacebo(rgb48, rgb48_inputs),
-            lambda: fallback_tonemap(
-                rgb48,
-                TonemapSettings(),
-                cause=TonemapFallbackCause.PLUGIN_UNAVAILABLE,
-            ),
-            lambda: fallback_tonemap(
-                rgbs,
-                TonemapSettings(),
-                cause=TonemapFallbackCause.PLUGIN_UNAVAILABLE,
-            ),
-        ]
-        for check in checks:
+        for fmt in (vs.RGB48, vs.RGBS):
+            clip = core.std.BlankClip(width=8, height=8, format=fmt, length=1)
+            clip = clip.std.SetFrameProps(_Range=0, _Matrix=0, _Transfer=16, _Primaries=9)
+            assert int(clip.get_frame(0).props["_Range"]) == 0
             try:
-                check()
+                convert_for_libplacebo(clip, resolve_hdr_tonemap_inputs(clip, None))
             except TonemapError as error:
                 assert "Limited-range RGB" in str(error)
             else:

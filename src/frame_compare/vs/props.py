@@ -171,20 +171,6 @@ def detect_hdr(
     )
 
 
-def hdr_signal_is_unspecified(frame_props: Mapping[str, object]) -> bool:
-    """Return whether probing can affect HDR classification or complete HDR metadata."""
-    transfer = _specified_color_signal(frame_props, "_Transfer")
-    primaries = _specified_color_signal(frame_props, "_Primaries")
-
-    if transfer is None:
-        return primaries is None or primaries == 9
-    if primaries is None:
-        return transfer in {16, 18}
-
-    is_hdr = transfer in {16, 18} and primaries == 9
-    return is_hdr and _specified_color_signal(frame_props, "_Matrix") is None
-
-
 def _specified_color_signal(frame_props: Mapping[str, object], key: str) -> int | None:
     value = get_optional_int_prop(frame_props, key)
     if value is None or value == _UNSPECIFIED_COLOR_PROP:

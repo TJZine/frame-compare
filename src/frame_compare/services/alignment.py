@@ -431,17 +431,33 @@ def _plan_audio_pair(
     reference_probe = (
         reference_probe_loader()
         if reference_probe_loader is not None
-        else alignment_audio.probe_streams(reference)
+        else alignment_audio.probe_streams(reference, cancellation=cancellation)
     )
-    comparison_probe = alignment_audio.probe_streams(comparison)
-    reference_selection, comparison_selection = alignment_audio.select_audio_pair(
-        reference_probe,
-        comparison_probe,
-        reference_path=reference,
-        comparison_path=comparison,
-        reference_override=reference_request.selected_audio_stream,
-        comparison_override=comparison_request.selected_audio_stream,
-    )
+    comparison_probe = alignment_audio.probe_streams(comparison, cancellation=cancellation)
+    try:
+        reference_selection, comparison_selection = alignment_audio.select_audio_pair(
+            reference_probe,
+            comparison_probe,
+            reference_path=reference,
+            comparison_path=comparison,
+            reference_override=reference_request.selected_audio_stream,
+            comparison_override=comparison_request.selected_audio_stream,
+        )
+    except alignment_audio.NoAudioStreamsError:
+        return _rejected_result(
+            reference=reference,
+            comparison=comparison,
+            cache_settings=cache_settings,
+            reason=(
+                "no_reference_audio_stream"
+                if not reference_probe.audio
+                else "no_comparison_audio_stream"
+            ),
+            reference_request=reference_request,
+            comparison_request=comparison_request,
+            comparison_ordinal=comparison_ordinal,
+            fps_reference=fps_reference,
+        )
     reference_selection = replace(
         reference_selection,
         stream=alignment_audio.measure_selected_audio_duration(
@@ -760,7 +776,9 @@ def _compute_requested_alignments(
     def load_reference_probe() -> alignment_audio.ProbedStreams:
         nonlocal selected_reference_probe
         if selected_reference_probe is None:
-            selected_reference_probe = alignment_audio.probe_streams(reference.path)
+            selected_reference_probe = alignment_audio.probe_streams(
+                reference.path, cancellation=cancellation
+            )
         return selected_reference_probe
 
     for fallback_ordinal, comp in enumerate(requested_comparisons, start=1):
@@ -1053,7 +1071,6 @@ async def align_clips_from_request(
     )
     resolutions, completed_confirmed_reuse = apply_shared_reuse(
         request=request,
-        unresolved_comparisons=request.comparisons,
         cache_results=config.cache_results,
         progress=progress,
         no_color=config.no_color,
@@ -1143,6 +1160,7 @@ async def align_clips_from_request(
         reference=request.reference,
         comparisons=request.comparisons,
         audio_review_by_key=audio_review_by_key,
+        current_offsets={key: item.result.frame_offset for key, item in resolutions.items()},
         cache_dir=request.generated_dir,
         config=config,
         progress=progress,

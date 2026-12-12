@@ -786,7 +786,11 @@ def test_doctor_selected_config_matches_run_and_keeps_config_failures_in_check(
         assert details["exception_type"] == error_type.__name__
         assert details["config_file"] == str(selected)
 
-        if kind != "invalid-setting":
+        if kind == "invalid-setting":
+            human = runner.invoke(app, ["doctor", "--root", str(root), "--config", selected.name])
+            assert human.exit_code == 0
+            assert "tmdb.enabled" in human.stdout
+        else:
             hint = f"Make {selected} readable and valid TOML, then rerun doctor"
             assert entry["install_hint"] == hint
             human = runner.invoke(
@@ -840,15 +844,15 @@ def test_doctor_absent_selected_default_never_reads_another_workspace_config(
     result = runner.invoke(app, ["doctor", "--root", str(selected_root), "--json"])
     assert result.exit_code == 0
     entry = _doctor_check_entry(json.loads(result.stdout), "tmdb_api_key")
-    assert entry["message"] == (
-        "TMDB API key not configured"
-        if env_enabled is None
-        else "TMDB metadata lookup disabled"
-        if env_enabled == "false"
-        else "TMDB configuration could not be loaded"
-    )
     if env_enabled == "bad":
+        assert "tmdb.enabled" in str(entry["message"])
         details = entry["details"]
         assert isinstance(details, dict)
         assert details["exception_type"] == "ConfigValidationError"
         assert details["config_file"] == str(selected_root / "config/config.toml")
+    else:
+        assert entry["message"] == (
+            "TMDB API key not configured"
+            if env_enabled is None
+            else "TMDB metadata lookup disabled"
+        )

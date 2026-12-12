@@ -954,9 +954,8 @@ def _review_video_vote(
 def build_audio_review_presentation(attempt: AudioAlignmentAttempt) -> AudioReviewPresentation:
     """Build the shared P4/P4a presentation policy for one audio attempt."""
     video = attempt.video_check
-    suggested = video.confirmed_offset
-    if suggested is None and attempt.decision.candidate is not None:
-        suggested = attempt.decision.candidate.frame_offset
+    candidate = attempt.decision.candidate
+    suggested = candidate.frame_offset if candidate is not None else None
     reasons = tuple(
         dict.fromkeys(attempt.decision.failed_gates or (attempt.decision.primary_reason,))
     )

@@ -8,6 +8,7 @@ import pytest
 
 from frame_compare.analysis.errors import SelectionError, SelectionFailureKind
 from frame_compare.analysis.selection import select_frames
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.analysis.window import (
     ClipWindowInput,
     SelectionWindow,
@@ -69,13 +70,6 @@ from tests.orchestration.phase_task_helpers import _clip, _context, _frame_metri
             0,
         ),
         (
-            "reselect",
-            SelectionFailureKind.INSUFFICIENT_ALIGNED_CANDIDATES,
-            "insufficient generated candidates after alignment",
-            100,
-            99,
-        ),
-        (
             "align-capacity",
             SelectionFailureKind.INSUFFICIENT_ALIGNED_CANDIDATES,
             "insufficient generated candidates after alignment",
@@ -103,7 +97,7 @@ def test_real_producers_classify_without_changing_public_payload(
     metrics = _frame_metrics(
         luminance=[0.1] * 100, motion=[0.0] * 100, frame_count=100, fps=Fraction(24)
     )
-    if case in {"metric-candidates", "reselect", "align-capacity"}:
+    if case in {"metric-candidates", "align-capacity"}:
         ctx.reference = _clip(ctx.reference.path, label="Reference", num_frames=99)
         metrics = _frame_metrics(
             luminance=[0.1] * 99, motion=[0.0] * 99, frame_count=99, fps=Fraction(24)
@@ -145,26 +139,22 @@ def test_real_producers_classify_without_changing_public_payload(
                 selection_window=SelectionWindow(0, 0),
                 config=ctx.config.analysis,
             )
-        elif case == "reselect":
-            phase_alignment._reselect_frames_for_trimmed_overlap(
-                metrics=metrics,
-                reference=ctx.reference,
-                comparisons=[],
-                selection_source_window=None,
-                config=AnalysisConfig(random_frame_count=100),
-                accepted_user_source_frames=set(),
-            )
         else:
-            phase_alignment._normalize_selected_frames_for_trimmed_domain(
-                selected_frames=[0],
-                user_source_frames=set(),
-                reference=ctx.reference,
-                comparisons=[],
-                selection_source_window=None,
-                generated_requested_count=requested,
-                seed=7,
-                require_full_generated_selection=case == "align-retry",
+            ctx.selection = replace(
+                ctx.selection, breakdown=SelectionBreakdown(random=tuple(range(requested)))
             )
+            if case == "align-retry":
+                from frame_compare.orchestration.full_window_retry import FullWindowRetryOverride
+
+                ctx.selection_domain = replace(
+                    ctx.selection_domain,
+                    full_window_retry_override=FullWindowRetryOverride(
+                        ignore_lead_seconds=1.0,
+                        ignore_trail_seconds=0.0,
+                    ),
+                )
+            shared = range(99) if case == "align-capacity" else range(1, 3)
+            phase_alignment._select_in_aligned_range(ctx, shared)
     assert caught.value.kind is kind
     assert caught.value.context.to_dict() == {
         "code": "FC-4012",

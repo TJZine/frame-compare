@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     )
     from frame_compare.vs.loader import DefaultVSLoader, VSLoader
     from frame_compare.vs.props import detect_hdr
-    from frame_compare.vs.source import LWLibavSourceOptions, apply_trim, load_source
+    from frame_compare.vs.source import load_source
     from frame_compare.vs.tonemap import apply_tonemap, get_preset_settings
     from frame_compare.vs.types import (
         AppliedTonemap,
@@ -33,8 +33,6 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "DefaultVSLoader": ("frame_compare.vs.loader", "DefaultVSLoader"),
     "VSLoader": ("frame_compare.vs.loader", "VSLoader"),
     "detect_hdr": ("frame_compare.vs.props", "detect_hdr"),
-    "LWLibavSourceOptions": ("frame_compare.vs.source", "LWLibavSourceOptions"),
-    "apply_trim": ("frame_compare.vs.source", "apply_trim"),
     "load_source": ("frame_compare.vs.source", "load_source"),
     "apply_tonemap": ("frame_compare.vs.tonemap", "apply_tonemap"),
     "get_preset_settings": ("frame_compare.vs.tonemap", "get_preset_settings"),
@@ -53,13 +51,11 @@ __all__ = [
     "TonemapSettings",
     "AppliedTonemap",
     "TonemapResult",
-    "LWLibavSourceOptions",
     "is_vapoursynth_available",
     "ensure_vs_environment",
     "detect_plugins",
     "require_plugin",
     "load_source",
-    "apply_trim",
     "detect_hdr",
     "apply_tonemap",
     "get_preset_settings",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -10,10 +11,12 @@ from typing import TYPE_CHECKING, Literal
 import structlog
 
 from frame_compare.services.alignment_keys import alignment_key
-from frame_compare.services.errors import AudioAlignmentError
+from frame_compare.services.errors import AudioAlignmentCleanupError, AudioAlignmentError
 from frame_compare.services.types import AlignmentConfig, AlignmentReviewSummary
+from frame_compare.utils.alignment_math import aligned_frame_ranges
 from frame_compare.utils.cancellation import raise_if_cancelling
 from frame_compare.utils.progress_protocol import ProgressReporter
+from frame_compare.utils.subproc_errors import SubprocessCleanupError
 from frame_compare.utils.terminal import stream_is_tty
 from frame_compare.utils.terminal_sections import take_run_block_separator
 from frame_compare.utils.types import AlignmentClipRequest
@@ -291,6 +294,7 @@ def maybe_launch_alignment_vsview(
     reference: AlignmentClipRequest,
     comparisons: list[AlignmentClipRequest],
     audio_review_by_key: dict[str, str],
+    current_offsets: Mapping[str, int | None],
     cache_dir: Path,
     config: AlignmentConfig,
     progress: ProgressReporter | None,
@@ -365,6 +369,7 @@ def maybe_launch_alignment_vsview(
                 ),
                 memory_limit_mb=config.memory_limit_mb,
                 preview_tonemap=config.preview_tonemap,
+                base_frames={clip.path: clip.base_frames for clip in (reference, *comparisons)},
                 frame_props_by_stem=frame_props_by_stem,
                 presentation_names_by_stem={
                     reference_path.stem: reference.presentation_name or reference_path.stem,
@@ -404,12 +409,26 @@ def maybe_launch_alignment_vsview(
                 session,
                 _expected_comparisons(reference, comparisons),
             )
+            confirmed_offsets = _confirmed_offsets(result)
+            if (
+                aligned_frame_ranges(
+                    reference.base_frames,
+                    [comparison.base_frames for comparison in comparisons],
+                    [
+                        confirmed_offsets.get(key, current_offsets.get(key))
+                        for key in (decision.comparison_key for decision in result.decisions)
+                    ],
+                )
+                is None
+            ):
+                raise AlignmentReviewContractError(
+                    "no overlapping frames for the returned offsets within the source trims"
+                )
         except AlignmentReviewContractError as exc:
             _handle_invalid_result(exc, config=config, tty_status=tty_status)
             return AlignmentVSViewOutcome(None, "rejected_result", review_seconds=review_seconds)
 
         raise_if_cancelling()
-        confirmed_offsets = _confirmed_offsets(result)
         kept_count = len(result.decisions) - len(confirmed_offsets)
         return AlignmentVSViewOutcome(
             confirmed_offsets,
@@ -418,6 +437,13 @@ def maybe_launch_alignment_vsview(
             review_seconds=review_seconds,
             comparisons_kept=kept_count,
         )
+    except SubprocessCleanupError as exc:
+        raise AudioAlignmentCleanupError(
+            "VSView process cleanup failed",
+            category="cleanup_failed",
+            stage="vsview",
+            hint="Close any remaining VSView processes before retrying",
+        ) from exc
     except VSViewError as exc:
         if config.force_interactive:
             raise
@@ -429,5 +455,14 @@ def maybe_launch_alignment_vsview(
         )
     finally:
         if progress_suspended and progress is not None:
-            progress.resume()
+            error = sys.exception()
+            try:
+                progress.resume()
+            except BaseException as resume_error:
+                # Restoring the display must not hide a failed process cleanup.
+                if error is None or (
+                    not isinstance(error, AudioAlignmentCleanupError)
+                    and not isinstance(resume_error, Exception)
+                ):
+                    raise
     return AlignmentVSViewOutcome(None, "no_result", review_seconds=review_seconds)

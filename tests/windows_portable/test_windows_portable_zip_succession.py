@@ -104,7 +104,6 @@ def _seed(bundle: Path, external_root: Path | None) -> None:
     config.write_text(
         "[paths]\n"
         'input_dir = "comparison_videos"\n'
-        'config_dir = "config"\n'
         f"generated_dir = {json.dumps(generated_setting, ensure_ascii=False)}\n"
         "\n[report]\n"
         "enable = true\n",

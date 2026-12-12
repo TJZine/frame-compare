@@ -6,11 +6,11 @@ import os
 import re
 import tomllib
 from asyncio import CancelledError
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from stat import FILE_ATTRIBUTE_REPARSE_POINT, S_ISDIR, S_ISREG
-from typing import Annotated, Literal, NotRequired, Self, TypedDict
+from typing import Annotated, Literal, Self
 
 import tomli_w
 from pydantic import (
@@ -20,6 +20,7 @@ from pydantic import (
     Field,
     StrictFloat,
     StrictInt,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -29,11 +30,8 @@ from frame_compare.services.errors import HistoryAccessError, HistoryOpenError
 from frame_compare.services.slowpics_url import require_comparison_url
 from frame_compare.utils.atomic_write import write_text_atomic
 from frame_compare.utils.cancellation import raise_if_cancelling
-from frame_compare.utils.run_warnings import RunWarning
-from frame_compare.utils.types import WorkspacePaths
 
 RUN_RESULT_FILENAME = "run_result.toml"
-_VERSION = 1
 _MAX_WARNING_SUMMARIES = 8
 _INTERRUPTED_FAILURE_NAME = "RUN_INTERRUPTED"
 _SAFE_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,79}$")
@@ -55,99 +53,6 @@ _FAILURE_MESSAGES: dict[FailureCategory, str] = {
 }
 
 
-class _SlowpicsPayload(TypedDict):
-    outcome: SlowpicsOutcome
-    url: NotRequired[str]
-
-
-class _FailurePayload(TypedDict):
-    code: str
-    name: str
-    category: FailureCategory
-    message: str
-
-
-class _RunResultPayload(TypedDict):
-    version: int
-    status: RunStatus
-    started_at: str
-    completed_at: str
-    duration_seconds: float
-    clip_count: int
-    selected_frame_count: int
-    warning_count: int
-    warning_summaries: list[str]
-    metrics_cache_status: Literal["skipped", "hit", "miss"]
-    report_path: NotRequired[str]
-    screenshot_dir: NotRequired[str]
-    phase_timings: dict[str, float]
-    slowpics: _SlowpicsPayload
-    failure: NotRequired[_FailurePayload]
-
-
-@dataclass(frozen=True, slots=True)
-class RunFailure:
-    code: str
-    name: str
-    category: FailureCategory
-    message: str
-
-
-@dataclass(frozen=True, slots=True)
-class RunResultRecord:
-    status: RunStatus
-    started_at: datetime
-    completed_at: datetime
-    duration_seconds: float
-    clip_count: int
-    selected_frame_count: int
-    warning_count: int
-    warning_summaries: tuple[str, ...]
-    metrics_cache_status: Literal["skipped", "hit", "miss"]
-    phase_timings: dict[str, float]
-    slowpics_outcome: SlowpicsOutcome
-    report_path: str | None = None
-    screenshot_dir: str | None = None
-    slowpics_url: str | None = None
-    failure: RunFailure | None = None
-    version: int = _VERSION
-
-    @property
-    def was_interrupted(self) -> bool:
-        return (
-            self.status == "failed"
-            and self.failure is not None
-            and self.failure.name == _INTERRUPTED_FAILURE_NAME
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class CompletedRunFacts:
-    report_path: Path | None
-    screenshot_dir: Path | None
-    clip_count: int
-    selected_frame_count: int
-    warnings: list[RunWarning]
-    metrics_cache_status: Literal["skipped", "hit", "miss"]
-    phase_timings: dict[str, float]
-    slowpics_url: str | None
-    slowpics_confirmation_status: Literal[
-        "not_applicable", "confirmed", "declined", "report_unavailable"
-    ]
-
-
-@dataclass(frozen=True, slots=True)
-class FailedRunFacts:
-    clip_count: int = 0
-    selected_frame_count: int = 0
-    phase_timings: dict[str, float] | None = None
-    report_path: Path | None = None
-    screenshot_dir: Path | None = None
-    metrics_cache_status: Literal["skipped", "hit", "miss"] = "skipped"
-    slowpics_url: str | None = None
-    warnings: list[RunWarning] = field(default_factory=list[RunWarning])
-
-
 @dataclass(frozen=True, slots=True)
 class HistoryEntry:
     name: str
@@ -164,11 +69,6 @@ def _normalize_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
-
-
-def _format_utc(value: datetime) -> str:
-    normalized = _normalize_utc(value)
-    return normalized.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _relative_path(value: object, field: str) -> str:
@@ -194,13 +94,6 @@ def _safe_relative_path(path: Path | None, run_dir: Path | None) -> str | None:
         return _relative_path(relative.as_posix(), "artifact_path")
     except (OSError, RuntimeError, ValueError):
         return None
-
-
-def _warning_summaries(warnings: list[RunWarning]) -> tuple[str, ...]:
-    if not warnings:
-        return ()
-    count = min(len(warnings), _MAX_WARNING_SUMMARIES)
-    return tuple("A run warning was reported." for _ in range(count))
 
 
 def _failure_category(error: BaseException) -> FailureCategory:
@@ -236,127 +129,6 @@ def _failure_from_exception(error: BaseException) -> RunFailure:
     )
 
 
-def completed_record(
-    *,
-    workspace: WorkspacePaths,
-    facts: CompletedRunFacts,
-    started_at: datetime,
-    completed_at: datetime,
-) -> RunResultRecord:
-    """Build a sanitized completed record from orchestration-owned facts."""
-    warning_count = len(facts.warnings)
-    slowpics_outcome: SlowpicsOutcome = "not_uploaded"
-    safe_url: str | None = None
-    if facts.slowpics_url is not None:
-        try:
-            safe_url = require_comparison_url(facts.slowpics_url)
-            slowpics_outcome = "uploaded"
-        except ValueError:
-            safe_url = None
-    elif facts.slowpics_confirmation_status == "declined":
-        slowpics_outcome = "declined"
-    elif facts.slowpics_confirmation_status == "report_unavailable":
-        slowpics_outcome = "report_unavailable"
-    utc_started_at = _normalize_utc(started_at)
-    utc_completed_at = _normalize_utc(completed_at)
-    duration = max(0.0, (utc_completed_at - utc_started_at).total_seconds())
-    return RunResultRecord(
-        status="completed_with_warnings" if warning_count else "completed",
-        started_at=utc_started_at,
-        completed_at=utc_completed_at,
-        duration_seconds=duration,
-        report_path=_safe_relative_path(facts.report_path, workspace.run_dir),
-        screenshot_dir=_safe_relative_path(facts.screenshot_dir, workspace.run_dir),
-        clip_count=max(0, facts.clip_count),
-        selected_frame_count=max(0, facts.selected_frame_count),
-        warning_count=warning_count,
-        warning_summaries=_warning_summaries(facts.warnings),
-        metrics_cache_status=facts.metrics_cache_status,
-        phase_timings={key: max(0.0, value) for key, value in sorted(facts.phase_timings.items())},
-        slowpics_outcome=slowpics_outcome,
-        slowpics_url=safe_url,
-    )
-
-
-def failed_record(
-    *,
-    error: BaseException,
-    started_at: datetime,
-    completed_at: datetime,
-    facts: FailedRunFacts | None = None,
-    workspace: WorkspacePaths | None = None,
-) -> RunResultRecord:
-    """Build a sanitized failed record without retaining exception text or paths."""
-    effective_facts = facts or FailedRunFacts()
-    timings = effective_facts.phase_timings or {}
-    utc_started_at = _normalize_utc(started_at)
-    utc_completed_at = _normalize_utc(completed_at)
-    safe_url: str | None = None
-    if effective_facts.slowpics_url is not None:
-        try:
-            safe_url = require_comparison_url(effective_facts.slowpics_url)
-        except ValueError:
-            safe_url = None
-    return RunResultRecord(
-        status="failed",
-        started_at=utc_started_at,
-        completed_at=utc_completed_at,
-        duration_seconds=max(0.0, (utc_completed_at - utc_started_at).total_seconds()),
-        clip_count=max(0, effective_facts.clip_count),
-        selected_frame_count=max(0, effective_facts.selected_frame_count),
-        warning_count=len(effective_facts.warnings),
-        warning_summaries=_warning_summaries(effective_facts.warnings),
-        metrics_cache_status=effective_facts.metrics_cache_status,
-        phase_timings={key: max(0.0, value) for key, value in sorted(timings.items())},
-        slowpics_outcome="uploaded" if safe_url is not None else "not_uploaded",
-        report_path=(
-            _safe_relative_path(effective_facts.report_path, workspace.run_dir)
-            if workspace is not None
-            else None
-        ),
-        screenshot_dir=(
-            _safe_relative_path(effective_facts.screenshot_dir, workspace.run_dir)
-            if workspace is not None
-            else None
-        ),
-        slowpics_url=safe_url,
-        failure=_failure_from_exception(error),
-    )
-
-
-def serialize_run_result(record: RunResultRecord) -> str:
-    """Serialize a validated V1 record deterministically without null values."""
-    payload: _RunResultPayload = {
-        "version": record.version,
-        "status": record.status,
-        "started_at": _format_utc(record.started_at),
-        "completed_at": _format_utc(record.completed_at),
-        "duration_seconds": record.duration_seconds,
-        "clip_count": record.clip_count,
-        "selected_frame_count": record.selected_frame_count,
-        "warning_count": record.warning_count,
-        "warning_summaries": list(record.warning_summaries),
-        "metrics_cache_status": record.metrics_cache_status,
-        "phase_timings": dict(sorted(record.phase_timings.items())),
-        "slowpics": {"outcome": record.slowpics_outcome},
-    }
-    if record.report_path is not None:
-        payload["report_path"] = record.report_path
-    if record.screenshot_dir is not None:
-        payload["screenshot_dir"] = record.screenshot_dir
-    if record.slowpics_url is not None:
-        payload["slowpics"]["url"] = record.slowpics_url
-    if record.failure is not None:
-        payload["failure"] = {
-            "code": record.failure.code,
-            "name": record.failure.name,
-            "category": record.failure.category,
-            "message": record.failure.message,
-        }
-    _StoredRunResult.model_validate(payload)
-    return tomli_w.dumps(payload)
-
-
 def write_run_result(run_dir: Path, record: RunResultRecord) -> None:
     """Atomically write one run outcome below an existing reserved run folder."""
     if not run_dir.is_dir():
@@ -373,8 +145,8 @@ _NonnegativeCount = Annotated[StrictInt, Field(ge=0)]
 _NonnegativeSeconds = Annotated[StrictFloat, Field(ge=0, allow_inf_nan=False)]
 
 
-class _StoredSlowpics(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+class RunSlowpics(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
 
     outcome: SlowpicsOutcome
     url: str | None = None
@@ -388,20 +160,17 @@ class _StoredSlowpics(BaseModel):
         return self
 
 
-class _StoredFailure(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+class RunFailure(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
 
     code: str
     name: str
     category: FailureCategory
     message: str
 
-    def to_failure(self) -> RunFailure:
-        return RunFailure(self.code, self.name, self.category, self.message)
 
-
-class _StoredRunResult(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+class RunResultRecord(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
 
     version: Literal[1]
     status: RunStatus
@@ -414,10 +183,10 @@ class _StoredRunResult(BaseModel):
     warning_summaries: tuple[str, ...]
     metrics_cache_status: Literal["skipped", "hit", "miss"]
     phase_timings: dict[str, _NonnegativeSeconds]
+    slowpics: RunSlowpics
     report_path: str | None = None
     screenshot_dir: str | None = None
-    slowpics: _StoredSlowpics
-    failure: _StoredFailure | None = None
+    failure: RunFailure | None = None
 
     @field_validator("version", mode="before")
     @classmethod
@@ -428,10 +197,20 @@ class _StoredRunResult(BaseModel):
 
     @field_validator("started_at", "completed_at", mode="before")
     @classmethod
-    def parse_timestamp_text(cls, value: object) -> datetime:
-        if not isinstance(value, str):
-            raise ValueError("run-result timestamp must be ISO datetime text")
-        return datetime.fromisoformat(value)
+    def parse_timestamp(cls, value: object) -> datetime:
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        if not isinstance(value, datetime) or value.utcoffset() is None:
+            raise ValueError("run-result timestamp must be an aware ISO datetime")
+        return value.astimezone(UTC)
+
+    @field_serializer("started_at", "completed_at")
+    def serialize_timestamp(self, value: datetime) -> str:
+        return value.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    @field_serializer("phase_timings")
+    def serialize_phase_timings(self, timings: dict[str, float]) -> dict[str, float]:
+        return dict(sorted(timings.items()))
 
     @model_validator(mode="after")
     def validate_outcome(self) -> Self:
@@ -447,25 +226,71 @@ class _StoredRunResult(BaseModel):
             raise ValueError("Run completion status and warning count disagree")
         return self
 
-    def to_record(self) -> RunResultRecord:
-        return RunResultRecord(
-            version=self.version,
-            status=self.status,
-            started_at=self.started_at.astimezone(UTC),
-            completed_at=self.completed_at.astimezone(UTC),
-            duration_seconds=self.duration_seconds,
-            clip_count=self.clip_count,
-            selected_frame_count=self.selected_frame_count,
-            warning_count=self.warning_count,
-            warning_summaries=self.warning_summaries,
-            metrics_cache_status=self.metrics_cache_status,
-            phase_timings=dict(sorted(self.phase_timings.items())),
-            report_path=self.report_path,
-            screenshot_dir=self.screenshot_dir,
-            slowpics_outcome=self.slowpics.outcome,
-            slowpics_url=self.slowpics.url,
-            failure=self.failure.to_failure() if self.failure is not None else None,
+    @property
+    def was_interrupted(self) -> bool:
+        return (
+            self.status == "failed"
+            and self.failure is not None
+            and self.failure.name == _INTERRUPTED_FAILURE_NAME
         )
+
+
+def build_run_record(
+    *,
+    started_at: datetime,
+    completed_at: datetime,
+    duration_seconds: float,
+    clip_count: int = 0,
+    selected_frame_count: int = 0,
+    warning_count: int = 0,
+    metrics_cache_status: Literal["skipped", "hit", "miss"] = "skipped",
+    phase_timings: dict[str, float] | None = None,
+    run_dir: Path | None = None,
+    report_path: Path | None = None,
+    screenshot_dir: Path | None = None,
+    slowpics_url: str | None = None,
+    slowpics_unpublished_outcome: Literal["not_uploaded", "declined", "report_unavailable"] = (
+        "not_uploaded"
+    ),
+    error: BaseException | None = None,
+) -> RunResultRecord:
+    """Build a sanitized record from facts owned by the run."""
+    safe_url = None
+    if slowpics_url is not None:
+        try:
+            safe_url = require_comparison_url(slowpics_url)
+        except ValueError:
+            slowpics_unpublished_outcome = "not_uploaded"
+    started_at = _normalize_utc(started_at)
+    status: RunStatus = "completed_with_warnings" if warning_count else "completed"
+    if error is not None:
+        status = "failed"
+    return RunResultRecord(
+        version=1,
+        status=status,
+        started_at=started_at,
+        completed_at=max(started_at, _normalize_utc(completed_at)),
+        duration_seconds=max(0.0, duration_seconds),
+        clip_count=clip_count,
+        selected_frame_count=selected_frame_count,
+        warning_count=warning_count,
+        warning_summaries=("A run warning was reported.",)
+        * min(warning_count, _MAX_WARNING_SUMMARIES),
+        metrics_cache_status=metrics_cache_status,
+        phase_timings={key: max(0.0, value) for key, value in (phase_timings or {}).items()},
+        report_path=_safe_relative_path(report_path, run_dir),
+        screenshot_dir=_safe_relative_path(screenshot_dir, run_dir),
+        slowpics=RunSlowpics(
+            outcome="uploaded" if safe_url is not None else slowpics_unpublished_outcome,
+            url=safe_url,
+        ),
+        failure=None if error is None else _failure_from_exception(error),
+    )
+
+
+def serialize_run_result(record: RunResultRecord) -> str:
+    """Serialize the validated V1 record deterministically without null values."""
+    return tomli_w.dumps(record.model_dump(exclude_none=True))
 
 
 def read_run_result(path: Path) -> RunResultRecord:
@@ -477,7 +302,10 @@ def read_run_result(path: Path) -> RunResultRecord:
             payload = tomllib.load(handle)
         except RecursionError:
             raise ValueError("run result exceeds TOML parser limits") from None
-    return _StoredRunResult.model_validate(payload).to_record()
+    for key in ("started_at", "completed_at"):
+        if not isinstance(payload.get(key), str):
+            raise ValueError("run-result timestamp must be ISO datetime text")
+    return RunResultRecord.model_validate(payload)
 
 
 _HISTORY_ROOT_HINT = (

@@ -558,7 +558,6 @@ def test_build_html_discloses_fast_default_peak_note(
                 "tonemap_speed": "fast",
                 "frame_policy": "shared_stateless",
             },
-            "fallback_cause": None,
         },
     }
 

@@ -42,6 +42,7 @@ def confirm_manual(
         correlation_score=1.0,
         algorithm=None,
         source="manual",
+        diagnostic=previous.diagnostic,
         stability=previous.stability,
         audio_attempt=previous.audio_attempt,
     )

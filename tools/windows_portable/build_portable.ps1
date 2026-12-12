@@ -71,11 +71,8 @@ function Assert-BuildOutputPath() {
 
 function Assert-BuildManifest([object]$Manifest) {
   $manifestVersion = Get-RequiredProperty $Manifest "manifest_version" "manifest"
-  if (($manifestVersion -isnot [int] -and $manifestVersion -isnot [long]) -or $manifestVersion -notin @(2, 3)) {
-    throw "Unsupported portable manifest version (expected 2 or 3)."
-  }
-  if ($ReleaseBuild -and $manifestVersion -ne 3) {
-    throw "Portable release builds require manifest version 3."
+  if (($manifestVersion -isnot [int] -and $manifestVersion -isnot [long]) -or $manifestVersion -ne 3) {
+    throw "Unsupported portable manifest version (expected 3)."
   }
   $bundle = Get-RequiredProperty $Manifest "bundle" "manifest"
   $fingerprints = Get-RequiredProperty $bundle "runtime_fingerprints" "manifest.bundle"
@@ -291,9 +288,7 @@ function Set-BundleRuntimeEnvironment([string]$BundleRoot) {
   Remove-Item Env:VAPOURSYNTH_PLUGIN_PATH -ErrorAction SilentlyContinue
   $env:FRAME_COMPARE_MEDIA_RUNTIME_FINGERPRINT = [string]$runtimeFingerprintProperty.Value
   $env:FRAME_COMPARE_RUNTIME_KIND = "windows-portable"
-  if ($bundleInfo.manifest_version -eq 3) {
-    $env:QT_MEDIA_BACKEND = "windows"
-  }
+  $env:QT_MEDIA_BACKEND = "windows"
   $env:FRAME_COMPARE_RUNTIME_FFMS2_REQUIRED = "0"
   $env:FRAME_COMPARE_FFMPEG_EXECUTABLE = "$BundleRoot\ffmpeg\bin\ffmpeg.exe"
   $env:FRAME_COMPARE_FFPROBE_EXECUTABLE = "$BundleRoot\ffmpeg\bin\ffprobe.exe"

@@ -1,5 +1,6 @@
 """Unit tests for probe cache keying logic and I/O."""
 
+import os
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -113,6 +114,18 @@ def test_probe_cache_write_failure_preserves_existing_cache(
         operation(path, {current_key: sample_snapshot})
     assert warning.call_args.args[0] == "probe_cache_write_error"
     assert set(load_clip_probe_cache(path)) == {existing_key}
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="requires POSIX no-follow open")
+def test_probe_cache_merge_refuses_redirected_lock(tmp_path: Path) -> None:
+    cache = tmp_path / "cache.toml"
+    outside = tmp_path / "unrelated"
+    (tmp_path / "cache.toml.lock").symlink_to(outside)
+
+    merge_shared_clip_probe_cache(cache, {})
+
+    assert not outside.exists()
+    assert not cache.exists()
 
 
 def test_merge_shared_clip_probe_cache_read_failure_aborts_without_replacing(

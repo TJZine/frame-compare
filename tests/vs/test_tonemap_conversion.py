@@ -7,37 +7,6 @@ import vapoursynth as vs
 import frame_compare.vs.tonemap_conversion as tonemap_module
 
 
-def test_to_rgbs_no_op_when_already_rgbs_real():
-    from frame_compare.vs.tonemap_conversion import to_rgbs
-
-    mock_clip = MagicMock()
-    mock_clip.format.id = vs.RGBS
-
-    result = to_rgbs(mock_clip)
-
-    assert result is mock_clip
-    mock_clip.resize.Bicubic.assert_not_called()
-
-
-def test_to_rgbs_converts_non_rgbs():
-    from frame_compare.vs.tonemap_conversion import to_rgbs
-
-    mock_clip = MagicMock()
-    mock_clip.format.id = 1
-
-    mock_resized = MagicMock()
-    mock_clip.resize.Bicubic.return_value = mock_resized
-
-    result = to_rgbs(mock_clip)
-
-    assert result is mock_resized
-    mock_clip.resize.Bicubic.assert_called_once_with(
-        format=vs.RGBS,
-        matrix_in=vs.MATRIX_BT709,
-        range_in=vs.RANGE_LIMITED,
-    )
-
-
 @pytest.mark.parametrize(
     "props, is_hdr, expected_kwargs",
     [

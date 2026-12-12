@@ -14,7 +14,6 @@ from rich.text import Text
 
 from frame_compare.cli.output import print_at_a_glance, print_result_summary
 from frame_compare.config.loader import get_default_config
-from frame_compare.config.overrides import CLIConfigOverrides, apply_cli_overrides
 from frame_compare.config.schema import AnalysisPerformanceMode, ConfigSchema
 from frame_compare.config.schema_enums import (
     OverlayMode,
@@ -154,6 +153,7 @@ def test_at_a_glance_prints_default_rows_without_vsview_text(
         return f"/usr/bin/{command}"
 
     config = _config()
+    config.slowpics.auto_upload = False
     console = _console()
 
     monkeypatch.setattr("frame_compare.utils.subproc.resolve_executable", _resolve)
@@ -163,7 +163,7 @@ def test_at_a_glance_prints_default_rows_without_vsview_text(
         inputs=AcquiredRunConfig(
             _workspace_path(),
             _workspace_path("config", "config.toml"),
-            apply_cli_overrides(config, CLIConfigOverrides(no_upload=True)),
+            config,
         ),
         no_cache=no_cache,
         from_cache_only=from_cache_only,
@@ -250,7 +250,7 @@ def test_at_a_glance_reports_non_executable_ffmpeg_override_as_unavailable(
         inputs=AcquiredRunConfig(
             _workspace_path(),
             _workspace_path("config", "config.toml"),
-            apply_cli_overrides(_config(), CLIConfigOverrides(no_upload=False)),
+            _config(),
         ),
         no_cache=False,
         from_cache_only=False,
@@ -282,7 +282,7 @@ def test_at_a_glance_prints_previous_offsets_effective_mode(
             inputs=AcquiredRunConfig(
                 _workspace_path(),
                 _workspace_path("config", "config.toml"),
-                apply_cli_overrides(config, CLIConfigOverrides(no_upload=False)),
+                config,
             ),
             no_cache=False,
             from_cache_only=False,
@@ -309,7 +309,7 @@ def test_at_a_glance_marks_analysis_mode_skipped_for_this_run(
         inputs=AcquiredRunConfig(
             _workspace_path(),
             _workspace_path("config", "config.toml"),
-            apply_cli_overrides(config, CLIConfigOverrides(no_upload=False)),
+            config,
         ),
         no_cache=False,
         from_cache_only=False,
@@ -342,7 +342,7 @@ def test_at_a_glance_preserves_literal_brackets_in_dynamic_paths(
         inputs=AcquiredRunConfig(
             workspace,
             workspace / relative_config,
-            apply_cli_overrides(config, CLIConfigOverrides(no_upload=False)),
+            config,
         ),
         no_cache=False,
         from_cache_only=False,
@@ -382,7 +382,7 @@ def test_at_a_glance_prints_vsview_availability_when_probe_succeeds(
         inputs=AcquiredRunConfig(
             _workspace_path(),
             _workspace_path("config", "config.toml"),
-            apply_cli_overrides(config, CLIConfigOverrides(no_upload=False)),
+            config,
         ),
         no_cache=False,
         from_cache_only=False,
@@ -428,7 +428,7 @@ def test_at_a_glance_prints_vsview_probe_failure(monkeypatch: MonkeyPatch) -> No
         inputs=AcquiredRunConfig(
             _workspace_path(),
             _workspace_path("config", "config.toml"),
-            apply_cli_overrides(config, CLIConfigOverrides(no_upload=False)),
+            config,
         ),
         no_cache=False,
         from_cache_only=False,
@@ -490,7 +490,7 @@ def test_run_plan_preserves_all_material_settings(monkeypatch: MonkeyPatch) -> N
         inputs=AcquiredRunConfig(
             _workspace_path(),
             _workspace_path("config", "config.toml"),
-            apply_cli_overrides(config, CLIConfigOverrides(no_upload=False)),
+            config,
         ),
         no_cache=False,
         from_cache_only=False,
@@ -528,7 +528,7 @@ def test_run_plan_preserves_output_hierarchy(monkeypatch: MonkeyPatch) -> None:
         inputs=AcquiredRunConfig(
             _workspace_path(),
             _workspace_path("config", "config.toml"),
-            apply_cli_overrides(_config(), CLIConfigOverrides(no_upload=False)),
+            _config(),
         ),
         no_cache=False,
         from_cache_only=False,
@@ -572,7 +572,7 @@ def test_run_plan_no_color_uses_native_wrapping_without_truncation(
         inputs=AcquiredRunConfig(
             root,
             root / "config" / "config.toml",
-            apply_cli_overrides(config, CLIConfigOverrides(no_upload=False)),
+            config,
         ),
         no_cache=False,
         from_cache_only=False,
@@ -750,7 +750,7 @@ def test_verbose_run_plan_path_presentation_adds_absolute_detail(
         inputs=AcquiredRunConfig(
             root,
             root / "config" / "config.toml",
-            apply_cli_overrides(config, CLIConfigOverrides(no_upload=False)),
+            config,
         ),
         no_cache=False,
         from_cache_only=False,
@@ -1341,8 +1341,6 @@ def test_interruption_keeps_bracketed_windows_screenshot_path_at_narrow_width(
         run_dir=run_dir,
         screenshots_dir=run_dir / "screenshots",
         generated_dir=run_dir / "generated",
-        config_dir=tmp_path / "config",
-        config_file=tmp_path / "config/config.toml",
     )
     console = _console_at_width(20)
     print_interruption(

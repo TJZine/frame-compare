@@ -31,6 +31,7 @@ def write_vsview_session_script(
     source_index_generated_root: Path | None = None,
     *,
     scan_frame_geometry: bool = False,
+    base_frames: dict[Path, range] | None = None,
 ) -> Path:
     if source_indexes and source_index_generated_root is None:
         raise ValueError("source_index_generated_root is required when source_indexes are provided")
@@ -50,6 +51,7 @@ def write_vsview_session_script(
         source_indexes=source_indexes,
         source_index_generated_root=source_index_generated_root,
         scan_frame_geometry=scan_frame_geometry,
+        base_frames=base_frames,
     )
 
     # Leave room for the result sidecar and its atomic-write sibling.
@@ -122,6 +124,7 @@ def _build_script_content(
     source_index_generated_root: Path | None = None,
     *,
     scan_frame_geometry: bool = False,
+    base_frames: dict[Path, range] | None = None,
 ) -> str:
     presentation_names = presentation_names_by_stem or {}
     indexes = source_indexes or {}
@@ -157,6 +160,10 @@ def _build_script_content(
         data["source_index_generated_root"] = str(source_index_generated_root)
     if scan_frame_geometry:
         data["scan_frame_geometry"] = True
+    if base_frames is not None:
+        data["base_frames"] = {
+            str(path): (frames.start, frames.stop) for path, frames in base_frames.items()
+        }
     # Encode JSON as a Python string literal so filenames and JSON null/booleans
     # remain data rather than source.
     payload = json.dumps(data, ensure_ascii=True, allow_nan=False, indent=4)

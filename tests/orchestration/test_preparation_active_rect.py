@@ -11,10 +11,19 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import pytest
 
-from frame_compare.analysis.errors import MetricsCalculationError
+from frame_compare.analysis.errors import (
+    ExclusionRecoverySelectionError,
+    MetricsCalculationError,
+    SelectionError,
+    SelectionFailureKind,
+)
 from frame_compare.orchestration import preparation
-from frame_compare.orchestration.context import ClipActiveRect
+from frame_compare.orchestration.active_rect_content import VSActiveRectFrameSampler
+from frame_compare.orchestration.context import ClipActiveRect, RunContext
+from frame_compare.orchestration.execution_types import ExecutionState, PrepState
+from frame_compare.orchestration.full_window_retry import recover_from_exclusion_selection_failure
 from frame_compare.orchestration.run_inputs import acquire_run_config
+from frame_compare.orchestration.selection_domain import metric_request_for_domain
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.vs.types import SourceInfo
 from tests.orchestration.execute_run_helpers import write_probe_cache_for_inputs
@@ -104,6 +113,7 @@ def test_execute_prep_resolves_dimension_active_rects_during_preparation(
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
 
@@ -143,6 +153,7 @@ def test_execute_prep_selection_domain_includes_resolved_active_rect_identity(
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
 
@@ -160,6 +171,76 @@ def test_execute_prep_selection_domain_includes_resolved_active_rect_identity(
         "detection_mode": "aspect_ratio",
         "algorithm_id": "active_rect_resolution_v3",
     }
+
+
+def test_full_window_recovery_preserves_static_crop_and_metric_domain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = (
+        AUTO_METRIC_CONFIG
+        + """
+min_window_seconds = 0
+
+[sources]
+analysis_source = "01-encode.mkv"
+
+[sources.overrides."00-reference.mkv"]
+active_rect = { x = 0, y = 140, width = 1920, height = 800 }
+"""
+    )
+    _create_video_files(tmp_path / "comparison_videos", "00-reference.mkv", "01-encode.mkv")
+    loader = FakeVSLoader()
+    # If the comparison is sent to content detection, its pixels imply a 900px crop.
+    frame = _letterbox_luma_frame(width=1920, height=1080, top=90, bottom=90)
+    monkeypatch.setattr(
+        VSActiveRectFrameSampler,
+        "sample_luma_frames",
+        lambda _self, _clip, indices: [frame for _ in indices],
+    )
+
+    def prepare(content: str) -> PrepState:
+        _create_config(tmp_path, content=content)
+        return asyncio.run(
+            preparation.execute_prep(
+                make_run_request(root=tmp_path),
+                RunDependencies(vs_loader=cast(Any, loader)),
+                ExecutionState(),
+            )
+        )
+
+    direct = prepare(config)
+    constrained = prepare(
+        config.replace("min_window_seconds = 0", "min_window_seconds = 0\nignore_lead_seconds = 2")
+    )
+    assert constrained.selection_domain.selection_window.start_frame > 0
+    ctx = RunContext(
+        config=constrained.config,
+        workspace=constrained.workspace,
+        reference=constrained.clips[0],
+        comparisons=constrained.clips[1:],
+        selection_domain=constrained.selection_domain,
+        confirm_full_window_retry=lambda request: "confirmed",
+    )
+    recover_from_exclusion_selection_failure(
+        ctx,
+        SelectionError(
+            "insufficient metric candidates",
+            requested=1,
+            found=0,
+            kind=SelectionFailureKind.INSUFFICIENT_METRIC_CANDIDATES,
+        ),
+        vs_loader=cast(Any, loader),
+    )
+
+    assert (
+        ctx.comparisons[0].active_rect
+        == direct.clips[1].active_rect
+        == ClipActiveRect(0, 140, 1920, 800, "aspect-ratio-derived", "auto")
+    )
+    assert ctx.selection_domain.token == direct.selection_domain.token
+    assert metric_request_for_domain(ctx.selection_domain, ctx.config) == metric_request_for_domain(
+        direct.selection_domain, direct.config
+    )
 
 
 def test_execute_prep_auto_content_refinement_updates_selection_domain_after_window(
@@ -197,6 +278,7 @@ def test_execute_prep_auto_content_refinement_updates_selection_domain_after_win
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
 
@@ -266,6 +348,7 @@ def test_execute_prep_auto_propagates_supported_content_ratio_to_unresolved_clip
         preparation.execute_prep(
             make_run_request(root=tmp_path),
             RunDependencies(vs_loader=cast(Any, loader)),
+            ExecutionState(),
         )
     )
 
@@ -286,11 +369,14 @@ def test_execute_prep_auto_propagates_supported_content_ratio_to_unresolved_clip
     }
 
 
-def test_execute_prep_auto_sampling_failure_warns_and_leaves_full_frame(
+@pytest.mark.parametrize("retry", [False, True], ids=["ordinary", "confirmed-retry"])
+def test_execute_prep_auto_sampling_failure(
+    retry: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _create_config(tmp_path, content=AUTO_MINIMAL_CONFIG)
+    exclusions = "[analysis]\nmin_window_seconds = 0\nignore_lead_seconds = 30\n" if retry else ""
+    _create_config(tmp_path, content=AUTO_MINIMAL_CONFIG + exclusions)
     input_dir = tmp_path / "comparison_videos"
     _create_video_files(input_dir, "00-reference.mkv")
     loader = FakeVSLoader(dimensions_by_name={"00-reference.mkv": (100, 80)})
@@ -304,16 +390,23 @@ def test_execute_prep_auto_sampling_failure_warns_and_leaves_full_frame(
 
     monkeypatch.setattr(preparation, "VSActiveRectFrameSampler", FailingContentSampler)
 
-    prep = asyncio.run(
-        preparation.execute_prep(
-            make_run_request(root=tmp_path),
-            RunDependencies(vs_loader=cast(Any, loader)),
-        )
+    state = ExecutionState()
+    prepare = preparation.execute_prep(
+        make_run_request(root=tmp_path),
+        RunDependencies(
+            vs_loader=cast(Any, loader), confirm_full_window_retry=lambda request: "confirmed"
+        ),
+        state,
     )
+    if retry:
+        with pytest.raises(ExclusionRecoverySelectionError, match="full-window retry"):
+            asyncio.run(prepare)
+        return
+    prep = asyncio.run(prepare)
 
     assert prep.clips[0].active_rect == ClipActiveRect(0, 0, 100, 80, "full-frame", "auto")
     assert any(
-        "active-rect auto detection failed" in warning.text for warning in prep.preflight_warnings
+        "active-rect auto detection failed" in warning.text for warning in state.preflight_warnings
     )
 
 
@@ -341,5 +434,6 @@ def test_execute_prep_from_cache_only_auto_sampling_failure_fails_before_cache_v
             preparation.execute_prep(
                 make_run_request(root=tmp_path, from_cache_only=True),
                 RunDependencies(vs_loader=cast(Any, FakeVSLoader())),
+                ExecutionState(),
             )
         )

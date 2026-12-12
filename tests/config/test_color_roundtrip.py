@@ -6,7 +6,7 @@ import pytest
 import tomli_w
 
 from frame_compare.config.loader import get_default_config, load_config
-from frame_compare.config.overrides import CLIConfigOverrides, apply_cli_overrides
+from frame_compare.config.overrides import CLIConfigOverrides, cli_config_overrides
 from frame_compare.config.persistence import dump_config_for_persistence
 from frame_compare.config.presets import apply_preset, save_preset
 from frame_compare.config.schema import ColorConfig, ToneCurve, TonemapPreset
@@ -18,13 +18,14 @@ from frame_compare.vs.tonemap_presets import get_preset_settings
 @pytest.mark.parametrize("preset", [TonemapPreset.REFERENCE, TonemapPreset.HIGHLIGHT_GUARD])
 @pytest.mark.parametrize("curve", list(ToneCurve))
 def test_curve_override_uses_curve_parameter_default(
-    preset: TonemapPreset, curve: ToneCurve
+    preset: TonemapPreset, curve: ToneCurve, tmp_path: Path
 ) -> None:
     config = get_default_config()
     baseline = resolve_tonemap_settings(config)
     assert baseline.knee_offset == 1.0
-    selected = apply_cli_overrides(config, CLIConfigOverrides(tm_preset=preset))
-    changed = apply_cli_overrides(selected, CLIConfigOverrides(tm_curve=curve))
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(f'[color]\npreset = "{preset.value}"\n', encoding="utf-8")
+    changed = load_config(config_path, cli_config_overrides(CLIConfigOverrides(tm_curve=curve)))
     resolved = resolve_tonemap_settings(changed)
     assert resolved.tone_curve is curve
     assert resolved.knee_offset == (1.0 if curve is ToneCurve.BT2390 else 0.5)
@@ -61,7 +62,9 @@ def test_color_semantics_survive_merges_and_persisted_reload(
     assert resolve_tonemap_settings(reloaded) == expected
     assert reloaded.analysis.model_dump() == config.analysis.model_dump()
 
-    unrelated = apply_cli_overrides(reloaded, CLIConfigOverrides(random_frame_count=42))
+    unrelated = load_config(
+        config_path, cli_config_overrides(CLIConfigOverrides(random_frame_count=42))
+    )
     assert resolve_tonemap_settings(unrelated) == expected
 
     (tmp_path / "partial.toml").write_text("[analysis]\nrandom_frame_count = 23\n")
@@ -110,15 +113,13 @@ def test_fast_tonemap_speed_survives_persistence_and_is_not_preset_controlled(
     assert resolve_tonemap_settings(updated).tonemap_speed is TonemapSpeed.FAST
 
 
-@pytest.mark.parametrize("merge_kind", ["preset", "cli"])
 @pytest.mark.parametrize(
     "ambient_change",
     ["valid_default", "invalid_default", "changed_environment", "malformed_environment"],
 )
-def test_resolved_config_merges_do_not_reacquire_sources(
+def test_presets_do_not_reacquire_resolved_config_sources(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    merge_kind: str,
     ambient_change: str,
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -147,11 +148,8 @@ def test_resolved_config_merges_do_not_reacquire_sources(
         monkeypatch.setenv("FRAME_COMPARE_COLOR", '{"target_nits":')
         monkeypatch.setenv("FRAME_COMPARE_ANALYSIS__USER_FRAMES", "[")
 
-    if merge_kind == "preset":
-        (tmp_path / "partial.toml").write_text("[analysis]\nrandom_frame_count = 23\n")
-        merged = apply_preset(config, "partial", presets_dir=tmp_path)
-    else:
-        merged = apply_cli_overrides(config, CLIConfigOverrides(random_frame_count=23))
+    (tmp_path / "partial.toml").write_text("[analysis]\nrandom_frame_count = 23\n")
+    merged = apply_preset(config, "partial", presets_dir=tmp_path)
     assert merged.analysis.random_frame_count == 23
     assert resolve_tonemap_settings(merged) == expected
     assert merged.color.model_fields_set.isdisjoint(
@@ -179,7 +177,9 @@ def test_source_free_merges_preserve_validation_input_policy(
     config = get_default_config()
     with pytest.raises(ConfigValidationError) as exc_info:
         if merge_kind == "cli":
-            apply_cli_overrides(config, CLIConfigOverrides(random_frame_count=-1))
+            selected = tmp_path / "config.toml"
+            selected.touch()
+            load_config(selected, cli_config_overrides(CLIConfigOverrides(random_frame_count=-1)))
         else:
             (tmp_path / "invalid.toml").write_text(
                 '[tmdb]\napi_key = ["sentinel-secret"]\n'

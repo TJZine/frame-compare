@@ -246,7 +246,7 @@ def test_run_json_aggregates_previous_offset_prompt_conflicts_before_runner(
             + """
 [audio_alignment]
 previous_offsets = "prompt"
-cache_results = false
+use_vsview = true
 """,
             encoding="utf-8",
         )
@@ -260,7 +260,6 @@ cache_results = false
                 "--config",
                 str(config_path.relative_to(root)),
                 "--json",
-                "--force-interactive-alignment",
             ],
         )
 
@@ -270,19 +269,9 @@ cache_results = false
     validation_errors = payload["error"]["details"]["validation_errors"]
     assert payload["error"]["message"] == "Interactive alignment is not supported with --json"
     assert {tuple(entry["loc"]) for entry in validation_errors} == {
-        ("audio_alignment", "force_interactive"),
         ("audio_alignment", "use_vsview"),
         ("audio_alignment", "previous_offsets"),
-        ("audio_alignment", "cache_results"),
     }
-    assert (
-        sum(
-            1
-            for entry in validation_errors
-            if entry["loc"] == ["audio_alignment", "previous_offsets"]
-        )
-        == 3
-    )
 
 
 def test_run_json_rejects_report_confirmed_slowpics_before_runner(

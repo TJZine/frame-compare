@@ -40,6 +40,14 @@ On Windows it also installs the selected `vapoursynth-lsmas 1310.0.0.0` and
 media stack. Linux and macOS still require host-managed L-SMASH-Works and vs-placebo
 installations.
 
+On Apple Silicon with macOS 15 or newer, you can install the plugin wheels
+into the same environment after syncing. You still need a working Vulkan
+implementation for HDR. Repeat this step if a later exact sync removes the wheels.
+
+```bash
+uv pip install "vapoursynth-lsmas==1310.0.0.0" "vs-placebo==2.0.5"
+```
+
 On macOS, the BestSource 23 wheels used by the viewer require macOS 15 or newer
 on Intel and Apple Silicon. Check the native plugin prerequisites when building
 from source on an older system.

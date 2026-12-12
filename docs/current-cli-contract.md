@@ -102,7 +102,7 @@ For those commands:
 - `--config` expands environment variables before resolving relative paths from `--root`.
 - If `--config` is omitted, the CLI resolves `config/config.toml` under `--root`.
 
-The selected config file and configured `paths.config_dir` must resolve beneath the
+The selected config file must resolve beneath the
 fully resolved workspace root. The sole `paths.generated_dir` value is resolved
 once and may name a normal external directory; empty or whitespace-only values,
 including values that become empty after environment expansion, are invalid. Its
@@ -592,8 +592,8 @@ unchanged.
   `{rendered} of {planned} frames`. The next rows are `time` as `{dur} total`,
   `  phases`, and `  you` with their corresponding timings. Artifact paths are
   Rich hyperlinks and use the shared path formatter. The diagnostics path is
-  available once a diagnostic is written, including when alignment later fails
-  or the run continues with its original selection. If an error prevents the
+  available once a diagnostic is written, including when selection fails
+  after an offset has been accepted. If an error prevents the
   completion section, the error is followed by the written diagnostics path.
   Quiet, JSON, and managed interruption output omit this path.
 - The yellow-rail `! Warnings` section lists every distinct warning once,
@@ -805,7 +805,18 @@ disabled. The same shared-range warning appears once in the final Warnings
 section.
 If Analyze fails, an ordinary run continues with a warning only when usable User
 or Random frames remain. Otherwise it exits with the typed analysis or selection
-error before rendering.
+error before rendering. A failed metric selector does not add random frames.
+The final selection summary, overlays and report describe only surviving frames.
+
+Unavailable or inconclusive evidence leaves that comparison without a computed
+offset. A comparison with no audio track does not discard results for the other
+sources or prevent manual review. An invalid explicit stream selection
+fails the alignment step. Optional alignment warns and forced review stops.
+Once an offset is accepted, the comparison must use the aligned range.
+If no frames survive or the required generated selection cannot be filled, the
+run fails before rendering or publishing. Choose frames in the shared range or
+reduce the generated counts and run again. A valid offset can still be reused
+for a different selection.
 
 ### Run Interruption
 
@@ -1155,11 +1166,11 @@ without a separate `Visibility` row. The question inside the rail is
   without horizontal panel scrolling. Report Information owns the Rendering
   disclosure, including the shared applied transform when tonemapping ran; the Clips
   inspector shows each clip's implementation, algorithm, resolved source peak and
-  origin, and fallback cause; per-clip effective controls remain in the payload. Payload `clips[].presentation` contains
+  origin. Per-clip effective controls remain in the payload. Payload `clips[].presentation` contains
   `state` and `tonemap` (applied facts or null), replacing the old flat requested curve
   and target fields. `rendering.tonemap` contains `ran`, `requested` settings (or null
   for mixed requests), and a `shared` implementation/algorithm/effective-controls
-  projection only when all tonemapped clips agree. Per-clip peaks and fallback causes
+  projection only when all tonemapped clips agree. Different per-clip peaks
   do not prevent a shared run summary.
 - Requested and applied libplacebo controls include `tonemap_speed`. `quality` keeps
   the `independent_frames` still policy; `fast` disables dynamic peak detection and
@@ -1200,9 +1211,8 @@ without a separate `Visibility` row. The question inside the rail is
   fallback, and output-affecting overlay, geometry,
   tonemap, presentation, signal, and per-image provenance facts. It excludes absolute paths, image bytes or
   `src` values, timestamps, transient browser state, other clip display strings, requested
-  tonemap settings, and fallback causes. Applied implementation, algorithm, effective
-  controls and resolved per-clip peaks participate in identity. Identical output via
-  different fallback causes shares identity. Payload 1.4 changes report IDs because
+  tonemap settings. Applied implementation, algorithm, effective
+  controls and resolved per-clip peaks participate in identity. Payload 1.4 changes report IDs because
   screenshot depth and untagged matrix interpretation changed. Regenerated reports
   start with fresh browser-local state and reject payload 1.3 review imports.
 - `screenshots.overlay_mode` has four exact presentation levels: `none` bakes no text;
@@ -1210,12 +1220,10 @@ without a separate `Visibility` row. The question inside the rail is
   adds selection and source/output context; `diagnostic` adds only observed signal,
   applied tonemap, HDR static, exceptional geometry, and proven exact-frame facts.
   Mastering display luminance from the decoder is expressed in nits.
-- When vs-placebo is unavailable, unusable, or fails at runtime, Frame Compare keeps
-  its existing fallback policy and discloses `frame_compare_peak_scaled_rational_v1`
-  per clip, rather than the requested curve. Diagnostic overlays say
-  `Tonemap: fallback (peak-scaled) → <target> nits`; one render warning names all
-  affected clips and their cause classes. Signature/configuration errors remain fatal.
-  The pre-run CLI preview describes requested settings, not applied output facts.
+- HDR screenshots with tonemapping enabled require a working vs-placebo plugin
+  and libplacebo runtime. A missing or unusable plugin or a mapping failure stops
+  rendering with a typed error. SDR screenshots do not require the plugin.
+  The pre-run CLI preview describes requested settings.
 - Picture type is collected from the exact selected original source frame. Its absence
   is nonfatal and is omitted from baked text rather than inferred from keyframe status.
 - Selected-frame Dolby Vision RPU presence is collected from that same original
@@ -1411,11 +1419,9 @@ its core. When unset, neither process changes the VapourSynth default.
 `[tmdb].timeout_seconds` defaults to `10.0` and must be finite and at least
 `1.0` second.
 
-`[tmdb].unattended` remains an accepted, persisted boolean with default `false`.
-It currently has no behavioral effect: both values use the resolver's selected
-match when available and otherwise continue without a match. Neither value opens
-an interactive metadata chooser. Keeping the key accepted preserves existing
-configuration files; it does not select a separate service policy.
+Metadata lookup uses the selected match when available and otherwise continues
+without a match. Known release years outside `tmdb.year_tolerance` are ineligible
+for automatic matching, including through aliases.
 
 ## Config-Only Analysis Surface
 
@@ -1690,10 +1696,17 @@ the first Tool Panel tab when VSView constructs the sidebar for this workflow.
 
 The generated session carries a UUID, one reference role, ordered comparison
 roles/keys/ordinals, presentation names, and S1 short names for the hint rows.
-Metadata v6 carries one JSON value per comparison with `current_authority`,
+Before saving, the complete offset set must leave a shared range within the
+configured source trims. The same rule applies to reusable offsets. Individually
+valid pairs alone do not establish that all clips overlap.
+
+Video observations may appear in the evidence even when the audio decision
+withholds a candidate. Only that decision supplies a candidate offset.
+Metadata v7 carries one JSON value per comparison with `current_authority`,
 `decision_state`, `candidate_offset`, `summary_lines`, and `detail_lines`. The
 parent prepares the summary and detail text. The panel preserves its wording and
-adds any source-bound messages. The v6 payload replaces the stripped audio attempt.
+adds any source-bound messages. Each output carries the original source-frame bounds of its base trim in
+`frame_compare_base_start` and `frame_compare_base_stop` (exclusive).
 
 `current_authority` holds the applied offset and its origin. An unapplied comparison
 has a null authority offset and origin `none`. The decision state and candidate offset
@@ -1705,8 +1718,8 @@ validates saved raw frame indices against `AlignmentClipRequest.source_frame_cou
 
 Generated scripts carry the metadata version from the Frame Compare installation
 that wrote them. The runtime checks this version before loading sources and asks
-for a regenerated session if the version is missing or differs from v6. The panel
-requires v6 output metadata, rejects mixed Frame Compare sessions, and remains inert
+for a regenerated session if the version is missing or differs from v7. The panel
+requires v7 output metadata, rejects mixed Frame Compare sessions, and remains inert
 in ordinary VSView sessions. The result sidecar remains schema v1 with an
 ordered whole-set decision list of `confirmed` and `keep_current` actions. Frame
 Compare derives the sibling result path from the generated script. It rejects missing,
@@ -1813,21 +1826,19 @@ dedicated `run` flags for them:
   directly. Fpng maps `0..3` to `0`, `4..6` to `1`, and `7..9` to `2`;
   unsupported values fail config validation rather than being silently clamped.
 
-The ffprobe HDR metadata probe has a fixed 15-second timeout.
+The ffprobe source admission header probe has a fixed 15-second timeout.
 
 ## Config Validation, Logging, And Migration
 
-Unknown keys at the root of the config remain ignored so a config can carry
-top-level sections owned by other tools. Every Frame Compare-owned nested
-config table rejects unknown keys, including nested source override and active
-rectangle tables. A misspelled or stale key inside an owned table therefore
-fails config validation instead of silently using a default. Its error names the
+Frame Compare owns the whole selected configuration file. Unknown root sections
+and unknown keys in any table, including source overrides and active rectangles,
+fail validation before an in-place write. The error names the
 selected configuration file as context, gives the full dotted key and suggests up
 to three keys from that table. Invalid values show the expected value or constraint
 and the supplied value, subject to redaction. Validation after merging settings
 reports the effective configuration and lists the selected file as context.
 
-Validation details retain rejected non-secret inputs for diagnostics. Inputs at
+Validation details omit values of unknown keys and retain rejected non-secret inputs for known settings. Inputs at
 `slowpics.webhook_url` and `tmdb.api_key` are always replaced with `<redacted>`
 before human, JSON, doctor, preset, or other typed config errors can expose them.
 TOML syntax diagnostics include a fixed message and any available parser location.
@@ -1865,9 +1876,7 @@ Nested config validation rejects these keys:
 - Remove `logging.file`; Frame Compare does not support config-driven file
   logging.
 
-The schema has no root `[diagnostics]` table or `DiagnosticsConfig` owner.
-Remove any `[diagnostics]` table. Unknown root sections are ignored, so the table
-has no effect.
+Remove retired `[diagnostics]`, `paths.config_dir` and `tmdb.unattended` settings.
 There is no `per_frame_nits` replacement: selection scores are not luminance
 measurements, and tonemap targets describe an applied transform rather than
 observed source-frame brightness.
@@ -2105,7 +2114,7 @@ run folder also shares bounded labels, pseudonymous source identity digests, sel
 stream metadata, and timing evidence.
 
 Diagnostic files are never read for offset selection, trim application, or shared
-cache reuse. Native metadata v6 carries presentation text and the fields used for
+cache reuse. Native metadata v7 carries presentation text and the fields used for
 authority and opening hints. The full structured attempt remains in the run
 diagnostic. Missing, edited, corrupt, or unsupported artifacts cannot authorize an
 offset or act as a negative cache. Ordinary write failure warns and leaves in-memory
@@ -2127,11 +2136,10 @@ persistence. `run --write-config`, `preset apply`, and `preset save` preserve th
 authored relative or absolute `paths.generated_dir` string; runtime resolution does
 not rewrite the saved value.
 
-Before writing, `run --write-config` rejects effective configs that combine
-`audio_alignment.previous_offsets = "prompt"` or `"always"` with
-`audio_alignment.force_interactive = true`, and rejects those reuse modes when
-`audio_alignment.cache_results = false`. The config is not written when either
-conflict is present.
+Effective configuration validation rejects `audio_alignment.previous_offsets`
+set to `"prompt"` or `"always"` with `audio_alignment.force_interactive = true`
+or `audio_alignment.cache_results = false`. This includes preset application.
+No file is written on validation failure.
 
 The following `run` flags are runtime-only and do not persist through `--write-config`:
 
@@ -2182,10 +2190,10 @@ identity. Its BT.1886 SDR output is converted once to endpoint-relative sRGB bef
 RGB8 quantization, using the configured destination black and target white. The
 converted frames carry truthful full-range RGB, sRGB transfer and BT.709 primaries
 and no stale source HDR metadata. PNG encoding preserves those samples; the existing
-PNG output guard remains separate from tonemap input admission: both tonemapping
-backends reject an inspected input frame explicitly tagged as limited-range RGB
+PNG output guard remains separate from tonemap input admission: tonemapping
+rejects an inspected input frame explicitly tagged as limited-range RGB
 instead of relabeling its samples as full-range.
-SDR sources and the degraded fallback do not inherit this libplacebo-specific
+SDR sources do not inherit this libplacebo-specific
 conversion or destination-black assumption.
 
 `color.tonemap_speed` is orthogonal to presets. `quality` is the default and keeps
@@ -2194,19 +2202,21 @@ uses source metadata or the resolved static peak hint, so still preparation can 
 one stateless native mapper. `--tm-speed` takes precedence over the config value for
 one run; like the other mapped rendering overrides, it is persisted only with
 `--write-config`. This speed choice is disclosed in requested and applied report
-controls, while the degraded fallback ignores it and retains its existing effective
 controls.
 
 Configured VSView alignment previews use the same resolved tone settings when
 `color.enable_tonemap` is enabled. HDR evidence comes from the original loaded
-source, with the existing metadata probe for unspecified signals. Mapping happens
+source, with the admitted stream metadata for unspecified signals. Mapping happens
 before preview defaults and overlays; mapped output retains its sRGB properties.
+If the plugin is missing or unavailable, the review session shows the original
+HDR source for alignment and warns that brightness and colors may be inaccurate.
+This preview never substitutes for a tonemapped screenshot.
 Both speeds use the sequence policy: quality previews retain temporal peak
 measurement, while quality screenshots measure each still independently. Fast
-previews and screenshots use the same metadata peak policy. SDR sources, sessions
-with mapping disabled, and sessions without settings use the regular preview path.
+previews and screenshots use the same metadata peak policy. SDR sources and
+sessions with mapping disabled use the regular preview path.
 Review outputs keep original frame positions/counts, reference FPS, ordering,
-`hdr=False` registration, metadata v6 review authority, and result-v1 sidecar identity.
+`hdr=False` registration, metadata v7 review authority, and result-v1 sidecar identity.
 
 ## `wizard` Command Contract
 
@@ -2242,10 +2252,8 @@ Review outputs keep original frame positions/counts, reference FPS, ordering,
   precedence during a later run, so the review states that the environment may
   override this file baseline.
 - Existing TOML is parsed and validated without environment precedence, then used as
-  the persistence base. Confirmed partial patches preserve unrelated supported and
-  unknown root values, explicit empty values, dates/times, nested tables,
-  arrays-of-tables, and file-resident secrets other than `slowpics.webhook_url` and
-  `tmdb.api_key`. A confirmed wizard rewrite removes both secrets through the shared
+  the persistence base. Confirmed partial patches preserve unrelated supported
+  settings and explicitly authored empty values. A confirmed wizard rewrite removes both secrets through the shared
   config-persistence policy; a true no-op leaves the original file byte-for-byte.
   Environment-only values are neither displayed nor persisted. Wizard validation
   errors redact every raw Pydantic input.

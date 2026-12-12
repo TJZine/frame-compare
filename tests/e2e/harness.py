@@ -8,11 +8,11 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
+from importlib.metadata import files
 from pathlib import Path
 from typing import Any
 
@@ -48,15 +48,13 @@ _SAFE_DEFAULTS = {
 
 
 def resolve_entry_point() -> Path:
-    executable_dir = Path(sys.executable).resolve().parent
-    for name in ("frame-compare.exe", "frame-compare"):
-        candidate = executable_dir / name
-        if candidate.is_file():
-            return candidate
-    found = shutil.which("frame-compare")
-    if found is not None:
-        return Path(found)
-    raise FileNotFoundError("could not find frame-compare next to sys.executable or on PATH")
+    # The Docker test image uses a user install, while local development uses a venv.
+    for entry in files("frame-compare") or ():
+        if entry.name in {"frame-compare", "frame-compare.exe"}:
+            launcher = Path(entry.locate()).resolve()
+            if launcher.is_file():
+                return launcher
+    raise FileNotFoundError("the installed frame-compare distribution has no console launcher")
 
 
 def _child_environment() -> dict[str, str]:

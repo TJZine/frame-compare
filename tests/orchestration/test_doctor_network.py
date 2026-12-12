@@ -19,6 +19,22 @@ def _clear_tmdb_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FRAME_COMPARE_TMDB__ENABLED", raising=False)
 
 
+def test_check_tmdb_reports_malformed_environment_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _clear_tmdb_env(monkeypatch)
+    monkeypatch.setenv("FRAME_COMPARE_TMDB", '{"api_key":"private-broken-value"')
+    tmdb_check = next(check for check in collect_checks() if check.name == "tmdb_api_key")
+
+    result = tmdb_check.check_fn()
+
+    assert result.passed is False
+    assert "Could not decode" in result.message
+    assert result.hint and "JSON syntax" in result.hint
+    assert "private-broken-value" not in str(result)
+
+
 def test_check_tmdb_api_key_fails_with_malformed_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -117,9 +133,9 @@ def test_check_tmdb_api_key_fails_with_malformed_env(
         pytest.param(
             "[tmdb]\nunknown = true",
             False,
-            "TMDB configuration could not be loaded",
-            "Fix the reported config/environment validation errors, then rerun doctor",
-            False,
+            "tmdb.unknown: unknown key",
+            "Closest valid keys for tmdb.unknown",
+            True,
             "API_KEY",
             {"exception_type": "ConfigValidationError"},
             False,
@@ -148,7 +164,7 @@ def test_check_tmdb_workspace_config(
     _clear_tmdb_env(monkeypatch)
     result = tmdb_check.check_fn()
     assert result.passed is passed
-    assert result.message == message
+    assert message in result.message
     if hint_fragment:
         assert result.hint is not None
         assert hint is not None

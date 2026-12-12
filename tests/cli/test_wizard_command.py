@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import shlex
 import tomllib
-from datetime import UTC, date, datetime, time
 from pathlib import Path
 
 import pytest
@@ -360,11 +359,6 @@ def test_existing_config_preserves_raw_values_but_strips_generated_secrets(
         config_path.parent.mkdir()
         config_path.write_text(
             """\
-title = "unknown root"
-day = 2026-07-14
-clock = 01:02:03
-stamp = 2026-07-14T01:02:03Z
-
 [paths]
 input_dir = "comparison_videos"
 
@@ -379,12 +373,6 @@ webhook_url = "https://secret.invalid/token"
 
 [tmdb]
 api_key = "sentinel-secret"
-
-[unknown.nested]
-empty = ""
-
-[[unknown.items]]
-name = "first"
 """,
             encoding="utf-8",
         )
@@ -397,11 +385,7 @@ name = "first"
         for secret in ("sentinel-secret", "secret.invalid", "environment-only-secret"):
             assert secret not in combined
         payload = tomllib.loads(config_path.read_text(encoding="utf-8"))
-        assert payload["title"] == "unknown root"
-        assert payload["day"] == date(2026, 7, 14)
-        assert payload["clock"] == time(1, 2, 3)
-        assert payload["stamp"] == datetime(2026, 7, 14, 1, 2, 3, tzinfo=UTC)
-        assert payload["unknown"] == {"nested": {"empty": ""}, "items": [{"name": "first"}]}
+        assert payload["slowpics"]["title"] == ""
         assert "api_key" not in payload["tmdb"]
         assert "webhook_url" not in payload["slowpics"]
         assert "environment-only-secret" not in config_path.read_text(encoding="utf-8")
@@ -707,22 +691,22 @@ def test_existing_environment_expanded_input_is_validated_without_rewriting(
         assert config_path.read_bytes() == original
 
 
-def test_invalid_existing_contained_path_fails_before_prompts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("key", ["other_tool", "TMDB", "_case_sensitive", "_build_sources"])
+def test_existing_foreign_root_fails_before_prompts(
+    key: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with isolated_cli_filesystem(tmp_path, monkeypatch):
         root, config_path = _workspace()
         config_path.parent.mkdir()
-        config_path.write_text(
-            '[paths]\ninput_dir = "comparison_videos"\nconfig_dir = "../escape"\n',
-            encoding="utf-8",
-        )
+        original = f"[{key}]\nenabled = true\n".encode()
+        config_path.write_bytes(original)
 
         result = _invoke(root, "")
 
-        assert result.exit_code == int(ExitCode.INPUT_ERROR)
+        assert result.exit_code == int(ExitCode.CONFIG_ERROR)
         assert result.stdout == ""
-        assert "FC-3009" in result.stderr
+        assert f"{key}: unknown key" in result.stderr
+        assert config_path.read_bytes() == original
 
 
 @pytest.mark.parametrize("generated_value", ["/", "C:\\", "\\\\server\\share"])

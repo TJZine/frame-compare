@@ -38,6 +38,8 @@ from frame_compare.services.types import (
 from frame_compare.vsview.alignment_review_contract import (
     ALIGNMENT_REVIEW_METADATA_ALIGNMENT_KEY,
     ALIGNMENT_REVIEW_METADATA_AUDIO_REVIEW_KEY,
+    ALIGNMENT_REVIEW_METADATA_BASE_START_KEY,
+    ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY,
     ALIGNMENT_REVIEW_METADATA_NAME_KEY,
     ALIGNMENT_REVIEW_METADATA_ORDINAL_KEY,
     ALIGNMENT_REVIEW_METADATA_ROLE_KEY,
@@ -179,6 +181,8 @@ def _reference_output(*, frame_count: int = 200) -> Any:
             ALIGNMENT_REVIEW_METADATA_SESSION_ID_KEY: _SESSION_ID,
             ALIGNMENT_REVIEW_METADATA_ROLE_KEY: "reference",
             ALIGNMENT_REVIEW_METADATA_NAME_KEY: "Reference master",
+            ALIGNMENT_REVIEW_METADATA_BASE_START_KEY: 0,
+            ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY: frame_count,
         },
     )
 
@@ -200,6 +204,8 @@ def _comparison_output(
             ALIGNMENT_REVIEW_METADATA_ORDINAL_KEY: ordinal,
             ALIGNMENT_REVIEW_METADATA_ROLE_KEY: "comparison",
             ALIGNMENT_REVIEW_METADATA_NAME_KEY: f"Comparison {ordinal} source",
+            ALIGNMENT_REVIEW_METADATA_BASE_START_KEY: 0,
+            ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY: frame_count,
             ALIGNMENT_REVIEW_METADATA_AUDIO_REVIEW_KEY: (
                 _audio_review(suggestion) if audio_review is None else audio_review
             ),
@@ -335,7 +341,7 @@ def test_panel_reports_invalid_workspace_metadata(tmp_path: Path, problem: str) 
     elif problem == "old-version":
         assert "newly generated session" in message
         assert "metadata v1" in message
-        assert "requires v6" in message
+        assert f"requires v{ALIGNMENT_REVIEW_METADATA_VERSION}" in message
         assert not panel.keep_button.isEnabled()
     else:
         assert (
@@ -442,7 +448,7 @@ def test_panel_summary_preserves_target_boundary_copy(tmp_path: Path, boundary: 
         )
 
 
-def test_actual_v6_native_payload_preserves_panel_copy(
+def test_actual_native_payload_preserves_panel_copy(
     tmp_path: Path,
 ) -> None:
     attempt = production_nested_targets_attempt()
@@ -908,6 +914,29 @@ def test_authority_origin_consistently_drives_alignment_presentation(
         if manual
         else "Accepted alignment retained: +0f"
     )
+
+
+@pytest.mark.parametrize(("offset", "trim_start"), [(150, 0), (90, 20)])
+def test_known_offsets_reject_individually_valid_pairs_without_shared_frames(
+    tmp_path: Path,
+    offset: int,
+    trim_start: int,
+) -> None:
+    panel, api, script = _panel(tmp_path, comparison_count=2)
+    api.voutputs[1].kwargs[ALIGNMENT_REVIEW_METADATA_BASE_START_KEY] = trim_start
+    _call_hook(panel.on_workspace_loaded)
+    panel.manual_toggle.click()
+    panel.basis_selector.setCurrentIndex(1)
+    panel.offset_inputs[0].setText(f"+{offset}")
+    panel.offset_inputs[1].setText(f"-{offset}")
+    panel.use_positions_button.click()
+
+    assert "No overlapping frames" in panel.error_label.text()
+    assert not script.with_suffix(".alignment-result.json").exists()
+
+    panel.offset_inputs[1].setText("-7")
+    panel.use_positions_button.click()
+    assert _read_result(script)["decisions"]
 
 
 def test_known_offsets_are_whole_set_and_serialize_canonical_pairs(tmp_path: Path) -> None:

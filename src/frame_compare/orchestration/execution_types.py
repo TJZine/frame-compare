@@ -6,12 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from frame_compare.analysis.types import (
-    FrameMetrics,
-    SelectionBreakdown,
-    SelectionDetail,
-    SelectionDetailsByFrame,
-)
+from frame_compare.analysis.types import FrameMetrics, SelectionBreakdown
 from frame_compare.config.schema import ConfigSchema
 from frame_compare.orchestration.context import ClipState
 from frame_compare.orchestration.types import (
@@ -38,25 +33,17 @@ class RenderArtifacts:
 
 @dataclass(frozen=True)
 class FramePlanPhaseOutput:
-    selected_frames: list[int]
-    selection_breakdown: SelectionBreakdown = field(default_factory=SelectionBreakdown)
-    selection_details_by_source_frame: SelectionDetailsByFrame = field(
-        default_factory=dict[int, SelectionDetail]
-    )
+    selection: SelectionBreakdown
     warnings: list[RunWarning] = field(default_factory=list[RunWarning])
 
 
 @dataclass(frozen=True)
 class AnalyzePhaseOutput:
-    selected_frames: list[int]
-    selection_breakdown: SelectionBreakdown
+    selection: SelectionBreakdown
     metrics_cache_hit: bool
     analysis_metrics: FrameMetrics
-    selection_details_by_source_frame: SelectionDetailsByFrame = field(
-        default_factory=dict[int, SelectionDetail]
-    )
     warnings: list[RunWarning] = field(default_factory=list[RunWarning])
-    replaces_frame_plan_selection: bool = False
+    supersedes_frame_plan_warnings: bool = False
     success_summary: str | None = None
 
 
@@ -64,9 +51,7 @@ class AnalyzePhaseOutput:
 class AlignPhaseOutput:
     reference: ClipState
     comparisons: list[ClipState]
-    selected_frames: list[int]
-    selection_breakdown: SelectionBreakdown | None = None
-    selection_details_by_source_frame: SelectionDetailsByFrame | None = None
+    selection: SelectionBreakdown
     warnings: list[RunWarning] = field(default_factory=list[RunWarning])
     success_summary: str | None = None
     alignment_summary: AlignmentSummary | None = None
@@ -139,8 +124,11 @@ class RunArtifacts:
 class ExecutionState:
     """Mutable state accumulated by the run steps."""
 
+    workspace: WorkspacePaths | None = None
+    clip_count: int = 0
+    selected_frame_count: int | None = None
+    preflight_warnings: list[RunWarning] = field(default_factory=list[RunWarning])
     artifacts: RunArtifacts = field(default_factory=RunArtifacts)
-    frame_plan_warnings: list[RunWarning] = field(default_factory=list[RunWarning])
     phase_timings: dict[str, float] = field(default_factory=dict[str, float])
     # Measured VSView review wait for the human summary (memory only: never a
     # phase timing, never persisted to the run record or JSON output).
@@ -163,10 +151,7 @@ class PrepState:
     config: ConfigSchema
     input_videos: list[Path]
     clips: list[ClipState]
-    artifacts: RunArtifacts
     metadata_prefetch: MetadataPrefetch
-    preflight_warnings: list[RunWarning]
-    preflight_duration: float
     load_sources_start: float
     selection_domain: PreparedSelectionDomain
     load_source_diagnostics: list[str] = field(default_factory=list[str])

@@ -3,6 +3,7 @@ from __future__ import annotations
 import tomllib
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -229,6 +230,31 @@ results = ["not metadata"]
         encoding="utf-8",
     )
     assert TmdbCache(cache_path).get_search(endpoint, params) is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("field", "old", "invalid"),
+    [("tmdb_id", "2", "-2"), ("title", '"Invalid"', '"   "')],
+)
+async def test_cache_skips_malformed_metadata_and_keeps_neighbor(
+    tmp_path: Path, field: str, old: str, invalid: str
+) -> None:
+    cache = TmdbCache(tmp_path / "tmdb.toml")
+    endpoint = "https://api.example.test/search/movie"
+    invalid_params = _search_params("Invalid")
+    valid_params = _search_params("Neighbor")
+    neighbor = replace(_movie(1, "Neighbor"), original_title="")
+    await cache.store_search(endpoint, invalid_params, [_movie(2, "Invalid")])
+    await cache.store_search(endpoint, valid_params, [neighbor])
+    persisted = cache.path.read_text(encoding="utf-8")
+    changed = persisted.replace(f"\n{field} = {old}\n", f"\n{field} = {invalid}\n")
+    assert changed != persisted
+    cache.path.write_text(changed, encoding="utf-8")
+
+    reopened = TmdbCache(cache.path)
+    assert reopened.get_search(endpoint, invalid_params) is None
+    assert reopened.get_search(endpoint, valid_params) == [neighbor]
 
 
 @pytest.mark.parametrize(

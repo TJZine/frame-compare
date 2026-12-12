@@ -3,23 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
-from fractions import Fraction
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import structlog
 
-from frame_compare.analysis.errors import SelectionError, SelectionFailureKind
+from frame_compare.analysis.errors import (
+    MetricsCalculationError,
+    SelectionError,
+    SelectionFailureKind,
+)
 from frame_compare.analysis.metrics import slice_frame_metrics
 from frame_compare.analysis.selection import select_frames, select_random_frames
-from frame_compare.analysis.types import (
-    FrameMetrics,
-    SelectionBreakdown,
-    SelectionDetail,
-    SelectionDetailsByFrame,
-)
-from frame_compare.config.schema import AnalysisConfig
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.orchestration.context import ClipAlignmentState, ClipState, RunContext
 from frame_compare.orchestration.execution_types import AlignPhaseOutput
 from frame_compare.orchestration.full_window_retry import (
@@ -27,13 +24,8 @@ from frame_compare.orchestration.full_window_retry import (
     raise_if_full_window_retry_runtime_failed,
 )
 from frame_compare.orchestration.phase_selection import (
-    build_initial_selection_details_by_source_frame,
-    selection_breakdown_with_source_offset,
-    selection_details_with_source_offset,
-    selection_timecode_for_frame,
     shared_range_drop_warning,
     shared_source_frame_range,
-    source_frames_for_reference_base_domain,
 )
 from frame_compare.orchestration.presentation import join_source_names
 from frame_compare.render.prepare import resolve_tonemap_settings
@@ -41,8 +33,7 @@ from frame_compare.services.alignment import (
     align_clips_from_request,
     format_rejected_alignment_warning,
 )
-from frame_compare.services.alignment_math import calculate_alignment_trims
-from frame_compare.services.errors import AudioAlignmentError
+from frame_compare.services.errors import AlignmentApplicationError, AudioAlignmentError
 from frame_compare.services.release_identity import (
     ShortNameSource,
     common_content_identity,
@@ -55,6 +46,7 @@ from frame_compare.services.types import (
     AlignmentConfig,
     ComparisonResolution,
 )
+from frame_compare.utils.alignment_math import aligned_frame_ranges
 from frame_compare.utils.progress_protocol import AlignmentSummary, AlignmentSummaryEntry
 from frame_compare.utils.run_warnings import RunWarning
 from frame_compare.utils.terminal_theme import format_duration
@@ -75,7 +67,6 @@ if TYPE_CHECKING:
 async def run_align_phase(
     ctx: RunContext,
     *,
-    selected_frames: list[int],
     vs_loader: VSLoader | None = None,
     verbose: bool = False,
     quiet: bool = False,
@@ -86,7 +77,7 @@ async def run_align_phase(
         return AlignPhaseOutput(
             reference=ctx.reference,
             comparisons=list(ctx.comparisons),
-            selected_frames=list(selected_frames),
+            selection=ctx.selection.breakdown,
         )
     alignment_config = AlignmentConfig(
         enable=ctx.config.audio_alignment.enable,
@@ -157,132 +148,41 @@ async def run_align_phase(
                 audio_attempt=result.audio_attempt,
             )
         )
-    calculator_offsets = [
-        None
-        if comp.alignment is None
-        else (
-            comp.alignment.relative_offset_frames
-            - ctx.reference.trim.trim_start_frames
-            + comp.trim.trim_start_frames
-        )
-        for comp in updated_comparisons
-    ]
+    offsets = [result.frame_offset for result in results]
+    has_accepted_offset = any(offset is not None for offset in offsets)
     try:
-        ref_trim, comp_trims = calculate_alignment_trims(
-            ref_num_frames=ctx.reference.effective_num_frames(),
-            comp_offsets=calculator_offsets,
-            comp_num_frames=[comp.effective_num_frames() for comp in updated_comparisons],
+        ranges = aligned_frame_ranges(
+            alignment_request.reference.base_frames,
+            [clip.base_frames for clip in alignment_request.comparisons],
+            offsets,
         )
-        reference = _compose_alignment_trim(ctx.reference, ref_trim)
+        if ranges is None:
+            raise AudioAlignmentError("No overlapping frames after alignment normalization.")
+        ref_trim, comp_trims = ranges
+        reference = _with_aligned_range(ctx.reference, ref_trim)
         comparisons = [
-            _compose_alignment_trim(comp, comp_trim)
+            _with_aligned_range(comp, comp_trim)
             for comp, comp_trim in zip(updated_comparisons, comp_trims, strict=True)
         ]
-        selection_source_window = _selection_source_window_for_alignment(ctx)
-        selected_source_frames = source_frames_for_reference_base_domain(
-            reference=ctx.reference,
-            selected_frames=selected_frames,
-        )
-        normalized_selection = _normalize_selected_frames_for_trimmed_domain(
-            selected_frames=selected_source_frames,
-            user_source_frames=set(ctx.config.analysis.user_frames),
-            reference=reference,
-            comparisons=comparisons,
-            selection_source_window=selection_source_window,
-            generated_requested_count=ctx.config.analysis.generated_frame_count,
-            seed=ctx.config.analysis.random_seed,
-            allow_fallback=(
-                ctx.config.analysis.generated_frame_count > 0
-                and ctx.selection_domain.full_window_retry_override is None
-            ),
-            require_full_generated_selection=ctx.selection_domain.full_window_retry_override
-            is not None,
-        )
+        selection = _select_in_aligned_range(ctx, shared_source_frame_range(reference, comparisons))
     except SelectionError as error:
         raise_if_full_window_retry_failed(ctx, error)
+        if has_accepted_offset:
+            raise _alignment_application_error(error) from error
         raise
-    except AudioAlignmentError as error:
+    except (AudioAlignmentError, MetricsCalculationError) as error:
         raise_if_full_window_retry_runtime_failed(ctx, error)
+        if has_accepted_offset:
+            raise _alignment_application_error(error) from error
         raise
-    normalized_selected_frames = normalized_selection.selected_frames
-    if normalized_selection.dropped_user_source_frames:
-        warnings.append(
-            shared_range_drop_warning(tuple(normalized_selection.dropped_user_source_frames))
-        )
-    selection_breakdown: SelectionBreakdown | None = None
-    selection_details_by_source_frame: SelectionDetailsByFrame | None = None
-    if normalized_selection.used_fallback_frame_plan and ctx.selection.analysis_metrics is not None:
-        configured_user_source_frames = set(ctx.config.analysis.user_frames)
-        normalized_user_frames = [
-            frame
-            for frame in normalized_selected_frames
-            if frame + reference.trim.trim_start_frames in configured_user_source_frames
-        ]
-        try:
-            trimmed_selection = _reselect_frames_for_trimmed_overlap(
-                metrics=ctx.selection.analysis_metrics,
-                reference=reference,
-                comparisons=comparisons,
-                selection_source_window=selection_source_window,
-                config=ctx.config.analysis,
-                accepted_user_source_frames={
-                    frame + reference.trim.trim_start_frames for frame in normalized_user_frames
-                },
-            )
-        except SelectionError as error:
-            raise_if_full_window_retry_failed(ctx, error)
-            raise
-        if trimmed_selection is not None:
-            normalized_selected_frames = sorted(
-                {*normalized_user_frames, *trimmed_selection.selected_frames}
-            )
-            selection_breakdown = trimmed_selection.selection_breakdown
-            if normalized_user_frames:
-                selection_breakdown = SelectionBreakdown(
-                    user=[
-                        frame + reference.trim.trim_start_frames for frame in normalized_user_frames
-                    ],
-                    quantile_dark=selection_breakdown.quantile_dark,
-                    quantile_bright=selection_breakdown.quantile_bright,
-                    motion=selection_breakdown.motion,
-                    random=selection_breakdown.random,
-                )
-            selection_details_by_source_frame = trimmed_selection.selection_details_by_source_frame
-            if normalized_user_frames:
-                user_selection_details = {
-                    frame + reference.trim.trim_start_frames: SelectionDetail(
-                        frame_index=frame + reference.trim.trim_start_frames,
-                        label="User",
-                        source="frame_plan",
-                        timecode=selection_timecode_for_frame(
-                            frame + reference.trim.trim_start_frames,
-                            reference.effective_fps,
-                        ),
-                        clip_role="frame_plan",
-                        notes="user",
-                    )
-                    for frame in normalized_user_frames
-                }
-                selection_details_by_source_frame = {
-                    **selection_details_by_source_frame,
-                    **user_selection_details,
-                }
-    elif normalized_selection.used_fallback_frame_plan:
-        selection_breakdown = SelectionBreakdown(
-            user=normalized_selection.user_source_frames,
-            random=normalized_selection.generated_source_frames,
-        )
-        selection_details_by_source_frame = build_initial_selection_details_by_source_frame(
-            user_source_frames=normalized_selection.user_source_frames,
-            random_source_frames=normalized_selection.generated_source_frames,
-            fps=reference.effective_fps,
-        )
+
+    dropped = tuple(frame for frame in ctx.selection.breakdown.user if frame not in selection.user)
+    if dropped:
+        warnings.append(shared_range_drop_warning(dropped))
     return AlignPhaseOutput(
         reference=reference,
         comparisons=comparisons,
-        selected_frames=normalized_selected_frames,
-        selection_breakdown=selection_breakdown,
-        selection_details_by_source_frame=selection_details_by_source_frame,
+        selection=selection,
         warnings=warnings,
         alignment_summary=_align_success_summary(
             request=alignment_request,
@@ -490,319 +390,98 @@ def _alignment_clip_request(
     )
 
 
-def _selection_source_window_for_alignment(ctx: RunContext) -> tuple[int, int] | None:
-    if ctx.selection_domain.selection_window.frame_count <= 0:
-        return None
-    source_start = (
-        ctx.reference.trim.trim_start_frames + ctx.selection_domain.selection_window.start_frame
+def _alignment_application_error(
+    error: SelectionError | AudioAlignmentError | MetricsCalculationError,
+) -> AlignmentApplicationError:
+    if isinstance(error, SelectionError):
+        reason = f"{error.reason} (requested {error.requested}, found {error.found})"
+    elif isinstance(error, AudioAlignmentError):
+        reason = error.reason
+    else:
+        reason = error.context.message
+    return AlignmentApplicationError(
+        reason,
+        category="invalid_aligned_selection",
+        stage="apply",
+        hint="Choose frames in the shared aligned range or adjust the requested frame count.",
     )
-    source_end = (
-        ctx.reference.trim.trim_start_frames
-        + ctx.selection_domain.selection_window.end_frame_exclusive
-    )
-    return source_start, source_end
 
 
-def _compose_alignment_trim(clip: ClipState, alignment_trim: tuple[int, int | None]) -> ClipState:
-    base_end = (
-        clip.trim.trim_end_frame_inclusive
-        if clip.trim.trim_end_frame_inclusive is not None
-        else clip.probe.num_frames - 1
-    )
-    alignment_end = (
-        clip.trim.trim_start_frames + alignment_trim[1]
-        if alignment_trim[1] is not None
-        else base_end
-    )
+def _with_aligned_range(clip: ClipState, frames: range) -> ClipState:
     return clip.with_trim(
-        trim_start_frames=clip.trim.trim_start_frames + alignment_trim[0],
-        trim_end_frame_inclusive=min(base_end, alignment_end),
+        trim_start_frames=frames.start,
+        trim_end_frame_inclusive=frames.stop - 1,
     )
 
 
-@dataclass(frozen=True)
-class _TrimmedOverlapSelection:
-    selected_frames: list[int]
-    selection_breakdown: SelectionBreakdown
-    selection_details_by_source_frame: SelectionDetailsByFrame
-
-
-@dataclass(frozen=True, slots=True)
-class _NormalizedFrameSelection:
-    selected_frames: list[int]
-    used_fallback_frame_plan: bool
-    dropped_user_source_frames: list[int]
-    user_source_frames: list[int]
-    generated_source_frames: list[int]
-
-
-def _reselect_frames_for_trimmed_overlap(
-    *,
-    metrics: FrameMetrics,
-    reference: ClipState,
-    comparisons: list[ClipState],
-    selection_source_window: tuple[int, int] | None,
-    config: AnalysisConfig,
-    accepted_user_source_frames: set[int],
-) -> _TrimmedOverlapSelection | None:
-    selectable_start, selectable_length = _selectable_aligned_source_window(
-        reference=reference,
-        comparisons=comparisons,
-        selection_source_window=selection_source_window,
-    )
-    target_count = config.generated_frame_count
-    if selectable_length <= 0 or target_count <= 0:
-        return None
-    if target_count > selectable_length:
-        raise SelectionError(
-            "insufficient generated candidates after alignment",
-            requested=target_count,
-            found=selectable_length,
-            kind=SelectionFailureKind.INSUFFICIENT_ALIGNED_CANDIDATES,
-        )
-    metric_reference_start = (
-        selection_source_window[0]
-        if selection_source_window is not None
-        else metrics.metadata.metric_source_start
-    )
-    trimmed_metrics = slice_frame_metrics(
-        metrics=metrics,
-        start_index=selectable_start - metric_reference_start,
-        frame_count=selectable_length,
-    )
-    local_user_frames = sorted(
-        frame - selectable_start
-        for frame in accepted_user_source_frames
-        if selectable_start <= frame < selectable_start + selectable_length
-    )
-    trimmed_selection = select_frames(
-        metrics=trimmed_metrics,
-        config=config.model_copy(
-            update=_generated_selection_counts(
-                config,
-                local_user_frames=local_user_frames,
-            )
-        ),
-        selection_fps=reference.effective_fps,
-    )
-    local_user_frame_set = set(local_user_frames)
-    return _TrimmedOverlapSelection(
-        selected_frames=[
-            frame + selectable_start - reference.trim.trim_start_frames
-            for frame in trimmed_selection.frames
-            if frame not in local_user_frame_set
-        ],
-        selection_breakdown=selection_breakdown_with_source_offset(
-            trimmed_selection.breakdown,
-            source_offset=selectable_start,
-        ),
-        selection_details_by_source_frame=selection_details_with_source_offset(
-            dict(trimmed_selection.selection_details),
-            source_offset=selectable_start,
-            source_fps=reference.effective_fps,
-        ),
-    )
-
-
-def _generated_selection_counts(
-    config: AnalysisConfig,
-    *,
-    local_user_frames: list[int],
-) -> dict[str, int | list[int]]:
-    return {
-        "user_frames": local_user_frames,
-        "dark_frame_count": config.dark_frame_count,
-        "bright_frame_count": config.bright_frame_count,
-        "motion_frame_count": config.motion_frame_count,
-        "random_frame_count": config.random_frame_count,
-    }
-
-
-def _normalize_selected_frames_for_trimmed_domain(
-    *,
-    selected_frames: list[int],
-    user_source_frames: set[int],
-    reference: ClipState,
-    comparisons: list[ClipState],
-    selection_source_window: tuple[int, int] | None,
-    generated_requested_count: int,
-    seed: int,
-    allow_fallback: bool = True,
-    require_full_generated_selection: bool = False,
-) -> _NormalizedFrameSelection:
-    selectable_start, selectable_length = _selectable_aligned_source_window(
-        reference=reference,
-        comparisons=comparisons,
-        selection_source_window=selection_source_window,
-    )
-    if selectable_length <= 0:
+def _select_in_aligned_range(ctx: RunContext, shared: range) -> SelectionBreakdown:
+    window = ctx.selection_domain.selection_window
+    window_start = ctx.reference.trim.trim_start_frames
+    if window.frame_count:
+        window_start += window.start_frame
+        window_stop = window_start + window.frame_count
+        shared = range(max(shared.start, window_start), min(shared.stop, window_stop))
+    if not shared:
         raise AudioAlignmentError("No overlapping frames remain after alignment.")
 
-    selectable_end = selectable_start + selectable_length
-    normalized_user_frames = sorted(
-        {
-            frame - reference.trim.trim_start_frames
-            for frame in selected_frames
-            if frame in user_source_frames and selectable_start <= frame < selectable_end
-        }
-    )
-    normalized_generated_frames = sorted(
-        {
-            frame - reference.trim.trim_start_frames
-            for frame in selected_frames
-            if frame not in user_source_frames
-            if selectable_start <= frame < selectable_end
-        }
-    )
-    selected_user_source_frames = sorted(set(selected_frames) & user_source_frames)
-    normalized_user_source_frames = {
-        frame + reference.trim.trim_start_frames for frame in normalized_user_frames
-    }
-    dropped_user_source_frames = [
-        frame for frame in selected_user_source_frames if frame not in normalized_user_source_frames
-    ]
-    generated_capacity = max(0, selectable_length - len(normalized_user_frames))
-    if generated_requested_count > generated_capacity:
+    initial = ctx.selection.breakdown
+    retained = initial.within(shared)
+    generated_count = len(initial) - len(initial.user)
+    retained_count = len(retained) - len(retained.user)
+    if not retained and generated_count == 0:
+        raise AudioAlignmentError("No selected frames remain after alignment.")
+    if retained_count == generated_count:
+        return retained
+
+    capacity = len(shared) - len(retained.user)
+    if generated_count > capacity:
         raise SelectionError(
             "insufficient generated candidates after alignment",
-            requested=generated_requested_count,
-            found=generated_capacity,
+            requested=generated_count,
+            found=capacity,
             kind=SelectionFailureKind.INSUFFICIENT_ALIGNED_CANDIDATES,
         )
-    generated_target_count = generated_requested_count
-    if (
-        require_full_generated_selection
-        and len(normalized_generated_frames) < generated_target_count
-    ):
+    if ctx.selection_domain.full_window_retry_override is not None:
         raise SelectionError(
             "insufficient generated frames after full-window retry alignment",
-            requested=generated_target_count,
-            found=len(normalized_generated_frames),
+            requested=generated_count,
+            found=retained_count,
             kind=SelectionFailureKind.INSUFFICIENT_ALIGNED_CANDIDATES,
         )
-    normalized_frames = sorted(
-        {*normalized_user_frames, *normalized_generated_frames[:generated_target_count]}
-    )
-    if generated_target_count <= 0:
-        if normalized_frames:
-            return _normalized_frame_selection_result(
-                selected_frames=normalized_frames,
-                used_fallback_frame_plan=False,
-                dropped_user_source_frames=dropped_user_source_frames,
-                reference_trim_start=reference.trim.trim_start_frames,
-                user_source_frames=user_source_frames,
+
+    config = ctx.config.analysis
+    local_users = [frame - shared.start for frame in retained.user]
+    metrics = ctx.selection.analysis_metrics
+    if metrics is not None:
+        return select_frames(
+            metrics=slice_frame_metrics(
+                metrics=metrics,
+                start_index=shared.start - window_start,
+                frame_count=len(shared),
+            ),
+            config=config.model_copy(
+                update={
+                    "user_frames": local_users,
+                    "dark_frame_count": len(initial.quantile_dark),
+                    "bright_frame_count": len(initial.quantile_bright),
+                    "motion_frame_count": len(initial.motion),
+                    "random_frame_count": len(initial.random),
+                }
+            ),
+            selection_fps=ctx.reference.effective_fps,
+        ).offset(shared.start)
+
+    # The provisional selection contains only explicitly requested User and Random frames.
+    return SelectionBreakdown(
+        user=retained.user,
+        random=tuple(
+            frame + shared.start
+            for frame in select_random_frames(
+                len(shared),
+                len(initial.random),
+                config.random_seed,
+                set(local_users),
+                selection_fps=ctx.reference.effective_fps,
             )
-        if not allow_fallback:
-            raise AudioAlignmentError("No selected frames remain after alignment.")
-        return _normalized_frame_selection_result(
-            selected_frames=[],
-            used_fallback_frame_plan=False,
-            dropped_user_source_frames=dropped_user_source_frames,
-            reference_trim_start=reference.trim.trim_start_frames,
-            user_source_frames=user_source_frames,
-        )
-    if not allow_fallback:
-        if not normalized_frames:
-            raise AudioAlignmentError("No selected frames remain after alignment.")
-        return _normalized_frame_selection_result(
-            selected_frames=normalized_frames,
-            used_fallback_frame_plan=False,
-            dropped_user_source_frames=dropped_user_source_frames,
-            reference_trim_start=reference.trim.trim_start_frames,
-            user_source_frames=user_source_frames,
-        )
-    if len(normalized_generated_frames) < generated_target_count:
-        fallback_frames = _fallback_generated_frames_for_aligned_window(
-            selectable_length=selectable_length,
-            selectable_start=selectable_start,
-            reference_trim_start=reference.trim.trim_start_frames,
-            selection_fps=reference.effective_fps,
-            seed=seed,
-            count=generated_target_count,
-            excluded_frames={
-                frame + reference.trim.trim_start_frames for frame in normalized_user_frames
-            },
-        )
-        return _normalized_frame_selection_result(
-            selected_frames=sorted({*normalized_user_frames, *fallback_frames}),
-            used_fallback_frame_plan=True,
-            dropped_user_source_frames=dropped_user_source_frames,
-            reference_trim_start=reference.trim.trim_start_frames,
-            user_source_frames=user_source_frames,
-        )
-    return _normalized_frame_selection_result(
-        selected_frames=normalized_frames,
-        used_fallback_frame_plan=False,
-        dropped_user_source_frames=dropped_user_source_frames,
-        reference_trim_start=reference.trim.trim_start_frames,
-        user_source_frames=user_source_frames,
+        ),
     )
-
-
-def _normalized_frame_selection_result(
-    *,
-    selected_frames: list[int],
-    used_fallback_frame_plan: bool,
-    dropped_user_source_frames: list[int],
-    reference_trim_start: int,
-    user_source_frames: set[int],
-) -> _NormalizedFrameSelection:
-    selected_source_frames = [frame + reference_trim_start for frame in selected_frames]
-    final_user_source_frames = [
-        frame for frame in selected_source_frames if frame in user_source_frames
-    ]
-    final_generated_source_frames = [
-        frame for frame in selected_source_frames if frame not in user_source_frames
-    ]
-    return _NormalizedFrameSelection(
-        selected_frames=selected_frames,
-        used_fallback_frame_plan=used_fallback_frame_plan,
-        dropped_user_source_frames=dropped_user_source_frames,
-        user_source_frames=final_user_source_frames,
-        generated_source_frames=final_generated_source_frames,
-    )
-
-
-def _fallback_generated_frames_for_aligned_window(
-    *,
-    selectable_length: int,
-    selectable_start: int,
-    reference_trim_start: int,
-    selection_fps: Fraction,
-    seed: int,
-    count: int,
-    excluded_frames: set[int],
-) -> list[int]:
-    if count <= 0:
-        return []
-    fallback_offset = selectable_start - reference_trim_start
-    local_exclusions = {
-        frame - selectable_start
-        for frame in excluded_frames
-        if selectable_start <= frame < selectable_start + selectable_length
-    }
-    return [
-        frame + fallback_offset
-        for frame in select_random_frames(
-            selectable_length,
-            count,
-            seed,
-            local_exclusions,
-            selection_fps=selection_fps,
-        )
-    ]
-
-
-def _selectable_aligned_source_window(
-    *,
-    reference: ClipState,
-    comparisons: list[ClipState],
-    selection_source_window: tuple[int, int] | None,
-) -> tuple[int, int]:
-    shared_range = shared_source_frame_range(reference, comparisons)
-    overlap_start, overlap_end = shared_range.start, shared_range.stop
-    if selection_source_window is not None:
-        selection_start, selection_end = selection_source_window
-        overlap_start = max(overlap_start, selection_start)
-        overlap_end = min(overlap_end, selection_end)
-    return overlap_start, max(0, overlap_end - overlap_start)

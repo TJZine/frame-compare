@@ -1,7 +1,7 @@
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import NoReturn, cast
+from typing import NoReturn
 
 import pytest
 import typer
@@ -15,7 +15,7 @@ from frame_compare.cli.run_command import (
     handle_run,
 )
 from frame_compare.config.errors import ConfigValidationError, ConfigWriteError
-from frame_compare.config.loader import get_default_config
+from frame_compare.config.loader import get_default_config, load_config
 from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.config.schema import (
     ConfigSchema,
@@ -129,7 +129,6 @@ def test_handle_diagnose_paths_outputs_pinned_json(capsys: pytest.CaptureFixture
             "paths": PathsConfig(
                 input_dir="inputs",
                 generated_dir="cache",
-                config_dir="config",
             )
         }
     )
@@ -203,17 +202,11 @@ def test_handle_run_write_config_applies_cli_overrides_and_skips_runner(tmp_path
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     expected_config = workspace / "config" / "config.toml"
+    expected_config.parent.mkdir()
+    expected_config.touch()
     runner = RecordingRunner()
     written_paths: list[Path] = []
     written_configs: list[ConfigSchema] = []
-
-    def _load_config(
-        config_path: Path | None = None,
-        overrides: dict[str, object] | None = None,
-    ) -> ConfigSchema:
-        assert config_path == expected_config
-        assert overrides is None
-        return get_default_config()
 
     def _write_config(path: Path, config: ConfigSchema) -> None:
         written_paths.append(path)
@@ -234,7 +227,7 @@ def test_handle_run_write_config_applies_cli_overrides_and_skips_runner(tmp_path
         _deps(
             DepsOptions(
                 runner=runner,
-                load_config=_load_config,
+                load_config=load_config,
                 write_config_to=_write_config,
             )
         ),
@@ -351,6 +344,9 @@ def test_handle_run_allows_external_input_override(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     runner = RecordingRunner()
+    config_path = workspace / "config" / "config.toml"
+    config_path.parent.mkdir()
+    config_path.touch()
     external_input = tmp_path / "external" / "media"
     external_input.mkdir(parents=True)
 
@@ -358,13 +354,13 @@ def test_handle_run_allows_external_input_override(tmp_path: Path) -> None:
         replace(
             _base_args(),
             resolved_root=workspace,
-            config_path=workspace / "config" / "config.toml",
+            config_path=config_path,
             input_dir=external_input,
         ),
         _deps(
             DepsOptions(
                 runner=runner,
-                load_config=lambda *_args, **_kwargs: get_default_config(),
+                load_config=load_config,
             )
         ),
     )
@@ -476,57 +472,6 @@ def test_handle_run_rejects_previous_offset_prompt_with_quiet_before_runner() ->
     ]
 
 
-def test_handle_run_write_config_rejects_previous_offsets_before_writing() -> None:
-    runner = RecordingRunner()
-    handled_errors: list[ConfigValidationError] = []
-    written_paths: list[Path] = []
-
-    def _load_config(
-        config_path: Path | None = None,
-        overrides: dict[str, object] | None = None,
-    ) -> ConfigSchema:
-        config = get_default_config()
-        config.audio_alignment.previous_offsets = "always"
-        config.audio_alignment.force_interactive = True
-        return config
-
-    def _write_config(path: Path, config: ConfigSchema) -> None:
-        written_paths.append(path)
-
-    def _handle_validation_error(
-        error: Exception,
-        *,
-        no_color: bool,
-        verbose: bool,
-        verbose_hint: str | None = "--verbose",
-    ) -> int:
-        assert isinstance(error, ConfigValidationError)
-        handled_errors.append(error)
-        return int(ExitCode.CONFIG_ERROR)
-
-    with pytest.raises(typer.Exit) as exc_info:
-        handle_run(
-            replace(_base_args(), write_config=True),
-            _deps(
-                DepsOptions(
-                    runner=runner,
-                    load_config=_load_config,
-                    write_config_to=_write_config,
-                    handle_error=_handle_validation_error,
-                )
-            ),
-        )
-
-    assert exc_info.value.exit_code == int(ExitCode.CONFIG_ERROR)
-    assert written_paths == []
-    assert {
-        tuple(cast(list[str], error["loc"])) for error in handled_errors[0].validation_errors
-    } == {
-        ("audio_alignment", "force_interactive"),
-        ("audio_alignment", "previous_offsets"),
-    }
-
-
 @pytest.mark.parametrize("json_output", [False, True], ids=["human", "json"])
 def test_run_keeps_admission_config_and_refreshes_only_report_preference(
     tmp_path: Path,
@@ -535,15 +480,16 @@ def test_run_keeps_admission_config_and_refreshes_only_report_preference(
     json_output: bool,
 ) -> None:
     import frame_compare.cli.run_command as command
-    from frame_compare.config.loader import load_config
 
     config_file = tmp_path / "config/config.toml"
     config_file.parent.mkdir()
     config_file.write_text(
         "[audio_alignment]\nuse_vsview = false\n"
-        "[analysis]\nignore_lead_seconds = 5\n[slowpics]\nauto_upload = false\n"
+        "[analysis]\nignore_lead_seconds = 5\nrandom_frame_count = 100\n"
+        "[slowpics]\nauto_upload = false\n"
         "[report]\nauto_open = true\n"
     )
+    monkeypatch.setenv("FRAME_COMPARE_ANALYSIS__USER_FRAMES", "[7]")
     calls: list[Path | None] = []
     acquisitions = 0
     original_acquire = command.acquire_run_config
@@ -563,7 +509,8 @@ def test_run_keeps_admission_config_and_refreshes_only_report_preference(
         def run(self, request, dependencies=None):
             config_file.write_text(
                 "[audio_alignment]\nuse_vsview = true\n"
-                "[analysis]\nignore_lead_seconds = 0\n[slowpics]\nauto_upload = true\n"
+                "[analysis]\nignore_lead_seconds = 0\nrandom_frame_count = 100\n"
+                "[slowpics]\nauto_upload = true\n"
                 "confirm_upload_after_report = true\n[report]\nauto_open = false\n"
             )
             assert request.inputs.config.audio_alignment.use_vsview is False
@@ -587,6 +534,7 @@ def test_run_keeps_admission_config_and_refreshes_only_report_preference(
             _base_args(),
             resolved_root=tmp_path,
             config_path=config_file,
+            random_frame_count="0",
             quiet=False,
             json_output=json_output,
         ),
@@ -611,8 +559,6 @@ def test_environment_selected_config_path_is_used_for_read_and_output(
     selected.parent.mkdir()
     selected.write_text("[paths]\ninput_dir = 'inputs'\n")
     monkeypatch.setenv("P5_SELECTED_CONFIG", str(selected))
-    from frame_compare.config.loader import load_config
-
     writes: list[Path] = []
     deps = _deps(
         DepsOptions(

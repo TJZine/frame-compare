@@ -75,21 +75,3 @@ def test_lazy_attribute_resolution() -> None:
         assert "frame_compare.vs.types" in sys.modules
         """
     )
-
-
-def test_lazy_decoder_options_resolution() -> None:
-    """Decoder options should remain available without eager VS source loading."""
-    _run_fresh_import_check(
-        """
-        import importlib
-        import sys
-
-        vs_mod = importlib.import_module("frame_compare.vs")
-
-        assert "frame_compare.vs.source" not in sys.modules
-        options = vs_mod.LWLibavSourceOptions(threads=0)
-
-        assert options.threads == 0
-        assert "frame_compare.vs.source" in sys.modules
-        """
-    )

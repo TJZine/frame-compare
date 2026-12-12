@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -15,6 +16,42 @@ _PQ_M2 = 2523 / 32
 _PQ_C1 = 3424 / 4096
 _PQ_C2 = 2413 / 128
 _PQ_C3 = 2392 / 128
+
+
+@pytest.mark.e2e
+@pytest.mark.vs_required
+def test_media_hdr_tonemap_unavailable_fails_before_screenshots(
+    media_gate: None,
+    media_files: dict[str, Path],
+    run_cli: Callable[..., CommandResult],
+    workspace: Callable[..., Workspace],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = workspace(
+        {
+            "analysis": {"random_frame_count": 0, "user_frames": [1]},
+            "audio_alignment": {"enable": False},
+            "screenshots": {"overlay_mode": "none", "active_rect_detection": "provided"},
+        }
+    )
+    shutil.copy2(media_files["hdr"], root.input_dir / "reference.mkv")
+    shutil.copy2(media_files["sdr"], root.input_dir / "comparison.mkv")
+    monkeypatch.delenv("FRAME_COMPARE_REQUIRE_LIBPLACEBO", raising=False)
+    monkeypatch.setenv("FRAME_COMPARE_DISABLE_LIBPLACEBO", "1")
+    result = run_cli(
+        root.root,
+        ["run", "--json", "--skip-metadata", "--no-upload", "--root", str(root.root)],
+        timeout=60,
+    )
+
+    assert result.exit_code == 5
+    payload = json.loads(result.stdout)
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "FC-4003"
+    assert "libplacebo" in payload["error"]["message"]
+    assert not list(root.generated_dir.glob("*/screenshots/*.png"))
+    assert not list(root.generated_dir.glob("*/report.html"))
+
 
 # BT.2020 and BT.709 D65 matrices from the standards' reference primaries.
 _BT2020_TO_XYZ = (
@@ -157,7 +194,17 @@ def test_native_bt709_destination_primaries_color_patch(media_gate: None) -> Non
 
 @pytest.mark.e2e
 @pytest.mark.vs_required
+@pytest.mark.parametrize(
+    ("speed", "frame_policy", "scenario"),
+    [
+        pytest.param("quality", "independent_frames", "M4-tonemap", id="quality"),
+        pytest.param("fast", "shared_stateless", "M4-tonemap-fast", id="fast-override"),
+    ],
+)
 def test_media_hdr_tonemap(
+    speed: str,
+    frame_policy: str,
+    scenario: str,
     media_gate: None,
     media_files: dict[str, Path],
     run_cli: Callable[..., CommandResult],
@@ -170,64 +217,7 @@ def test_media_hdr_tonemap(
             "audio_alignment": {"enable": False},
             "sources": {"reference": "reference.mkv"},
             "screenshots": {"overlay_mode": "none", "active_rect_detection": "provided"},
-            "color": {"target_nits": 200},
-        }
-    )
-    shutil.copy2(media_files["hdr"], root.input_dir / "reference.mkv")
-    shutil.copy2(media_files["sdr"], root.input_dir / "comparison.mkv")
-    arguments = ["run", "--json", "--skip-metadata", "--no-upload", "--root", str(root.root)]
-    result = run_cli(root.root, arguments, timeout=60)
-    summary, run_dir, report = render_summary(result)
-    settings = report["rendering"]["tonemap"]["requested"]
-    assert report["rendering"]["tonemap"]["shared"]["implementation"] == "libplacebo"
-    summary["tonemap"] = (
-        None
-        if settings is None
-        else {"preset": settings["preset"], "target_nits": settings["target_nits"]}
-    )
-    # Tonemap Preset And Target Resolution and Report And Overlay Metadata Contract.
-    expected = {
-        "success": True,
-        "frame_count": 2,
-        "clips_processed": 2,
-        "cache_hit": False,
-        "errors": [],
-        "status": "completed",
-        "clip_count": 2,
-        "selected_frame_count": 2,
-        "metrics_cache_status": "skipped",
-        "frames": [
-            [1, "user", [["reference", 1], ["comparison", 1]]],
-            [2, "user", [["reference", 2], ["comparison", 2]]],
-        ],
-        "screenshots": [
-            ["screenshots/1 - comparison.png", "RGB", [128, 72]],
-            ["screenshots/1 - reference.png", "RGB", [64, 48]],
-            ["screenshots/2 - comparison.png", "RGB", [128, 72]],
-            ["screenshots/2 - reference.png", "RGB", [64, 48]],
-        ],
-        "tonemap": {"preset": "reference", "target_nits": 200},
-    }
-    record("M4-tonemap", root, [(arguments, result)], summary, expected, run_dir)
-
-
-@pytest.mark.e2e
-@pytest.mark.vs_required
-def test_media_hdr_tonemap_fast_mode_reports_shared_stateless(
-    media_gate: None,
-    media_files: dict[str, Path],
-    run_cli: Callable[..., CommandResult],
-    workspace: Callable[..., Workspace],
-    record: Callable[..., None],
-) -> None:
-    """The opt-in fast CLI route writes PNGs and discloses its native policy."""
-    root = workspace(
-        {
-            "analysis": {"random_frame_count": 0, "user_frames": [1, 2]},
-            "audio_alignment": {"enable": False},
-            "sources": {"reference": "reference.mkv"},
-            "screenshots": {"overlay_mode": "none", "active_rect_detection": "provided"},
-            "color": {"target_nits": 200, "tonemap_speed": "fast"},
+            "color": {"target_nits": 200, "tonemap_speed": "quality"},
         }
     )
     shutil.copy2(media_files["hdr"], root.input_dir / "reference.mkv")
@@ -237,28 +227,28 @@ def test_media_hdr_tonemap_fast_mode_reports_shared_stateless(
         "--json",
         "--skip-metadata",
         "--no-upload",
-        "--tm-speed",
-        "fast",
         "--root",
         str(root.root),
     ]
+    if speed == "fast":
+        arguments.extend(["--tm-speed", "fast"])
     result = run_cli(root.root, arguments, timeout=60)
     summary, run_dir, report = render_summary(result)
     requested = report["rendering"]["tonemap"]["requested"]
     shared = report["rendering"]["tonemap"]["shared"]
     assert requested is not None
-    assert requested["tonemap_speed"] == "fast"
-    assert requested["dynamic_peak_detection"] is False
+    assert requested["tonemap_speed"] == speed
+    assert requested["dynamic_peak_detection"] is (speed == "quality")
     assert shared is not None
     assert shared["implementation"] == "libplacebo"
     controls = shared["effective_controls"]
-    assert controls["tonemap_speed"] == "fast"
-    assert controls["dynamic_peak_detection"] is False
-    assert controls["frame_policy"] == "shared_stateless"
+    assert controls["tonemap_speed"] == speed
+    assert controls["dynamic_peak_detection"] is (speed == "quality")
+    assert controls["frame_policy"] == frame_policy
     assert controls["output_encoding"] == "srgb"
     applied = report["clips"][0]["presentation"]["tonemap"]
     assert applied is not None
-    assert applied["effective_controls"]["frame_policy"] == "shared_stateless"
+    assert applied["effective_controls"]["frame_policy"] == frame_policy
 
     summary["tonemap"] = {
         "preset": requested["preset"],
@@ -289,8 +279,8 @@ def test_media_hdr_tonemap_fast_mode_reports_shared_stateless(
         "tonemap": {
             "preset": "reference",
             "target_nits": 200,
-            "tonemap_speed": "fast",
-            "frame_policy": "shared_stateless",
+            "tonemap_speed": speed,
+            "frame_policy": frame_policy,
         },
     }
-    record("M4-tonemap-fast", root, [(arguments, result)], summary, expected, run_dir)
+    record(scenario, root, [(arguments, result)], summary, expected, run_dir)

@@ -279,11 +279,7 @@ def _render_tonemap_summary(rendering: object) -> str:
     shared = _object_mapping(tonemap_map.get("shared"))
     if not shared:
         return "Applied · varies by source"
-    algorithm = (
-        "fallback (peak-scaled)"
-        if shared.get("implementation") == "fallback"
-        else _render_tone_curve(shared.get("algorithm", ""))
-    )
+    algorithm = _render_tone_curve(shared.get("algorithm", ""))
     controls = _object_mapping(shared.get("effective_controls"))
     target = controls.get("target_nits")
     return f"{algorithm} · {target} nits" if target is not None else algorithm

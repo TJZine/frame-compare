@@ -106,15 +106,12 @@ the builder capture `HEAD` once. A custom `-ManifestPath` supplies its own
 manifest and adjacent notices. Local builds use live tooling, including the
 installer and shims. The inventory lists scripts from the selected commit and
 hashes the files actually shipped. Record the selected SHA and worktree
-differences for a local build of an older commit. Version 2 manifests remain
-available for local builds with matching application source, the original
-embedded Python files and wheel-provided Qt FFmpeg. Both versions use the runtime
-smoke script from the selected application commit to match its dependencies and
-internal APIs.
-Version 3 omits the optional Python SQLite binaries and Qt's FFmpeg
-plugin and DLLs. It selects Qt's native Windows media backend. Hosted builds
-require version 3. `-ReleaseBuild` also requires
-a clean worktree at the selected commit before reserving output.
+differences when building locally. The builder requires a version 3 manifest.
+The runtime smoke script comes from the selected application commit so it matches
+its dependencies and internal APIs. The bundle omits optional Python SQLite
+binaries and Qt's FFmpeg plugin and DLLs. It selects Qt's native Windows media
+backend. `-ReleaseBuild` requires a clean worktree at the selected commit before
+reserving output.
 
 Locked dependency audit (PowerShell):
 
@@ -359,7 +356,7 @@ If this path cannot be run locally, record it as documented-only until an observ
 matching-SHA run of `.github/workflows/docker-integration.yml` supplies the proof.
 On pull requests to any base branch, the job runs when changes
 touch `src/**`, `tests/**`, the project lock/config files, Docker files, verifier
-scripts, or the workflow itself.
+scripts, the analysis tier benchmark, or the workflow itself.
 Obtain an authorized manual run when required; an absent or skipped CI job is not
 successful proof.
 

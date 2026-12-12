@@ -9,12 +9,12 @@ from frame_compare.utils.cancellation import raise_if_cancelling
 from frame_compare.vs import (
     env,
     tonemap_conversion,
-    tonemap_fallback,
     tonemap_libplacebo,
     tonemap_runtime,
 )
+from frame_compare.vs.errors import LibplaceboUnavailableError
 from frame_compare.vs.tonemap_presets import get_preset_settings
-from frame_compare.vs.types import HDRMetadata, TonemapFallbackCause, TonemapResult, TonemapSettings
+from frame_compare.vs.types import HDRMetadata, TonemapResult, TonemapSettings
 
 if TYPE_CHECKING:
     import vapoursynth as vs
@@ -71,34 +71,26 @@ def apply_tonemap(
 
     core = vs.core
 
-    plugins = env.detect_plugins(core)
-
+    plugin_present = env.detect_plugins(core).get("libplacebo", False)
     raise_if_cancelling()
-    if not plugins.get("libplacebo", False):
-        cause = TonemapFallbackCause.PLUGIN_UNAVAILABLE
-    else:
-        usable, verified_identity = _libplacebo_runtime_admission(
-            core,
-            experimental_stills=experimental_stills,
-            quality_still=still_image and settings.dynamic_peak_detection,
-        )
-        raise_if_cancelling()
-        if usable:
-            result = tonemap_libplacebo.apply_libplacebo(
-                clip,
-                settings,
-                core,
-                hdr_metadata,
-                still_image=still_image,
-                verified_identity=verified_identity,
-            )
-            if isinstance(result, TonemapResult):
-                return result
-            cause = result
-        else:
-            cause = TonemapFallbackCause.RUNTIME_UNUSABLE
+    if not plugin_present:
+        raise LibplaceboUnavailableError("VapourSynth plugin vs-placebo (libplacebo) is missing")
+    usable, verified_identity = _libplacebo_runtime_admission(
+        core,
+        experimental_stills=experimental_stills,
+        quality_still=still_image and settings.dynamic_peak_detection,
+    )
     raise_if_cancelling()
-    return tonemap_fallback.fallback_tonemap(clip, settings, hdr_metadata, cause=cause)
+    if not usable:
+        raise LibplaceboUnavailableError("the libplacebo runtime is unavailable")
+    return tonemap_libplacebo.apply_libplacebo(
+        clip,
+        settings,
+        core,
+        hdr_metadata,
+        still_image=still_image,
+        verified_identity=verified_identity,
+    )
 
 
 __all__ = [

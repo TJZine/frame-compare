@@ -24,8 +24,6 @@ def _workspace(
         run_dir=run_dir,
         screenshots_dir=screenshots_dir or root / "screenshots",
         generated_dir=generated_dir or root / "generated",
-        config_dir=root / "config",
-        config_file=root / "config" / "config.toml",
     )
 
 

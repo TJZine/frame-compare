@@ -9,12 +9,12 @@ from frame_compare.config.loader import get_default_config
 from frame_compare.config.schema import ToneCurve, TonemapPreset
 from frame_compare.config.schema_enums import TonemapSpeed
 from frame_compare.render.prepare import resolve_tonemap_settings
+from frame_compare.vs.errors import TonemapError
 from frame_compare.vs.tonemap_conversion import (
     apply_post_processing,
     convert_non_rgb_with_matrix_hint,
     resolve_hdr_tonemap_inputs,
 )
-from frame_compare.vs.tonemap_fallback import fallback_tonemap
 from frame_compare.vs.tonemap_libplacebo import (
     HdrTonemapInputs,
     apply_libplacebo,
@@ -24,7 +24,6 @@ from frame_compare.vs.tonemap_presets import get_preset_settings
 from frame_compare.vs.types import (
     HDRMetadata,
     LibplaceboTonemap,
-    TonemapFallbackCause,
     TonemapResult,
     TonemapSettings,
 )
@@ -105,68 +104,6 @@ class _Placebo:
         if isinstance(result, BaseException):
             raise result
         return cast(_Clip, result)
-
-
-def test_fallback_tonemap_detects_metadata_and_uses_reinhard_expression() -> None:
-    clip = _Clip(
-        props={
-            "_Transfer": 16,
-            "_Primaries": 9,
-            "ContentLightLevelMax": 609,
-        }
-    )
-    settings = TonemapSettings(tone_curve=ToneCurve.REINHARD, target_nits=203)
-
-    result = fallback_tonemap(
-        cast("VideoNode", clip), settings, cause=TonemapFallbackCause.PLUGIN_UNAVAILABLE
-    )
-
-    assert isinstance(result, TonemapResult)
-    assert result.clip is clip
-    assert len(clip.std.expr_calls) == 1
-    assert clip.std.expr_calls[0] == ["x 3 * dup 1 + / 2 * 0 max 1 min"] * 3
-
-
-def test_fallback_tonemap_prefers_explicit_source_peak_over_metadata() -> None:
-    clip = _Clip(
-        props={
-            "_Transfer": 16,
-            "_Primaries": 9,
-            "ContentLightLevelMax": 4000,
-        }
-    )
-    settings = TonemapSettings(source_peak=812, target_nits=203)
-
-    fallback_tonemap(
-        cast("VideoNode", clip), settings, cause=TonemapFallbackCause.PLUGIN_UNAVAILABLE
-    )
-
-    assert clip.std.expr_calls[0] == ["x 4 * dup 1 + / 2 * 0 max 1 min"] * 3
-
-
-def test_fallback_tonemap_uses_probed_hdr_signal_for_untagged_yuv_conversion() -> None:
-    clip = _Clip(
-        props={},
-        format_id=cast(int, vars(vs)["YUV420P10"]),
-        color_family=vs.YUV,
-        bits_per_sample=10,
-    )
-    metadata = HDRMetadata(None, 1000, 400, 9, 16, 9)
-
-    fallback_tonemap(
-        cast("VideoNode", clip),
-        TonemapSettings(),
-        metadata,
-        cause=TonemapFallbackCause.PLUGIN_UNAVAILABLE,
-    )
-
-    assert clip.resize.bicubic_calls[0] == {
-        "format": vs.RGBS,
-        "matrix_in": 9,
-        "range_in": vs.RANGE_LIMITED,
-        "transfer_in": 16,
-        "primaries_in": 9,
-    }
 
 
 def test_resolve_hdr_inputs_preserves_explicit_sdr_signal_and_range() -> None:
@@ -363,9 +300,9 @@ def test_apply_post_processing_does_not_apply_contrast_recovery_expr() -> None:
     assert clip.std.expr_calls == []
 
 
-def test_apply_libplacebo_runtime_failure_reports_cause_after_rgb_prop_normalization() -> None:
+def test_apply_libplacebo_runtime_failure_is_typed() -> None:
     clip = _Clip()
-    placebo = _Placebo([RuntimeError("vulkan device unavailable")])
+    placebo = _Placebo([RuntimeError("Vulkan device lost")])
     core = SimpleNamespace(placebo=placebo)
     metadata = HDRMetadata(
         mastering_display=None,
@@ -376,14 +313,13 @@ def test_apply_libplacebo_runtime_failure_reports_cause_after_rgb_prop_normaliza
         matrix=9,
     )
 
-    result = apply_libplacebo(
-        cast("VideoNode", clip),
-        TonemapSettings(tone_curve=ToneCurve.SPLINE, target_nits=180, knee_offset=0.5),
-        cast("Core", core),
-        metadata,
-    )
-
-    assert result is TonemapFallbackCause.RUNTIME_CALL_FAILED
+    with pytest.raises(TonemapError, match="libplacebo Tonemap failed: Vulkan device lost"):
+        apply_libplacebo(
+            cast("VideoNode", clip),
+            TonemapSettings(tone_curve=ToneCurve.SPLINE, target_nits=180, knee_offset=0.5),
+            cast("Core", core),
+            metadata,
+        )
     assert clip.std.set_frame_props_calls == [
         {"_Matrix": 0, "_ColorRange": 0, "_Transfer": 18, "_Primaries": 9}
     ]

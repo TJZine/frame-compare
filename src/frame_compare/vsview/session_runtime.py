@@ -5,7 +5,7 @@ import logging
 import os
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from contextlib import suppress
 from fractions import Fraction
 from pathlib import Path
@@ -28,13 +28,21 @@ from frame_compare.utils.terminal_theme import (
     glyphs_for_console,
     human_console,
 )
-from frame_compare.vs.source_admission import SourceAdmission, admit_source, bounded_decoder_options
+from frame_compare.vs.errors import LibplaceboUnavailableError
+from frame_compare.vs.props import get_optional_int_prop
+from frame_compare.vs.source_admission import (
+    LWLIBAV_PIXEL_LIMIT_OPTION,
+    SourceAdmission,
+    admit_source,
+)
 from frame_compare.vs.source_index_cache import ManagedSourceIndexCache, private_index_directory
-from frame_compare.vs.types import FallbackTonemap, TonemapSettings
+from frame_compare.vs.types import HDRMetadata, TonemapSettings
 from frame_compare.vsview.alignment_overlay import apply_alignment_overlay, build_launch_overlays
 from frame_compare.vsview.alignment_review_contract import (
     ALIGNMENT_REVIEW_METADATA_ALIGNMENT_KEY,
     ALIGNMENT_REVIEW_METADATA_AUDIO_REVIEW_KEY,
+    ALIGNMENT_REVIEW_METADATA_BASE_START_KEY,
+    ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY,
     ALIGNMENT_REVIEW_METADATA_NAME_KEY,
     ALIGNMENT_REVIEW_METADATA_ORDINAL_KEY,
     ALIGNMENT_REVIEW_METADATA_ROLE_KEY,
@@ -73,9 +81,10 @@ class SessionData(TypedDict):
     frame_props_by_label: dict[str, dict[str, str | int]]
     short_names: dict[str, str]
     memory_limit_mb: int | None
-    preview_tonemap: NotRequired[dict[str, object] | None]
+    preview_tonemap: dict[str, object] | None
     source_index_generated_root: NotRequired[str]
     scan_frame_geometry: NotRequired[bool]
+    base_frames: NotRequired[dict[str, tuple[int, int]]]
 
 
 class AudioReviewAuthority(TypedDict):
@@ -251,7 +260,12 @@ class SessionConsole:
                     section.add_row("range", Text(assumption["range"], style=MUTED))
                 section.add_row(
                     "impact",
-                    Text("Preview only; source, render, and report unchanged", style=MUTED),
+                    Text(
+                        assumption.get(
+                            "impact", "Preview only; source, render, and report unchanged"
+                        ),
+                        style=MUTED,
+                    ),
                 )
         self.safe_print(section)
 
@@ -293,13 +307,12 @@ def load_preview_source(
     if path.suffix.lower() == ".lwi":
         raise ValueError("An L-SMASH index cannot be used as source media")
     admission = admit_source(path, abort_check=raise_if_cancelling)
-    ff_options = bounded_decoder_options()
 
     def open_source(source: Path, mode: int, index: Path) -> vs.VideoNode:
         if source.suffix.lower() == ".lwi":
             raise ValueError("An L-SMASH index cannot be used as source media")
         return loader.LWLibavSource(
-            str(source), cache=mode, cachefile=str(index), ff_options=ff_options
+            str(source), cache=mode, cachefile=str(index), ff_options=LWLIBAV_PIXEL_LIMIT_OPTION
         )
 
     if managed_index_path is not None and source_index_generated_root is not None:
@@ -418,10 +431,39 @@ def apply_preview_defaults(
     return core.std.SetFrameProps(clip, **defaults)
 
 
+def _restore_hdr_preview_props(
+    core: vs.Core, clip: vs.VideoNode, metadata: HDRMetadata
+) -> vs.VideoNode:
+    import vapoursynth as vs
+
+    matrix = metadata.matrix
+    if matrix == UNSPECIFIED_FRAME_PROP:
+        matrix = vs.MATRIX_RGB if clip.format.color_family == vs.RGB else vs.MATRIX_BT2020_NCL
+    signals = {
+        "_Transfer": metadata.transfer,
+        "_Primaries": metadata.color_primaries,
+        "_Matrix": matrix,
+    }
+
+    def fill_missing_props(n: int, f: vs.VideoFrame) -> vs.VideoFrame:
+        missing = {
+            name: value
+            for name, value in signals.items()
+            if get_optional_int_prop(f.props, name) in (None, UNSPECIFIED_FRAME_PROP)
+        }
+        if not missing:
+            return f
+        # VapourSynth exposes frame copies and writable props on the copied frame.
+        out = cast("vs.VideoFrame", f.copy())  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+        cast(MutableMapping[str, object], out.props).update(missing)
+        return out
+
+    return core.std.ModifyFrame(clip, clip, fill_missing_props)
+
+
 def prepare_preview_clip(
     core: vs.Core,
     clip: vs.VideoNode,
-    path: Path,
     label: str,
     display_name: str,
     frame_props_by_label: Mapping[str, Mapping[str, str | int]],
@@ -433,32 +475,29 @@ def prepare_preview_clip(
     if settings is not None and settings.enabled:
         import vapoursynth as vs
 
-        from frame_compare.vs.hdr_probe import probe_hdr_metadata
-        from frame_compare.vs.props import detect_hdr, hdr_signal_is_unspecified
+        from frame_compare.vs.hdr_probe import hdr_metadata_from_stream
+        from frame_compare.vs.props import detect_hdr
         from frame_compare.vs.tonemap import apply_tonemap
 
         props = dict(clip.get_frame(0).props)
-        metadata = None
-        if hdr_signal_is_unspecified(props):
-            metadata = probe_hdr_metadata(path, streams=(admission.video_stream,))
-        is_hdr, metadata = detect_hdr(props, metadata)
-        if is_hdr:
-            mapped = apply_tonemap(clip, settings, metadata, still_image=False)
+        _, metadata = detect_hdr(props, hdr_metadata_from_stream(admission.video_stream))
+        if metadata is not None:
+            try:
+                mapped = apply_tonemap(clip, settings, metadata, still_image=False)
+            except LibplaceboUnavailableError as exc:
+                return (
+                    _restore_hdr_preview_props(core, clip, metadata),
+                    {
+                        "source": display_name,
+                        "preview": (
+                            f"{exc.context.message}. Showing untonemapped HDR for alignment."
+                        ),
+                        "impact": "Preview brightness and colors may be inaccurate",
+                    },
+                    {},
+                )
             if mapped.applied is not None:
-                transfer = 13  # IEC 61966-2-1 (sRGB)
-                primaries = vs.PRIMARIES_BT709
-                preview = mapped.clip
-                if isinstance(mapped.applied.transform, FallbackTonemap):
-                    # The screenshot encoder writes the fallback's full-range RGB sample
-                    # values as ordinary RGB8. Give those values the same sRGB interpretation.
-                    preview = core.std.SetFrameProps(
-                        preview,
-                        _Matrix=vs.MATRIX_RGB,
-                        _Transfer=transfer,
-                        _Primaries=primaries,
-                        _Range=vs.RANGE_FULL,
-                    )
-                return preview, None, {"transfer": transfer, "primaries": int(primaries)}
+                return mapped.clip, None, {"transfer": 13, "primaries": int(vs.PRIMARIES_BT709)}
     return (
         apply_preview_defaults(core, clip, label, frame_props_by_label),
         collect_preview_assumption(label, display_name, frame_props_by_label),
@@ -472,6 +511,14 @@ def _reference_metadata(session_id: str, reference: ReferenceSource) -> dict[str
         REVIEW_METADATA_KEYS["session_id"]: session_id,
         REVIEW_METADATA_KEYS["role"]: "reference",
         REVIEW_METADATA_KEYS["name"]: reference["display_name"],
+    }
+
+
+def _base_frame_metadata(data: SessionData, path: str, frame_count: int) -> dict[str, int]:
+    start, stop = data.get("base_frames", {}).get(path, (0, frame_count))
+    return {
+        ALIGNMENT_REVIEW_METADATA_BASE_START_KEY: start,
+        ALIGNMENT_REVIEW_METADATA_BASE_STOP_KEY: stop,
     }
 
 
@@ -506,7 +553,7 @@ def run_session(
     targets = data["targets"]
     frame_props_by_label = data["frame_props_by_label"]
     short_names = data["short_names"]
-    raw_tonemap = data.get("preview_tonemap")
+    raw_tonemap = data["preview_tonemap"]
     preview_tonemap = (
         TypeAdapter(TonemapSettings).validate_python(raw_tonemap)
         if raw_tonemap is not None
@@ -566,7 +613,6 @@ def run_session(
     ref_clip, ref_assumption, ref_packing = prepare_preview_clip(
         core,
         ref_clip,
-        ref_path,
         reference["label"],
         reference["display_name"],
         frame_props_by_label,
@@ -606,7 +652,6 @@ def run_session(
         comp_clip, comp_assumption, packing = prepare_preview_clip(
             core,
             comp_clip,
-            comp_path,
             label,
             display_name,
             frame_props_by_label,
@@ -626,11 +671,21 @@ def run_session(
     # untrimmed frame counts, before deriving immutable display-only launch facts.
     candidates = (
         AlignmentReviewOutputCandidate(
-            0, ref_clip.num_frames, _reference_metadata(session_id, reference)
+            0,
+            ref_clip.num_frames,
+            {
+                **_reference_metadata(session_id, reference),
+                **_base_frame_metadata(data, reference["path"], ref_clip.num_frames),
+            },
         ),
         *(
             AlignmentReviewOutputCandidate(
-                number, clip.num_frames, _comparison_metadata(session_id, target, number)
+                number,
+                clip.num_frames,
+                {
+                    **_comparison_metadata(session_id, target, number),
+                    **_base_frame_metadata(data, target["path"], clip.num_frames),
+                },
             )
             for number, _label, target, clip in prepared_comparisons
         ),
@@ -675,16 +730,18 @@ def run_session(
             "Reference",
             hdr=False,
             **ref_packing,
-            **_reference_metadata(session_id, reference),
+            **candidates[0].metadata,
         )
-        for comparison_number, _label, target, comparison_clip in prepared_comparisons:
+        for (comparison_number, _label, _target, comparison_clip), candidate in zip(
+            prepared_comparisons, candidates[1:], strict=True
+        ):
             set_output(
                 comparison_clip,
                 comparison_number,
                 f"Comparison {comparison_number}",
                 hdr=False,
                 **comparison_packing[comparison_number],
-                **_comparison_metadata(session_id, target, comparison_number),
+                **candidate.metadata,
             )
     except Exception as e:
         console.safe_print(

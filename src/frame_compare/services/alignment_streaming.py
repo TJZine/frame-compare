@@ -917,49 +917,25 @@ def collect_paired_audio_chunks(
     reference_scratch = np.empty(max_count, dtype="<f4")
     window_scratch = np.empty(max_count + 2 * lag_samples, dtype="<f4")
 
-    if cancellation is not None and cancellation.is_set():
-        return _paired_failure(
-            "cancelled",
-            None,
-            "paired audio collection was cancelled",
-            reference=reference,
-            comparison=comparison,
-            started=started,
-            reference_cleanup=reference.reap(),
-            comparison_cleanup=comparison.reap(),
-        )
-
     try:
-        try:
-            reference.spawn()
-        except (OSError, ValueError) as exc:
-            return _paired_failure(
-                "spawn_failed",
-                "reference",
-                f"paired audio reference child could not start: {exc}",
-                reference=reference,
-                comparison=comparison,
-                started=started,
-                reference_cleanup=reference.reap(),
-                comparison_cleanup=comparison.reap(),
-            )
-        try:
-            comparison.spawn()
-        except (OSError, ValueError) as exc:
-            reference_cleanup, comparison_cleanup = _cleanup_paired(
-                reference, comparison, failed=True
-            )
-            return _paired_failure(
-                "spawn_failed",
-                "comparison",
-                f"paired audio comparison child could not start: {exc}",
-                reference=reference,
-                comparison=comparison,
-                started=started,
-                reference_cleanup=reference_cleanup,
-                comparison_cleanup=comparison_cleanup,
-            )
-        if not reference.start_readers() or not comparison.start_readers():
+        for child in (reference, comparison):
+            if cancellation is not None and cancellation.is_set():
+                shared.record("cancelled", "paired audio collection was cancelled")
+                break
+            try:
+                child.spawn()
+            except (OSError, ValueError) as exc:
+                shared.record(
+                    "spawn_failed",
+                    f"paired audio {child.name} child could not start: {exc}",
+                    side=child.name,
+                )
+                break
+        if (
+            shared.read()[0] is not None
+            or not reference.start_readers()
+            or not comparison.start_readers()
+        ):
             reference_cleanup, comparison_cleanup = _cleanup_paired(
                 reference, comparison, failed=True
             )

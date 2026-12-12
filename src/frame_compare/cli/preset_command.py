@@ -10,7 +10,7 @@ import typer
 
 from frame_compare.config.schema import ConfigSchema
 from frame_compare.errors import FrameCompareError
-from frame_compare.orchestration.preflight import validate_and_normalize_config_paths
+from frame_compare.orchestration.preflight import validate_config_paths
 from frame_compare.orchestration.run_inputs import LoadConfigFn, select_run_config_path
 from frame_compare.utils.terminal_theme import glyphs_for_stream
 
@@ -78,9 +78,9 @@ def handle_preset_apply(
         resolved_root, selected = select_run_config_path(config_path, root)
         presets_dir = resolved_root / "config" / "presets"
         config_data = load_config(selected)
-        validate_and_normalize_config_paths(config_data, resolved_root)
+        validate_config_paths(config_data, resolved_root)
         updated = apply_preset(config_data, name, presets_dir=presets_dir)
-        validate_and_normalize_config_paths(updated, resolved_root)
+        validate_config_paths(updated, resolved_root)
         write_config_to(selected, updated)
         typer.echo(
             f"{glyphs_for_stream(sys.stderr).ok} Applied preset '{name}' to {selected}",
@@ -111,7 +111,7 @@ def handle_preset_save(
         resolved_root, selected = select_run_config_path(config_path, root)
         presets_dir = resolved_root / "config" / "presets"
         config_data = load_config(selected)
-        validate_and_normalize_config_paths(config_data, resolved_root)
+        validate_config_paths(config_data, resolved_root)
         saved_path = save_preset(name, config_data, presets_dir=presets_dir)
         typer.echo(
             f"{glyphs_for_stream(sys.stderr).ok} Saved preset '{name}' to {saved_path}",

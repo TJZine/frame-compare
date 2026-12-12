@@ -365,7 +365,7 @@ def test_unsupported_retime_rejected_before_decode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reference, comparison = write_media_pair(tmp_path)
-    monkeypatch.setattr(alignment_audio, "probe_streams", lambda path: probed_streams())
+    monkeypatch.setattr(alignment_audio, "probe_streams", lambda path, **_: probed_streams())
 
     def exploding_collect(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("decode must not run for unsupported retime")

@@ -3,6 +3,7 @@
 # pyright: reportPrivateUsage=false
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from frame_compare.services import alignment, alignment_audio
 from frame_compare.services.alignment_audio import (
     AudioStreamInfo,
     AudioStreamTimeline,
@@ -25,6 +27,45 @@ from frame_compare.services.alignment_audio import (
 )
 from frame_compare.services.errors import AudioAlignmentCancellationError, AudioAlignmentError
 from frame_compare.utils.ffmpeg_errors import FFmpegError
+from tests.services.alignment_request_test_support import alignment_request
+
+
+def test_cancel_during_reference_probe_prevents_comparison_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reference = tmp_path / "reference.mkv"
+    comparison = tmp_path / "comparison.mkv"
+    reference.touch()
+    comparison.touch()
+    request = alignment_request(
+        reference=reference, comparisons=[comparison], generated_dir=tmp_path
+    )
+    cancellation = Event()
+    probed: list[Path] = []
+
+    def run_probe(
+        argv: list[str], *, abort: Callable[[], bool] | None = None, **_kwargs: object
+    ) -> CompletedProcess[bytes]:
+        probed.append(Path(argv[-1]))
+        cancellation.set()
+        if abort is not None:
+            abort()
+        return CompletedProcess(argv, 0, b'{"streams": []}', b"")
+
+    monkeypatch.setattr(alignment_audio, "run_subprocess", run_probe)
+
+    with pytest.raises(AudioAlignmentCancellationError):
+        alignment._compute_requested_alignments(
+            request=request,
+            requested_comparisons=list(request.comparisons),
+            fps_reference=Fraction(24),
+            on_stage=lambda *_: None,
+            on_chunk=lambda: None,
+            cancellation=cancellation,
+            vs_loader=None,
+        )
+
+    assert probed == [reference]
 
 
 @patch("frame_compare.services.alignment_audio.run_subprocess")
@@ -620,11 +661,23 @@ def test_probe_duration_tag_clock_and_provenance(
     assert timeline.duration_basis == ("stream_tag" if duration is not None else "unavailable")
 
 
-def test_probe_with_no_audio_streams_is_alignment_error() -> None:
+def test_probe_retains_valid_video_with_no_audio_stream() -> None:
     with patch("frame_compare.services.alignment_audio.run_subprocess") as mock_run:
-        mock_run.return_value.stdout = b'{"streams": [{}]}'
-        with pytest.raises(AudioAlignmentError, match="no audio streams found"):
-            probe_streams(Path("ref.mkv"))
+        mock_run.return_value.stdout = (
+            b'{"streams": [{"codec_type": "video", "start_time": "1.0"}]}'
+        )
+        probed = probe_streams(Path("ref.mkv"))
+    assert probed.audio == ()
+    assert probed.video_start.start_time == 1
+    with pytest.raises(AudioAlignmentError, match="audio stream override 0 not found"):
+        select_audio_pair(
+            probed,
+            probed,
+            reference_path=Path("ref.mkv"),
+            comparison_path=Path("comp.mkv"),
+            reference_override=None,
+            comparison_override=0,
+        )
 
 
 def test_collection_argv_is_whole_track_mono_8khz() -> None:

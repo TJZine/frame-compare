@@ -79,7 +79,6 @@ def test_overlay_display_frame_number_matches_aligned_output_filename(
         input_subdir="comparison_videos",
         run_subdir=None,
         screenshots_subdir="screenshots",
-        config_filename=None,
     )
 
     fingerprint = ClipFingerprint(Path("ref.mkv"), 1, 1)

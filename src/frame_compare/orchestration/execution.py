@@ -29,7 +29,6 @@ from frame_compare.orchestration.phase_render import run_render_phase
 from frame_compare.orchestration.phase_selection import (
     run_analyze_phase,
     select_initial_frame_plan,
-    selection_label_for_frame,
 )
 from frame_compare.orchestration.progress import (
     phase_display_label,
@@ -38,7 +37,7 @@ from frame_compare.orchestration.progress import (
     uses_rich_progress,
 )
 from frame_compare.orchestration.types import RunDependencies, RunRequest
-from frame_compare.services.errors import AudioAlignmentCleanupError
+from frame_compare.services.errors import AlignmentApplicationError, AudioAlignmentCleanupError
 from frame_compare.utils.cancellation import (
     cancellation_checkpoint,
     is_cancelling,
@@ -61,7 +60,6 @@ __all__ = [
     "run_output_steps",
     "run_render_phase",
     "run_selection_steps",
-    "selection_label_for_frame",
 ]
 
 log = structlog.get_logger()
@@ -293,12 +291,7 @@ async def run_selection_steps(
         lambda: select_initial_frame_plan(ctx, vs_loader=deps.vs_loader),
         warning_source="frame selection",
     )
-    ctx.selection = SelectionSnapshot(
-        frames=tuple(frame_plan.selected_frames),
-        breakdown=frame_plan.selection_breakdown,
-        details_by_source_frame=frame_plan.selection_details_by_source_frame,
-    )
-    state.frame_plan_warnings[:] = frame_plan.warnings
+    ctx.selection = SelectionSnapshot(breakdown=frame_plan.selection)
     state.warnings.extend(frame_plan.warnings)
 
     if _skip_analysis(request, ctx.config):
@@ -319,23 +312,20 @@ async def run_selection_steps(
                 vs_loader=deps.vs_loader,
             ),
             warning_source="analysis",
-            warn_only=not request.from_cache_only and bool(ctx.selection.frames),
+            warn_only=not request.from_cache_only and bool(ctx.selection.breakdown),
             fatal=(ExclusionRecoverySelectionError,),
             total=ANALYZE_PROGRESS_TOTAL,
             describe=lambda out, _: StepCompletion(summary=out.success_summary),
         )
         if analysis is not None:
-            if analysis.replaces_frame_plan_selection:
-                for warning in state.frame_plan_warnings:
+            if analysis.supersedes_frame_plan_warnings:
+                for warning in frame_plan.warnings:
                     if warning in state.warnings:
                         state.warnings.remove(warning)
-                state.frame_plan_warnings.clear()
             state.artifacts.metrics_cache_hit = analysis.metrics_cache_hit
             state.artifacts.metrics_cache_status = "hit" if analysis.metrics_cache_hit else "miss"
             ctx.selection = SelectionSnapshot(
-                frames=tuple(analysis.selected_frames),
-                breakdown=analysis.selection_breakdown,
-                details_by_source_frame=analysis.selection_details_by_source_frame,
+                breakdown=analysis.selection,
                 analysis_metrics=analysis.analysis_metrics,
             )
             state.warnings.extend(analysis.warnings)
@@ -353,7 +343,6 @@ async def run_selection_steps(
         "align",
         lambda: run_align_phase(
             ctx,
-            selected_frames=list(ctx.selection.frames),
             vs_loader=deps.vs_loader,
             verbose=request.verbose,
             quiet=request.quiet,
@@ -362,23 +351,18 @@ async def run_selection_steps(
         ),
         warning_source="alignment",
         warn_only=not prep.config.audio_alignment.force_interactive,
-        fatal=(ExclusionRecoverySelectionError, AudioAlignmentCleanupError),
+        fatal=(
+            ExclusionRecoverySelectionError,
+            AudioAlignmentCleanupError,
+            AlignmentApplicationError,
+        ),
         total=align_total,
         describe=_describe_align,
     )
     if alignment is not None:
         ctx.reference = alignment.reference
         ctx.comparisons = alignment.comparisons
-        ctx.selection = replace(
-            ctx.selection,
-            frames=tuple(alignment.selected_frames),
-            breakdown=alignment.selection_breakdown
-            if alignment.selection_breakdown is not None
-            else ctx.selection.breakdown,
-            details_by_source_frame=alignment.selection_details_by_source_frame
-            if alignment.selection_details_by_source_frame is not None
-            else ctx.selection.details_by_source_frame,
-        )
+        ctx.selection = replace(ctx.selection, breakdown=alignment.selection)
         state.warnings.extend(alignment.warnings)
         state.artifacts.alignment_summary = alignment.alignment_summary
         state.vsview_review_seconds = max(0.0, alignment.review_seconds)
@@ -393,7 +377,7 @@ async def _report(ctx: RunContext, steps: RunSteps, state: ExecutionState) -> No
         "report",
         lambda: run_report_phase(
             ctx,
-            frames=list(ctx.selection.frames),
+            frames=ctx.selected_frames,
             render=artifacts.render,
             metadata=artifacts.resolved_metadata,
             slowpics_url=None
@@ -438,7 +422,7 @@ async def _publish(
             client=client,
             metadata=artifacts.resolved_metadata,
             render=artifacts.render,
-            selected_frames=list(ctx.selection.frames),
+            selected_frames=ctx.selected_frames,
             on_upload_confirmed=on_upload_confirmed,
         ),
         warning_source="slow.pics",
@@ -470,7 +454,7 @@ async def run_output_steps(
     artifacts = state.artifacts
     render = await steps.run(
         "render",
-        lambda: run_render_phase(ctx, frames=list(ctx.selection.frames), vs_loader=deps.vs_loader),
+        lambda: run_render_phase(ctx, frames=ctx.selected_frames, vs_loader=deps.vs_loader),
         warning_source="render",
         describe=lambda out, _: StepCompletion(summary=out.success_summary),
     )

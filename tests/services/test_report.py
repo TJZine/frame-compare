@@ -534,26 +534,12 @@ def test_generate_report_json_contains_v14_rendering(
 def test_applied_tonemap_identity_and_shared_projection(
     report_data: ReportData, tmp_path: Path
 ) -> None:
-    from frame_compare.vs.types import (
-        AppliedTonemap,
-        FallbackTonemap,
-        LibplaceboTonemap,
-        ResolvedSourcePeak,
-        TonemapFallbackCause,
-    )
+    from frame_compare.vs.types import ResolvedSourcePeak
 
     settings = TonemapSettings(target_nits=203)
     placebo = libplacebo_tonemap(settings)
-    assert isinstance(placebo.transform, LibplaceboTonemap)
-    fallback = AppliedTonemap(
-        settings,
-        FallbackTonemap(
-            "frame_compare_peak_scaled_rational_v1",
-            203,
-            False,
-            ResolvedSourcePeak(1000, "default"),
-            TonemapFallbackCause.RUNTIME_CALL_FAILED,
-        ),
+    independent = replace(
+        placebo, transform=replace(placebo.transform, frame_policy="independent_frames")
     )
 
     def payload(first: AppliedTonemap, second: AppliedTonemap) -> ReportPayload:
@@ -571,7 +557,7 @@ def test_applied_tonemap_identity_and_shared_projection(
             report_dir=tmp_path,
         )
 
-    mixed = payload(placebo, fallback)
+    mixed = payload(placebo, independent)
     assert mixed["version"] == "1.4"
     assert mixed["rendering"]["tonemap"]["shared"] is None
     requested = mixed["rendering"]["tonemap"]["requested"]
@@ -585,22 +571,12 @@ def test_applied_tonemap_identity_and_shared_projection(
     assert left["tonemap"]["implementation"] == "libplacebo"
     assert left["tonemap"]["effective_controls"]["output_encoding"] == "srgb"
     assert left["tonemap"]["effective_controls"]["frame_policy"] == "sequence"
-    independent = replace(
-        placebo, transform=replace(placebo.transform, frame_policy="independent_frames")
-    )
     assert payload(independent, independent)["report_id"] != payload(placebo, placebo)["report_id"]
-    assert right["tonemap"]["algorithm"] == "frame_compare_peak_scaled_rational_v1"
-    assert right["tonemap"]["fallback_cause"] == "runtime_call_failed"
-    assert right["tonemap"]["effective_controls"] == {"target_nits": 203, "gamma_lift": False}
+    assert right["tonemap"]["effective_controls"]["frame_policy"] == "independent_frames"
     assert set(mixed["rendering"]["tonemap"]) == {"ran", "requested", "shared"}
     assert mixed["report_id"] != payload(placebo, placebo)["report_id"]
-    # Requested-only controls and failure reasons cannot alter identical output identity.
-    changed_cause = replace(
-        fallback,
-        transform=replace(fallback.transform, cause=TonemapFallbackCause.PLUGIN_UNAVAILABLE),
-    )
-    assert payload(placebo, changed_cause)["report_id"] == mixed["report_id"]
-    changed_request = replace(fallback, requested=replace(settings, smoothing_period=99))
+    # Requested-only controls cannot alter identical output identity.
+    changed_request = replace(independent, requested=replace(settings, smoothing_period=99))
     assert payload(placebo, changed_request)["report_id"] == mixed["report_id"]
     peak_changed = replace(
         placebo,
@@ -612,7 +588,10 @@ def test_applied_tonemap_identity_and_shared_projection(
     assert second_peak is not None
     assert second_peak["source_peak_nits"] == 2000
     assert peaks["report_id"] != payload(placebo, placebo)["report_id"]
-    control_changed = replace(fallback, transform=replace(fallback.transform, gamma_lift=True))
+    control_changed = replace(
+        independent,
+        transform=replace(independent.transform, settings=replace(settings, gamma_lift=True)),
+    )
     assert payload(placebo, control_changed)["report_id"] != mixed["report_id"]
 
 

@@ -125,20 +125,11 @@ function Invoke-FrameCompareShim([object[]]$ArgsValues) {
     return
   }
 
-  $schemaVersion = 0
   $schemaProp = $config.PSObject.Properties["schema_version"]
-  if ($null -ne $schemaProp -and $null -ne $schemaProp.Value) {
-    $rawSchemaVersion = [string]$schemaProp.Value
-    $parsedSchemaVersion = 0
-    if (-not [int]::TryParse($rawSchemaVersion, [ref]$parsedSchemaVersion)) {
-      Write-Error -ErrorAction Continue "Unsupported config schema version '$rawSchemaVersion' in $configPath`nRun install.cmd from the portable bundle."
-      Set-FrameCompareShimExitCode -ExitCode 15
-      return
-    }
-    $schemaVersion = $parsedSchemaVersion
-  }
-  if ($schemaVersion -ne 1) {
-    Write-Error -ErrorAction Continue "Unsupported config schema version '$schemaVersion' in $configPath`nRun install.cmd from the portable bundle."
+  if ($null -eq $schemaProp -or
+      ($schemaProp.Value -isnot [int] -and $schemaProp.Value -isnot [long]) -or
+      $schemaProp.Value -ne 1) {
+    Write-Error -ErrorAction Continue "Unsupported config schema version in $configPath`nRun install.cmd from the portable bundle."
     Set-FrameCompareShimExitCode -ExitCode 15
     return
   }
@@ -154,6 +145,17 @@ function Invoke-FrameCompareShim([object[]]$ArgsValues) {
   if ([string]::IsNullOrWhiteSpace($bundlePath)) {
     Write-Error -ErrorAction Continue "bundle_path is missing in config: $configPath`nRun install.cmd from the portable bundle."
     Set-FrameCompareShimExitCode -ExitCode 12
+    return
+  }
+
+  $isAbsoluteBundlePath = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    $bundlePath -match '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/?\.][^\\/]*[\\/][^\\/]+(?:[\\/]|$))'
+  } else {
+    [IO.Path]::IsPathRooted($bundlePath)
+  }
+  if (!$isAbsoluteBundlePath) {
+    Write-Error -ErrorAction Continue "Bundle path is not fully qualified: $bundlePath`nRun install.cmd from the portable bundle."
+    Set-FrameCompareShimExitCode -ExitCode 13
     return
   }
 

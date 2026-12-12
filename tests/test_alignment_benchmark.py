@@ -11,7 +11,9 @@ from typing import Any
 
 import pytest
 
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.errors import PathEscapesRootError
+from frame_compare.orchestration.execution_types import FramePlanPhaseOutput
 
 
 def _load_script() -> ModuleType:
@@ -588,6 +590,11 @@ def test_main_exits_nonzero_for_production_failed_attempt(
         return SimpleNamespace(comparisons=[SimpleNamespace(audio_attempt=attempt, alignment=None)])
 
     monkeypatch.setattr(script, "_prepare_pair", prepare)
+    monkeypatch.setattr(
+        script,
+        "select_initial_frame_plan",
+        lambda _ctx: FramePlanPhaseOutput(SelectionBreakdown(random=(0,))),
+    )
     monkeypatch.setattr(script, "run_align_phase", align)
     monkeypatch.setattr(
         script,

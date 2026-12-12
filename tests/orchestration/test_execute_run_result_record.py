@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Never
 
@@ -11,7 +12,7 @@ from frame_compare.config.errors import ConfigNotFoundError
 from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.orchestration import coordinator
 from frame_compare.orchestration.coordinator import RunDependencies, RunRequest, execute_run
-from frame_compare.orchestration.errors import NoVideosFoundError
+from frame_compare.orchestration.errors import MixedSourceFpsError, NoVideosFoundError
 from frame_compare.orchestration.run_inputs import build_run_request
 from frame_compare.services.run_result_record import read_run_result
 from tests.run_request_support import make_run_request
@@ -22,6 +23,7 @@ from .execute_run_helpers import (
     install_fake_frame_render,
 )
 from .preparation_test_support import MINIMAL_CONFIG, create_config
+from .test_preparation_fps import FakeVSLoader as FpsLoader
 
 
 class FailingVSLoader:
@@ -145,6 +147,34 @@ def test_failure_after_reservation_during_prep_writes_failed_and_reraises_identi
     assert record.failure.code == "FC-0001"
     assert "secret" not in record.failure.message
     assert "/Users" not in record.failure.message
+
+
+def test_failure_after_fps_warning_records_preparation_warning(tmp_path: Path) -> None:
+    create_config(
+        tmp_path,
+        content=MINIMAL_CONFIG
+        + """
+[sources]
+match_fps = "majority"
+[sources.overrides."01-comparison.mkv"]
+effective_fps = "25/1"
+""",
+    )
+    create_video_files(tmp_path / "comparison_videos", "00-reference.mkv", "01-comparison.mkv")
+    loader = FpsLoader(
+        fps_by_name={"00-reference.mkv": Fraction(24), "01-comparison.mkv": Fraction(25)}
+    )
+
+    with pytest.raises(MixedSourceFpsError):
+        asyncio.run(execute_run(_request(tmp_path), deps=RunDependencies(vs_loader=loader)))
+
+    (path,) = (tmp_path / "generated").glob("*/run_result.toml")
+    record = read_run_result(path)
+    assert record.status == "failed"
+    assert record.clip_count == 2
+    assert record.warning_count == 1
+    assert record.warning_summaries == ("A run warning was reported.",)
+    assert record.selected_frame_count == 0
 
 
 def test_failure_uses_monotonic_duration_during_backward_wall_clock_jump(

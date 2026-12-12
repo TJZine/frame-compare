@@ -10,10 +10,7 @@ from math import ceil
 from frame_compare.analysis.errors import SelectionError, SelectionFailureKind
 from frame_compare.analysis.types import (
     FrameMetrics,
-    FrameSelection,
     SelectionBreakdown,
-    SelectionDetail,
-    SelectionDetailsByFrame,
 )
 from frame_compare.config.schema import AnalysisConfig
 
@@ -52,7 +49,7 @@ def select_frames(
     config: AnalysisConfig,
     *,
     selection_fps: Fraction | None = None,
-) -> FrameSelection:
+) -> SelectionBreakdown:
     """Select frames from explicit and automatic requests.
 
     ``selection_fps`` identifies the frame domain that will be rendered. When
@@ -80,8 +77,16 @@ def select_frames(
         source_frame - metrics.metadata.metric_source_start
         for source_frame in metrics.source_frames()
     ]
-    luminance_by_frame = list(zip(metric_source_frames, metrics.luminance, strict=True))
-    motion_by_frame = list(zip(metric_source_frames, metrics.motion, strict=True))
+    luminance_by_frame = (
+        list(zip(metric_source_frames, metrics.luminance, strict=True))
+        if config.dark_frame_count or config.bright_frame_count
+        else []
+    )
+    motion_by_frame = (
+        list(zip(metric_source_frames, metrics.motion, strict=True))
+        if config.motion_frame_count
+        else []
+    )
 
     dark = _select_dark_frames(
         luminance_by_frame,
@@ -121,113 +126,22 @@ def select_frames(
     )
     selected_set.update(random_frames)
 
-    breakdown = SelectionBreakdown(
-        user=user_frames,
-        quantile_dark=dark,
-        quantile_bright=bright,
-        motion=motion_frames,
-        random=random_frames,
-    )
-
-    selected_list = sorted(selected_set)
     requested_count = config.generated_frame_count + len(user_frames)
-
-    if len(selected_list) < requested_count:
+    if len(selected_set) < requested_count:
         raise SelectionError(
             reason="insufficient_candidates",
             requested=requested_count,
-            found=len(selected_list),
+            found=len(selected_set),
             kind=SelectionFailureKind.INSUFFICIENT_METRIC_CANDIDATES,
         )
 
-    return FrameSelection(
-        frames=selected_list,
-        seed=seed,
-        breakdown=breakdown,
-        selection_details=_build_selection_details_by_frame(
-            metrics=metrics,
-            breakdown=breakdown,
-            fps=effective_selection_fps,
-        ),
+    return SelectionBreakdown(
+        user=tuple(user_frames),
+        quantile_dark=tuple(dark),
+        quantile_bright=tuple(bright),
+        motion=tuple(motion_frames),
+        random=tuple(random_frames),
     )
-
-
-def _build_selection_details_by_frame(
-    *,
-    metrics: FrameMetrics,
-    breakdown: SelectionBreakdown,
-    fps: Fraction,
-) -> SelectionDetailsByFrame:
-    details_by_frame: SelectionDetailsByFrame = {}
-    luminance_scores = {
-        source_frame - metrics.metadata.metric_source_start: value
-        for source_frame, value in zip(metrics.source_frames(), metrics.luminance, strict=True)
-    }
-    motion_scores = {
-        source_frame - metrics.metadata.metric_source_start: value
-        for source_frame, value in zip(metrics.source_frames(), metrics.motion, strict=True)
-    }
-
-    def _store_details(
-        frames: Sequence[int],
-        *,
-        label: str,
-        category_note: str,
-        score_values: dict[int, float] | None,
-    ) -> None:
-        for frame_index in frames:
-            if frame_index in details_by_frame:
-                continue
-            score = None
-            if score_values is not None:
-                score = score_values.get(frame_index)
-            details_by_frame[frame_index] = SelectionDetail(
-                frame_index=frame_index,
-                label=label,
-                source="analysis",
-                timecode=_format_selection_timecode(frame_index, fps),
-                score=score,
-                clip_role="analyze",
-                notes=category_note,
-            )
-
-    _store_details(breakdown.user, label="User", category_note="user", score_values=None)
-    _store_details(
-        breakdown.quantile_dark,
-        label="Dark",
-        category_note="quantile_dark",
-        score_values=luminance_scores,
-    )
-    _store_details(
-        breakdown.quantile_bright,
-        label="Bright",
-        category_note="quantile_bright",
-        score_values=luminance_scores,
-    )
-    _store_details(
-        breakdown.motion,
-        label="Motion",
-        category_note="motion",
-        score_values=motion_scores,
-    )
-    _store_details(
-        breakdown.random,
-        label="Random",
-        category_note="random",
-        score_values=None,
-    )
-
-    return details_by_frame
-
-
-def _format_selection_timecode(frame_index: int, fps: Fraction) -> str | None:
-    if fps <= 0:
-        return None
-    total_milliseconds = round((Fraction(frame_index, 1) * 1000) / fps)
-    total_seconds, milliseconds = divmod(total_milliseconds, 1000)
-    total_minutes, seconds = divmod(total_seconds, 60)
-    hours, minutes = divmod(total_minutes, 60)
-    return f"{hours:02}:{minutes:02}:{seconds:02}.{milliseconds:03}"
 
 
 def _select_dark_frames(

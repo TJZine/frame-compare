@@ -41,7 +41,7 @@ from frame_compare.utils.serialized_decode import SERIALIZED_DECODE_FAILURES
 
 log = structlog.get_logger()
 
-TMDB_CACHE_VERSION = "2"
+TMDB_CACHE_VERSION = "3"
 TMDB_CACHE_MAX_ENTRIES = 2000
 TMDB_CACHE_MAX_BYTES = 5 * 1024 * 1024
 TMDB_CACHE_POSITIVE_TTL = timedelta(days=30)
@@ -80,14 +80,12 @@ def _validate_serializable_tmdb_id(value: int) -> int:
 
 
 class _CachedMetadata(TypedDict):
-    tmdb_id: Annotated[StrictInt, AfterValidator(_validate_serializable_tmdb_id)]
-    title: StrictStr
+    tmdb_id: Annotated[StrictInt, Field(gt=0), AfterValidator(_validate_serializable_tmdb_id)]
+    title: Annotated[StrictStr, Field(pattern=r"\S")]
     original_title: StrictStr
     year: Annotated[StrictInt, Field(ge=0, le=9999)]
     media_type: Literal["movie", "tv"]
     original_language: NotRequired[StrictStr | None]
-    poster_url: NotRequired[StrictStr | None]
-    backdrop_url: NotRequired[StrictStr | None]
 
 
 class _CachedEntry(BaseModel):
@@ -129,10 +127,8 @@ def _metadata_table(metadata: TmdbMetadata) -> dict[str, object]:
         "year": metadata.year,
         "media_type": metadata.media_type,
     }
-    for field in ("original_language", "poster_url", "backdrop_url"):
-        value = getattr(metadata, field)
-        if value is not None:
-            result[field] = value
+    if metadata.original_language is not None:
+        result["original_language"] = metadata.original_language
     return result
 
 

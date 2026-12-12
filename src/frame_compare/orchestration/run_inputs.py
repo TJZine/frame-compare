@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from frame_compare.config.loader import load_config
-from frame_compare.config.overrides import CLIConfigOverrides, apply_cli_overrides
+from frame_compare.config.overrides import CLIConfigOverrides, cli_config_overrides
 from frame_compare.config.schema import ConfigSchema
 from frame_compare.errors import FrameCompareError
 from frame_compare.orchestration.preflight import resolve_paths, resolve_selected_config_path
@@ -32,6 +32,7 @@ class AcquiredRunConfig:
     root: Path
     config_path: Path
     config: ConfigSchema
+    overrides: CLIConfigOverrides = _NO_OVERRIDES
 
 
 def select_run_config_path(config_path: Path | None, root: Path | None) -> tuple[Path, Path]:
@@ -48,18 +49,16 @@ def acquire_run_config(
     load_config_fn: LoadConfigFn = load_config,
 ) -> AcquiredRunConfig:
     resolved_root, selected = select_run_config_path(config_path, root)
-    config = apply_cli_overrides(load_config_fn(selected), overrides, source_path=selected)
-    inputs = AcquiredRunConfig(resolved_root, selected, config)
+    config = load_config_fn(selected, overrides=cli_config_overrides(overrides))
+    inputs = AcquiredRunConfig(resolved_root, selected, config, overrides)
     resolve_run_workspace(inputs)
     return inputs
 
 
 def resolve_run_workspace(inputs: AcquiredRunConfig) -> WorkspacePaths:
     # Selection and managed paths may have been redirected since admission.
-    selected = resolve_selected_config_path(
-        inputs.config_path, inputs.root, expand_environment=False
-    )
-    return replace(resolve_paths(inputs.config, inputs.root), config_file=selected)
+    resolve_selected_config_path(inputs.config_path, inputs.root, expand_environment=False)
+    return resolve_paths(inputs.config, inputs.root)
 
 
 def build_run_request(
@@ -101,6 +100,8 @@ def refresh_report_auto_open_preference(
         selected = resolve_selected_config_path(
             inputs.config_path, inputs.root, expand_environment=False
         )
-        return load_config_fn(selected).report.auto_open
+        return load_config_fn(
+            selected, overrides=cli_config_overrides(inputs.overrides)
+        ).report.auto_open
     except FrameCompareError:
         return None

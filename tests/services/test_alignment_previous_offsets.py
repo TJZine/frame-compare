@@ -11,6 +11,7 @@ from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import pytest
+import tomli_w
 
 from frame_compare.services.alignment import align_clips_from_request as _align_clips_from_request
 from frame_compare.services.alignment_evidence import (
@@ -555,6 +556,60 @@ def test_align_clips_from_request_prompt_no_uses_computed_fallback_for_confirmed
 
     assert results[0].source == "cached"
     assert results[0].frame_offset == 3
+
+
+@pytest.mark.parametrize("stale_cache", [False, True])
+def test_conflicting_computed_fallbacks_leave_manual_offsets_reusable(
+    tmp_path: Path,
+    stale_cache: bool,
+) -> None:
+    ref = tmp_path / "ref.mkv"
+    comparisons = [tmp_path / "a.mkv", tmp_path / "b.mkv"]
+    for source in [ref, *comparisons]:
+        source.touch()
+    request = _alignment_request(tmp_path, reference=ref, comparisons=comparisons)
+    confirmed = [
+        ComparisonResolution(
+            result=AlignmentResult(ref.name, clip.path.name, 0, 0.0, 1.0, None, "manual"),
+            comparison_cache_key=comparison_cache_key(clip),
+            origin="interactive_confirmed_this_run",
+            computed_fallback=_trusted_computed_result(ref, clip.path, offset),
+        )
+        for clip, offset in zip(request.comparisons, (60, -60), strict=True)
+    ]
+    save_resolutions(request, confirmed)
+    entries = _persisted_entries(request)
+    assert all(entry["origin"] == "interactive_confirmed" for entry in entries.values())
+    assert all("computed_result" not in entry for entry in entries.values())
+    assert [
+        (result.source, result.frame_offset)
+        for result in align_clips_from_request(
+            replace(request, previous_offsets="always"), AlignmentConfig()
+        )
+    ] == [("cached", 0), ("cached", 0)]
+
+    if stale_cache:
+        # Recreate offsets written before publication checked fallback feasibility.
+        path = request.shared_alignment_cache_dir / REUSE_CACHE_FILE_NAME
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        stale_entries = data["source_sets"][source_set_cache_key(request)]["entries"]
+        for item in confirmed:
+            entry = stale_entries[item.comparison_cache_key]
+            fallback = item.computed_fallback
+            assert fallback is not None
+            entry["computed_result"] = {
+                "frame_offset": fallback.frame_offset,
+                "time_offset_seconds": fallback.time_offset_seconds,
+                "correlation_score": fallback.correlation_score,
+                "stability": {"classification": "insufficient_evidence", "valid_windows": 0},
+            }
+        path.write_text(tomli_w.dumps(data), encoding="utf-8")
+        loaded = load_reusable_offset_entries(request)
+        assert loaded is not None and all(entry.computed_result for entry in loaded.values())
+    assert all(
+        result.source == "computed" and result.frame_offset == 0
+        for result in align_clips_from_request(request, AlignmentConfig())
+    )
 
 
 def test_align_clips_from_request_mixed_cached_computed_and_new_computed_write_back(

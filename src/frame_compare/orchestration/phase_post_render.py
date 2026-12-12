@@ -9,7 +9,6 @@ from pathlib import Path
 import httpx
 import structlog
 
-from frame_compare.analysis.types import SelectionDetail
 from frame_compare.config.errors import ConfigValidationError
 from frame_compare.config.schema import ConfigSchema
 from frame_compare.config.text_validation import show_bidi_formatting_controls
@@ -43,10 +42,6 @@ from frame_compare.services.release_identity import (
     format_release_descriptor,
     short_source_names,
     unique_presentation_names,
-)
-from frame_compare.services.report.display import (
-    SourceFrameSelectionDetail,
-    frame_detail_for_comparison_frame,
 )
 from frame_compare.services.report.entry import generate_report
 from frame_compare.services.report.payload import (
@@ -403,25 +398,15 @@ def run_report_phase(
     return ReportPhaseOutput(report_path=report_path, report_succeeded=True)
 
 
-def _report_selection_detail(detail: SelectionDetail | None) -> SourceFrameSelectionDetail | None:
-    if detail is None:
-        return None
-    return SourceFrameSelectionDetail(
-        label=detail.label,
-        timecode=detail.timecode,
-        notes=detail.notes,
-    )
-
-
 def report_frame_details_for_frames(ctx: RunContext, *, frames: list[int]) -> list[FrameDetail]:
-    if ctx.selection.breakdown is None and ctx.selection.details_by_source_frame is None:
+    if not ctx.selection.breakdown:
         return []
 
     return [
-        frame_detail_for_comparison_frame(
-            comparison_frame=row.frame,
-            selection_detail=_report_selection_detail(row.detail),
-            selection_label=row.label,
+        FrameDetail(
+            label=f"Frame {row.frame}",
+            detail="Selected comparison frame",
+            category=row.category,
         )
         for row in selection_rows(ctx, frames=frames)
     ]

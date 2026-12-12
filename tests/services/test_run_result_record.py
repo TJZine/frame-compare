@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import tomllib
 from asyncio import CancelledError
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,11 +12,9 @@ import tomli_w
 from frame_compare.services.errors import HistoryAccessError, HistoryOpenError
 from frame_compare.services.run_result_record import (
     RUN_RESULT_FILENAME,
-    CompletedRunFacts,
-    FailedRunFacts,
     RunResultRecord,
-    completed_record,
-    failed_record,
+    RunSlowpics,
+    build_run_record,
     list_history,
     read_run_result,
     resolve_history_report,
@@ -25,75 +22,32 @@ from frame_compare.services.run_result_record import (
     serialize_run_result,
     write_run_result,
 )
-from frame_compare.utils.run_warnings import RunWarning
-from frame_compare.utils.types import WorkspacePaths
 
 
-def _workspace(root: Path, run_dir: Path) -> WorkspacePaths:
-    return WorkspacePaths(
-        root=root,
-        input_dir=root / "moved-inputs",
-        generated_root=root / "generated",
-        run_dir=run_dir,
-        screenshots_dir=run_dir / "screenshots",
-        generated_dir=run_dir / "generated",
-        config_dir=root / "config",
-        config_file=root / "config" / "config.toml",
-        analysis_cache_dir=root / "generated" / "cache" / "analysis",
-    )
-
-
-def _record(root: Path, run_dir: Path, *, seconds: int = 10) -> RunResultRecord:
+def _record(run_dir: Path, *, seconds: int = 10) -> RunResultRecord:
     started = datetime(2026, 7, 14, 12, tzinfo=UTC)
     report = run_dir / "report.html"
     report.write_text("ok", encoding="utf-8")
-    return completed_record(
-        workspace=_workspace(root, run_dir),
-        facts=CompletedRunFacts(
-            report_path=report,
-            screenshot_dir=run_dir / "screenshots",
-            clip_count=2,
-            selected_frame_count=3,
-            warnings=[RunWarning("sources", "warning", "secret=/Users/private token=abc")],
-            metrics_cache_status="hit",
-            phase_timings={"render": 2.0, "align": 1.0},
-            slowpics_url="https://slow.pics/c/safe",
-            slowpics_confirmation_status="confirmed",
-        ),
+    return build_run_record(
+        run_dir=run_dir,
+        report_path=report,
+        screenshot_dir=run_dir / "screenshots",
+        clip_count=2,
+        selected_frame_count=3,
+        warning_count=1,
+        metrics_cache_status="hit",
+        phase_timings={"render": 2.0, "align": 1.0},
+        slowpics_url="https://slow.pics/c/safe",
         started_at=started,
         completed_at=started + timedelta(seconds=seconds),
+        duration_seconds=float(seconds),
     )
-
-
-def test_completed_record_omits_memory_only_review_wait(tmp_path: Path) -> None:
-    from frame_compare.orchestration.run_result_lifecycle import record_completed_run_result
-    from frame_compare.orchestration.types import RunResult
-
-    run_dir = tmp_path / "generated" / "run"
-    run_dir.mkdir(parents=True)
-    started = datetime(2026, 7, 14, 12, tzinfo=UTC)
-    record_completed_run_result(
-        workspace=_workspace(tmp_path, run_dir),
-        result=RunResult(
-            success=True,
-            duration_seconds=60.0,
-            phase_timings={"align": 50.0},
-            vsview_review_seconds=42.5,
-        ),
-        started_at=started,
-        completed_at=started + timedelta(seconds=60),
-    )
-
-    from frame_compare.services.run_result_record import read_run_result
-
-    record = read_run_result(run_dir / "run_result.toml")
-    assert record.phase_timings == {"align": 50.0}
 
 
 def test_v1_round_trip_is_deterministic_and_redacted(tmp_path: Path) -> None:
     run_dir = tmp_path / "generated" / "run"
     run_dir.mkdir(parents=True)
-    record = _record(tmp_path, run_dir)
+    record = _record(run_dir)
 
     first = serialize_run_result(record)
     second = serialize_run_result(record)
@@ -106,26 +60,35 @@ def test_v1_round_trip_is_deterministic_and_redacted(tmp_path: Path) -> None:
     assert 'report_path = "report.html"' in first
     assert 'screenshot_dir = "screenshots"' in first
     assert first.index("align = 1.0") < first.index("render = 2.0")
-    assert read_run_result(run_dir / "run_result.toml") == record
+    record_path = run_dir / RUN_RESULT_FILENAME
+    assert read_run_result(record_path) == record
+
+    payload = tomllib.loads(first)
+    payload["extra"] = "future value"
+    payload["slowpics"]["extra"] = "future value"
+    record_path.write_text(tomli_w.dumps(payload), encoding="utf-8")
+    assert read_run_result(record_path) == record
 
 
 def test_run_record_accepts_only_canonical_slowpics_identifier_lengths(tmp_path: Path) -> None:
     run_dir = tmp_path / "generated" / "run"
     run_dir.mkdir(parents=True)
     url = "https://slow.pics/c/" + "a" * 128
-    record = replace(_record(tmp_path, run_dir), slowpics_url=url)
+    record = _record(run_dir).model_copy(
+        update={"slowpics": RunSlowpics(outcome="uploaded", url=url)}
+    )
     path = run_dir / RUN_RESULT_FILENAME
 
     write_run_result(run_dir, record)
     assert read_run_result(path) == record
 
     with pytest.raises(ValueError, match="must be a canonical https://slow.pics/c/ URL"):
-        write_run_result(run_dir, replace(record, slowpics_url=url + "a"))
+        RunSlowpics(outcome="uploaded", url=url + "a")
     assert read_run_result(path) == record
 
 
 def test_read_run_result_rejects_slowpics_identifier_over_128_characters(tmp_path: Path) -> None:
-    record = _record(tmp_path, tmp_path)
+    record = _record(tmp_path)
     payload = tomllib.loads(serialize_run_result(record))
     payload["slowpics"]["url"] = "https://slow.pics/c/" + "a" * 129
     path = tmp_path / RUN_RESULT_FILENAME
@@ -149,24 +112,17 @@ def test_completed_record_omits_unsafe_slowpics_urls(
     tmp_path: Path, unsafe_url: str, secret: str
 ) -> None:
     started = datetime(2026, 7, 14, 12, tzinfo=UTC)
-    record = completed_record(
-        workspace=_workspace(tmp_path, tmp_path / "generated" / "run"),
-        facts=CompletedRunFacts(
-            report_path=None,
-            screenshot_dir=None,
-            clip_count=2,
-            selected_frame_count=3,
-            warnings=[],
-            metrics_cache_status="skipped",
-            phase_timings={},
-            slowpics_url=unsafe_url,
-            slowpics_confirmation_status="confirmed",
-        ),
+    record = build_run_record(
+        run_dir=tmp_path / "generated" / "run",
+        clip_count=2,
+        selected_frame_count=3,
+        slowpics_url=unsafe_url,
         started_at=started,
         completed_at=started + timedelta(seconds=1),
+        duration_seconds=1.0,
     )
 
-    assert record.slowpics_url is None
+    assert record.slowpics.url is None
     assert secret not in serialize_run_result(record)
 
 
@@ -175,7 +131,7 @@ def test_atomic_write_failure_leaves_no_partial_or_temp_file(
 ) -> None:
     run_dir = tmp_path / "generated" / "run"
     run_dir.mkdir(parents=True)
-    record = _record(tmp_path, run_dir)
+    record = _record(run_dir)
 
     def fail_replace(_source: str, _target: Path) -> None:
         raise PermissionError("private-path-sentinel")
@@ -193,38 +149,26 @@ def test_naive_lifecycle_times_follow_existing_run_info_utc_convention(tmp_path:
     run_dir.mkdir(parents=True)
     started = datetime(2026, 7, 14, 12)
 
-    record = completed_record(
-        workspace=_workspace(tmp_path, run_dir),
-        facts=CompletedRunFacts(
-            report_path=None,
-            screenshot_dir=None,
-            clip_count=1,
-            selected_frame_count=1,
-            warnings=[],
-            metrics_cache_status="skipped",
-            phase_timings={},
-            slowpics_url=None,
-            slowpics_confirmation_status="not_applicable",
-        ),
+    record = build_run_record(
+        run_dir=run_dir,
+        clip_count=1,
+        selected_frame_count=1,
         started_at=started,
         completed_at=started + timedelta(seconds=1),
+        duration_seconds=1.0,
     )
 
     assert record.started_at == datetime(2026, 7, 14, 12, tzinfo=UTC)
 
 
-def test_failed_record_preserves_only_bounded_generic_warning_facts(tmp_path: Path) -> None:
+def test_failed_record_preserves_only_bounded_generic_warning_facts() -> None:
     started = datetime(2026, 7, 14, 12, tzinfo=UTC)
-    record = failed_record(
+    record = build_run_record(
         error=RuntimeError("secret failure"),
         started_at=started,
         completed_at=started + timedelta(seconds=1),
-        facts=FailedRunFacts(
-            warnings=[
-                RunWarning("sources", "warning", "token=secret"),
-                RunWarning("sources", "warning", "path=/Users/private"),
-            ]
-        ),
+        warning_count=2,
+        duration_seconds=1.0,
     )
 
     assert record.warning_count == 2
@@ -251,7 +195,12 @@ def test_failed_record_serializes_interruption_without_changing_status(
     name: str,
 ) -> None:
     instant = datetime(2026, 7, 14, 12, tzinfo=UTC)
-    record = failed_record(error=error, started_at=instant, completed_at=instant)
+    record = build_run_record(
+        error=error,
+        started_at=instant,
+        completed_at=instant,
+        duration_seconds=1.0,
+    )
     payload = tomllib.loads(serialize_run_result(record))
 
     assert payload["version"] == 1
@@ -270,15 +219,14 @@ def test_failed_record_serializes_interruption_without_changing_status(
 def test_failed_record_uses_run_relative_artifact_paths(tmp_path: Path) -> None:
     run_dir = tmp_path / "generated" / "run"
     run_dir.mkdir(parents=True)
-    record = failed_record(
+    record = build_run_record(
         error=RuntimeError("failed"),
         started_at=datetime(2026, 7, 14, 12, tzinfo=UTC),
         completed_at=datetime(2026, 7, 14, 12, 0, 1, tzinfo=UTC),
-        facts=FailedRunFacts(
-            report_path=run_dir / "report.html",
-            screenshot_dir=run_dir / "screenshots",
-        ),
-        workspace=_workspace(tmp_path, run_dir),
+        report_path=run_dir / "report.html",
+        screenshot_dir=run_dir / "screenshots",
+        run_dir=run_dir,
+        duration_seconds=1.0,
     )
 
     assert record.report_path == "report.html"
@@ -292,7 +240,7 @@ def test_history_lists_supported_and_malformed_records_independently(tmp_path: P
     broken = generated / "broken"
     for path in (valid, legacy, broken, generated / "cache"):
         path.mkdir(parents=True)
-    write_run_result(valid, _record(tmp_path, valid, seconds=20))
+    write_run_result(valid, _record(valid, seconds=20))
     (broken / "run_result.toml").write_text("version = 99\n", encoding="utf-8")
 
     entries = list_history(generated)
@@ -333,8 +281,8 @@ def test_history_isolates_inconsistent_record(tmp_path: Path, field: str, value:
     broken = generated / "broken"
     for path in (valid, broken):
         path.mkdir(parents=True)
-    write_run_result(valid, _record(tmp_path, valid))
-    payload = tomllib.loads(serialize_run_result(_record(tmp_path, broken)))
+    write_run_result(valid, _record(valid))
+    payload = tomllib.loads(serialize_run_result(_record(broken)))
     payload[field] = value
     (broken / RUN_RESULT_FILENAME).write_text(tomli_w.dumps(payload), encoding="utf-8")
 
@@ -353,7 +301,7 @@ def test_history_rejects_noninteger_record_version(tmp_path: Path, version: bool
     generated = tmp_path / "generated"
     run_dir = generated / "run"
     run_dir.mkdir(parents=True)
-    payload = tomllib.loads(serialize_run_result(_record(tmp_path, run_dir)))
+    payload = tomllib.loads(serialize_run_result(_record(run_dir)))
     payload["version"] = version
     (run_dir / RUN_RESULT_FILENAME).write_text(tomli_w.dumps(payload), encoding="utf-8")
 
@@ -376,7 +324,7 @@ def test_history_rejects_epoch_record_timestamp(
     generated = tmp_path / "generated"
     run_dir = generated / "run"
     run_dir.mkdir(parents=True)
-    payload = tomllib.loads(serialize_run_result(_record(tmp_path, run_dir)))
+    payload = tomllib.loads(serialize_run_result(_record(run_dir)))
     payload[field] = value
     (run_dir / RUN_RESULT_FILENAME).write_text(tomli_w.dumps(payload), encoding="utf-8")
 
@@ -392,7 +340,7 @@ def test_history_normalizes_explicit_record_timestamp_offsets(tmp_path: Path) ->
     generated = tmp_path / "generated"
     run_dir = generated / "run"
     run_dir.mkdir(parents=True)
-    record = _record(tmp_path, run_dir)
+    record = _record(run_dir)
     payload = tomllib.loads(serialize_run_result(record))
     payload["started_at"] = "2026-07-14T14:30:00+02:30"
     payload["completed_at"] = "2026-07-14T08:00:10-04:00"
@@ -416,9 +364,9 @@ def test_history_isolates_oversized_numeric_record(tmp_path: Path, field: str) -
     broken = generated / "broken"
     valid.mkdir(parents=True)
     broken.mkdir()
-    write_run_result(valid, _record(tmp_path, valid))
+    write_run_result(valid, _record(valid))
 
-    payload = tomllib.loads(serialize_run_result(_record(tmp_path, broken)))
+    payload = tomllib.loads(serialize_run_result(_record(broken)))
     if field == "duration_seconds":
         payload[field] = 10**400
     else:
@@ -438,7 +386,7 @@ def test_history_report_remains_available_when_screenshots_are_missing(tmp_path:
     generated = tmp_path / "generated"
     run_dir = generated / "run"
     run_dir.mkdir(parents=True)
-    record = _record(tmp_path, run_dir)
+    record = _record(run_dir)
     write_run_result(run_dir, record)
 
     entries = list_history(generated)
@@ -453,7 +401,7 @@ def test_history_preserves_valid_record_when_report_check_fails(
     generated = tmp_path / "generated"
     run_dir = generated / "run"
     run_dir.mkdir(parents=True)
-    record = _record(tmp_path, run_dir)
+    record = _record(run_dir)
     write_run_result(run_dir, record)
 
     report = run_dir / "report.html"
@@ -482,7 +430,7 @@ def test_run_relative_record_survives_moving_complete_run_folder(tmp_path: Path)
     source_root = tmp_path / "source-generated"
     source_run = source_root / "run"
     source_run.mkdir(parents=True)
-    record = _record(tmp_path, source_run)
+    record = _record(source_run)
     write_run_result(source_run, record)
 
     destination_root = tmp_path / "destination-generated"
@@ -505,7 +453,7 @@ def test_history_order_ties_use_exact_name(tmp_path: Path) -> None:
     for name in ("b", "A", "z"):
         run_dir = generated / name
         run_dir.mkdir(parents=True)
-        write_run_result(run_dir, _record(tmp_path, run_dir))
+        write_run_result(run_dir, _record(run_dir))
 
     assert [entry.name for entry in list_history(generated)] == ["A", "b", "z"]
 
@@ -609,7 +557,7 @@ def test_history_rejects_noncanonical_report_path_and_traversal(tmp_path: Path) 
     run_dir.mkdir(parents=True)
     external = tmp_path / "external.html"
     external.write_text("outside", encoding="utf-8")
-    record = _record(tmp_path, run_dir)
+    record = _record(run_dir)
 
     for unsafe in ("../external.html", str(external)):
         payload = tomllib.loads(serialize_run_result(record))
@@ -635,7 +583,7 @@ def test_history_open_rejects_missing_report(tmp_path: Path) -> None:
     generated = tmp_path / "generated"
     run_dir = generated / "run"
     run_dir.mkdir(parents=True)
-    record = _record(tmp_path, run_dir)
+    record = _record(run_dir)
     report = run_dir / "report.html"
     report.unlink()
     write_run_result(run_dir, record)
@@ -661,14 +609,14 @@ def test_run_record_interrupt_guard_allows_only_failure_publication(
 
     run_dir = tmp_path / "generated" / "run"
     run_dir.mkdir(parents=True)
-    record = _record(tmp_path, run_dir)
+    record = _record(run_dir)
     if failed:
-        record = failed_record(
+        record = build_run_record(
             error=asyncio.CancelledError(),
             started_at=record.started_at,
             completed_at=record.completed_at,
-            facts=FailedRunFacts(),
-            workspace=_workspace(tmp_path, run_dir),
+            run_dir=run_dir,
+            duration_seconds=1.0,
         )
     real_fsync = os.fsync
 
@@ -706,32 +654,23 @@ def test_warning_record_bytes_preserve_count_cap_and_sanitization(
     summary_count: int,
 ) -> None:
     started = datetime(2026, 7, 14, 12, tzinfo=UTC)
-    warnings = [
-        RunWarning("sources", "warning", "token=secret /Users/private") for _ in range(count)
-    ]
     if failed:
-        record = failed_record(
+        record = build_run_record(
             error=RuntimeError("secret failure"),
             started_at=started,
             completed_at=started + timedelta(seconds=1),
-            facts=FailedRunFacts(warnings=warnings),
+            warning_count=count,
+            duration_seconds=1.0,
         )
     else:
-        record = completed_record(
-            workspace=_workspace(tmp_path, tmp_path / "generated" / "run"),
-            facts=CompletedRunFacts(
-                report_path=None,
-                screenshot_dir=None,
-                clip_count=2,
-                selected_frame_count=3,
-                warnings=warnings,
-                metrics_cache_status="skipped",
-                phase_timings={},
-                slowpics_url=None,
-                slowpics_confirmation_status="not_applicable",
-            ),
+        record = build_run_record(
+            run_dir=tmp_path / "generated" / "run",
+            clip_count=2,
+            selected_frame_count=3,
+            warning_count=count,
             started_at=started,
             completed_at=started + timedelta(seconds=1),
+            duration_seconds=1.0,
         )
     # Exact V1 bytes captured from ec2fc6ca; producer text never enters the record.
     expected = (
@@ -776,7 +715,7 @@ def test_parser_limits_isolate_history_and_refuse_open(tmp_path: Path, content: 
     broken = generated / "broken"
     valid.mkdir(parents=True)
     broken.mkdir()
-    write_run_result(valid, _record(tmp_path, valid))
+    write_run_result(valid, _record(valid))
     path = broken / "run_result.toml"
     path.write_text(content, encoding="utf-8")
     entries = {entry.name: entry for entry in list_history(generated)}

@@ -37,15 +37,12 @@ def test_load_ignores_legacy_single_cache_filename(tmp_path: Path) -> None:
 def test_delete_metrics_cache_entry_deletes_only_matching_fingerprint(tmp_path: Path) -> None:
     matching = cache_file(tmp_path, "fp")
     matching.write_text("{}", encoding="utf-8")
-    matching_sidecar = matching.with_suffix(".meta.json")
-    matching_sidecar.write_text("{}", encoding="utf-8")
     other = cache_file(tmp_path, "other")
     other.write_text("{}", encoding="utf-8")
 
     delete_metrics_cache_entry(tmp_path, "fp")
 
     assert not matching.exists()
-    assert not matching_sidecar.exists()
     assert other.exists()
 
 

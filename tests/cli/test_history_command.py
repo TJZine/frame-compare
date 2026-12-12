@@ -5,7 +5,6 @@ import subprocess
 import sys
 import tomllib
 from asyncio import CancelledError
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -15,14 +14,10 @@ from typer.testing import CliRunner
 
 from frame_compare.cli.entry import app
 from frame_compare.services.run_result_record import (
-    CompletedRunFacts,
-    FailedRunFacts,
-    completed_record,
-    failed_record,
+    build_run_record,
     read_run_result,
     write_run_result,
 )
-from frame_compare.utils.types import WorkspacePaths
 
 runner = CliRunner()
 
@@ -30,7 +25,6 @@ CONFIG = """\
 [paths]
 input_dir = "inputs-that-no-longer-exist"
 generated_dir = "generated"
-config_dir = "config"
 
 [report]
 enable = true
@@ -38,26 +32,6 @@ enable = true
 [audio_alignment]
 enable = false
 """
-
-
-def _workspace(
-    root: Path,
-    run_dir: Path,
-    *,
-    generated_root: Path | None = None,
-) -> WorkspacePaths:
-    resolved_generated_root = generated_root or root / "generated"
-    return WorkspacePaths(
-        root=root,
-        input_dir=root / "inputs-that-no-longer-exist",
-        generated_root=resolved_generated_root,
-        run_dir=run_dir,
-        screenshots_dir=run_dir / "screenshots",
-        generated_dir=run_dir / "generated",
-        config_dir=root / "config",
-        config_file=root / "config" / "config.toml",
-        analysis_cache_dir=resolved_generated_root / "cache" / "analysis",
-    )
 
 
 def _setup_config(root: Path, *, generated_root: Path | None = None) -> None:
@@ -85,21 +59,17 @@ def _setup(
     report = run_dir / "report.html"
     report.write_text("report", encoding="utf-8")
     started = datetime(2026, 7, 14, 12, tzinfo=UTC)
-    record = completed_record(
-        workspace=_workspace(root, run_dir, generated_root=resolved_generated_root),
-        facts=CompletedRunFacts(
-            report_path=report,
-            screenshot_dir=run_dir / "screenshots",
-            clip_count=2,
-            selected_frame_count=4,
-            warnings=[],
-            metrics_cache_status="miss",
-            phase_timings={"render": 1.0},
-            slowpics_url=None,
-            slowpics_confirmation_status="not_applicable",
-        ),
+    record = build_run_record(
+        run_dir=run_dir,
+        report_path=report,
+        screenshot_dir=run_dir / "screenshots",
+        clip_count=2,
+        selected_frame_count=4,
+        metrics_cache_status="miss",
+        phase_timings={"render": 1.0},
         started_at=started,
         completed_at=started + timedelta(seconds=5),
+        duration_seconds=5.0,
     )
     write_run_result(run_dir, record)
     return report
@@ -254,7 +224,10 @@ def test_history_list_human_preserves_rows_with_pre_epoch_timestamp(tmp_path: Pa
     start = datetime(1900, 1, 1, tzinfo=UTC)
     end = start + timedelta(seconds=5)
     write_run_result(
-        historical, replace(completed, started_at=start, completed_at=end, report_path=None)
+        historical,
+        completed.model_copy(
+            update={"started_at": start, "completed_at": end, "report_path": None}
+        ),
     )
 
     human = _invoke(tmp_path, ["list"])
@@ -281,29 +254,32 @@ def test_history_list_human_exposes_local_time_counts_and_status(tmp_path: Path)
     for name, record in [
         (
             "Warned",
-            replace(
-                completed,
-                status="completed_with_warnings",
-                warning_count=1,
-                warning_summaries=("A run warning was reported.",),
-                report_path=None,
+            completed.model_copy(
+                update={
+                    "status": "completed_with_warnings",
+                    "warning_count": 1,
+                    "warning_summaries": ("A run warning was reported.",),
+                    "report_path": None,
+                }
             ),
         ),
         (
             "Interrupted",
-            failed_record(
+            build_run_record(
                 error=CancelledError(),
                 started_at=completed.started_at,
                 completed_at=completed.completed_at,
-                facts=FailedRunFacts(clip_count=2),
+                clip_count=2,
+                duration_seconds=5.0,
             ),
         ),
         (
             "Failed",
-            failed_record(
+            build_run_record(
                 error=RuntimeError(),
                 started_at=completed.started_at,
                 completed_at=completed.completed_at,
+                duration_seconds=5.0,
             ),
         ),
     ]:

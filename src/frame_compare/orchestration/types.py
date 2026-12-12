@@ -90,17 +90,6 @@ class FullWindowRetryConfirmationFn(Protocol):
     ) -> FullWindowRetryConfirmationDecision: ...
 
 
-@dataclass(frozen=True, slots=True)
-class ReservedRunCapture:
-    """Facts captured after reserving the workspace and before writing run_info.toml."""
-
-    workspace: WorkspacePaths
-    clip_count: int
-    preflight_duration: float
-    preflight_warnings: list[RunWarning]
-    run_warnings: list[RunWarning]
-
-
 @dataclass(frozen=True)
 class RunResult:
     """Complete result from a comparison run."""
@@ -155,8 +144,3 @@ class RunDependencies:
     monotonic_timer: Callable[[], float] = field(default=monotonic)
     on_interrupted: Callable[[InterruptedRun], None] | None = None
     on_failed_alignment_diagnostics: Callable[[Path], None] | None = None
-    capture_reserved_run: Callable[[ReservedRunCapture], None] | None = field(
-        default=None,
-        init=False,
-        repr=False,
-    )

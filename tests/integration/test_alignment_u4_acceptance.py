@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.analysis.window import SelectionWindow
 from frame_compare.orchestration import phase_alignment, preparation
 from frame_compare.orchestration.context import (
@@ -24,7 +25,7 @@ from frame_compare.orchestration.context import (
     ClipState,
     RunContext,
 )
-from frame_compare.orchestration.execution_types import AlignPhaseOutput, PrepState
+from frame_compare.orchestration.execution_types import AlignPhaseOutput, ExecutionState, PrepState
 from frame_compare.orchestration.selection_domain import PreparedSelectionDomain
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.services import alignment_video
@@ -115,7 +116,6 @@ _PHASE_CONFIG = """\
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [analysis]
 random_frame_count = 0
@@ -381,7 +381,7 @@ def test_real_phase_v6_cache_matrix(
     ctx = _phase_context(u4_media, name, tmp_path, crop=crop)
 
     request = phase_alignment._alignment_request_from_context(ctx)
-    output = _run_align_phase(ctx, selected_frames=[100], vs_loader=DefaultVSLoader())
+    output = _run_align_phase(ctx, SelectionBreakdown(user=(100,)), vs_loader=DefaultVSLoader())
     comparison = output.comparisons[0]
     attempt = comparison.audio_attempt
 
@@ -452,7 +452,7 @@ def test_retimed_sources_align_on_the_effective_timeline(
             reference_fps=reference_fps,
             comparison_source_fps=comparison_source_fps,
         )
-        output = _run_align_phase(ctx, selected_frames=[100], vs_loader=DefaultVSLoader())
+        output = _run_align_phase(ctx, SelectionBreakdown(user=(100,)), vs_loader=DefaultVSLoader())
         attempt = output.comparisons[0].audio_attempt
         assert attempt is not None
         assert attempt.decision.state != "trusted_automatic"
@@ -461,7 +461,7 @@ def test_retimed_sources_align_on_the_effective_timeline(
 
         control_ctx = _phase_context(u4_media, "insert-300", control_root, crop=False)
         control_output = _run_align_phase(
-            control_ctx, selected_frames=[100], vs_loader=DefaultVSLoader()
+            control_ctx, SelectionBreakdown(user=(100,)), vs_loader=DefaultVSLoader()
         )
         control_attempt = control_output.comparisons[0].audio_attempt
         assert control_attempt is not None
@@ -478,7 +478,7 @@ def test_retimed_sources_align_on_the_effective_timeline(
         comparison_source_fps=comparison_source_fps,
     )
     request = phase_alignment._alignment_request_from_context(ctx)
-    output = _run_align_phase(ctx, selected_frames=[100], vs_loader=DefaultVSLoader())
+    output = _run_align_phase(ctx, SelectionBreakdown(user=(100,)), vs_loader=DefaultVSLoader())
     comparison = output.comparisons[0]
     attempt = comparison.audio_attempt
 
@@ -501,7 +501,7 @@ def test_retimed_sources_align_on_the_effective_timeline(
 @pytest.mark.integration
 def test_unretimed_source_keeps_the_plain_recipe(u4_media: U4MediaStore, tmp_path: Path) -> None:
     ctx = _phase_context(u4_media, "six-same-frame", tmp_path, crop=False)
-    output = _run_align_phase(ctx, selected_frames=[100], vs_loader=DefaultVSLoader())
+    output = _run_align_phase(ctx, SelectionBreakdown(user=(100,)), vs_loader=DefaultVSLoader())
     attempt = output.comparisons[0].audio_attempt
 
     assert attempt is not None
@@ -548,6 +548,7 @@ def _configured_prep_alignment(
         preparation.execute_prep(
             make_run_request(root=root),
             RunDependencies(vs_loader=DefaultVSLoader()),
+            ExecutionState(),
         )
     )
     assert [clip.path.name for clip in prep.clips] == ["00-reference.mkv", "01-comparison.mkv"]
@@ -558,7 +559,7 @@ def _configured_prep_alignment(
         comparisons=prep.clips[1:],
         selection_domain=prep.selection_domain,
     )
-    output = _run_align_phase(ctx, selected_frames=[100], vs_loader=DefaultVSLoader())
+    output = _run_align_phase(ctx, SelectionBreakdown(user=(100,)), vs_loader=DefaultVSLoader())
     return prep, output
 
 

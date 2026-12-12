@@ -156,6 +156,12 @@ condition fails, run `install.cmd -UserData Leave` and copy the files you need
 by hand.
 
 The installed AppData fallback configuration and external user data are preserved.
+When upgrading from v0.6.1, the preserved configuration may still contain
+`paths.config_dir` or `tmdb.unattended`. If Frame Compare reports either key as
+invalid, open the TOML file named in the error and delete `config_dir` from
+`[paths]` and `unattended` from `[tmdb]` if present. The installed fallback file
+is `%LOCALAPPDATA%\Programs\FrameCompare\state\config.toml`. If the error names
+the new bundle's `config/config.toml`, edit that file instead.
 
 ### Reactivate a previous bundle
 

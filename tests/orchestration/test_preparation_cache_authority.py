@@ -18,6 +18,7 @@ import frame_compare.orchestration.probing.probe_cache as probe_cache
 import frame_compare.vs.source_admission as admission
 from frame_compare.analysis.errors import MetricsCalculationError
 from frame_compare.orchestration import preparation
+from frame_compare.orchestration.execution_types import ExecutionState
 from frame_compare.orchestration.phase_render import _source_signal_facts
 from frame_compare.orchestration.types import RunDependencies
 from frame_compare.utils.media_facts import HDRStaticFacts, SourceSignalFacts
@@ -59,7 +60,9 @@ class RecordingLoader(FakeVSLoader):
 
 def _run(root: Path, loader: FakeVSLoader):
     return asyncio.run(
-        preparation.execute_prep(make_run_request(root=root), RunDependencies(vs_loader=loader))
+        preparation.execute_prep(
+            make_run_request(root=root), RunDependencies(vs_loader=loader), ExecutionState()
+        )
     )
 
 
@@ -140,6 +143,7 @@ def test_cache_only_refuses_invalid_probe_authority_before_metadata_and_reservat
             preparation.execute_prep(
                 make_run_request(root=tmp_path, from_cache_only=True),
                 RunDependencies(vs_loader=loader),
+                ExecutionState(),
             )
         )
     if authority in {"no-probe", "refused"}:
@@ -211,6 +215,7 @@ def test_untrusted_persisted_token_misses_at_both_preparation_entrypoints(
                 preparation.execute_prep(
                     make_run_request(root=tmp_path, from_cache_only=True),
                     RunDependencies(vs_loader=loader),
+                    ExecutionState(),
                 )
             )
         assert loader.calls == 0

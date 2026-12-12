@@ -202,11 +202,18 @@ def _is_commentary_tag(value: object) -> bool:
     return "commentary" in normalized
 
 
-def _load_ffprobe_json(argv: list[str], *, operation: str) -> dict[str, object]:
+def _load_ffprobe_json(
+    argv: list[str], *, operation: str, cancellation: Event | None
+) -> dict[str, object]:
+    def abort() -> bool:
+        raise_if_alignment_cancelled(cancellation)
+        return False
+
     try:
         proc = run_subprocess(
             argv,
             timeout_seconds=_FFPROBE_TIMEOUT_SECONDS,
+            abort=abort,
             max_stdout_bytes=PROBE_STDOUT_BYTES,
             max_stderr_bytes=PROBE_STDERR_BYTES,
         )
@@ -473,7 +480,7 @@ def _parse_video_start(stream: dict[str, object]) -> VideoStreamStart | None:
     return VideoStreamStart(start_time=parsed_start_time, basis="metadata")
 
 
-def probe_streams(video_path: Path) -> ProbedStreams:
+def probe_streams(video_path: Path, *, cancellation: Event | None = None) -> ProbedStreams:
     """Probe audio streams and the companion video start in one ffprobe call."""
     payload = _load_ffprobe_json(
         [
@@ -493,6 +500,7 @@ def probe_streams(video_path: Path) -> ProbedStreams:
             str(video_path),
         ],
         operation="probing audio streams",
+        cancellation=cancellation,
     )
 
     streams_obj = payload.get("streams")
@@ -544,8 +552,6 @@ def probe_streams(video_path: Path) -> ProbedStreams:
             if parsed is not None:
                 video_start = parsed
                 video_found = True
-    if not audio:
-        raise AudioAlignmentError(f"no audio streams found in {video_path.name}")
     return ProbedStreams(audio=tuple(audio), video_start=video_start)
 
 
@@ -629,6 +635,10 @@ def _select_audio_stream_override(
     )
 
 
+class NoAudioStreamsError(AudioAlignmentError):
+    """A probed source has no audio track to select automatically."""
+
+
 def select_audio_pair(
     reference: ProbedStreams,
     comparison: ProbedStreams,
@@ -648,12 +658,20 @@ def select_audio_pair(
         if comparison_override is not None
         else None
     )
-    if reference_override is not None:
-        reference_stream = _select_audio_stream_override(
+    fixed_reference = (
+        _select_audio_stream_override(
             reference.audio,
             video_path=reference_path,
             stream_override=reference_override,
         )
+        if reference_override is not None
+        else None
+    )
+    if not reference.audio or not comparison.audio:
+        path = reference_path if not reference.audio else comparison_path
+        raise NoAudioStreamsError(f"no audio streams found in {path.name}")
+    if fixed_reference is not None:
+        reference_stream = fixed_reference
     else:
         default = min(reference.audio, key=_reference_stream_sort_key)
         comparison_languages = {

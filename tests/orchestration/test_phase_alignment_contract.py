@@ -11,6 +11,7 @@ from unittest.mock import Mock, call
 
 import pytest
 
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.orchestration import execution, phase_alignment
 from frame_compare.orchestration.context import ClipState
@@ -79,7 +80,7 @@ def test_alignment_request_uses_untrimmed_probe_frame_count(
 
     monkeypatch.setattr(phase_alignment, "align_clips_from_request", fake_align)
 
-    _run_align_phase(ctx, selected_frames=[0])
+    _run_align_phase(ctx, SelectionBreakdown(user=(20,)))
 
     assert captured[0].reference.source_frame_count == 321
     assert captured[0].workspace_root == ctx.workspace.root
@@ -135,7 +136,7 @@ def test_rejected_audio_attempt_survives_without_alignment_or_trim_authority(
         ),
     )
 
-    output = _run_align_phase(ctx, selected_frames=[0])
+    output = _run_align_phase(ctx, SelectionBreakdown(user=(0,)))
 
     assert output.comparisons[0].alignment is None
     assert output.reference.trim.trim_start_frames == 0
@@ -149,6 +150,9 @@ def test_provisional_audio_candidate_cannot_reach_trim_authority(
 ) -> None:
     comparison = _clip(tmp_path / "comparison_videos" / "encode.mkv", label="Encode")
     ctx = _context(tmp_path, comparisons=[comparison])
+    ctx.config.analysis = ctx.config.analysis.model_copy(
+        update={"user_frames": [0], "random_frame_count": 0}
+    )
     attempt = provisional_audio_attempt(frame_offset=12)
     monkeypatch.setattr(
         phase_alignment,
@@ -170,32 +174,13 @@ def test_provisional_audio_candidate_cannot_reach_trim_authority(
             )
         ),
     )
-    real_calculate_trims = phase_alignment.calculate_alignment_trims
-
-    def reject_authoritative_trim_input(
-        ref_num_frames: int,
-        comp_offsets: list[int | None],
-        comp_num_frames: list[int],
-    ) -> tuple[tuple[int, int], list[tuple[int, int]]]:
-        if any(offset is not None for offset in comp_offsets):
-            pytest.fail("provisional audio candidate reached authoritative trim input")
-        return real_calculate_trims(ref_num_frames, comp_offsets, comp_num_frames)
-
-    monkeypatch.setattr(
-        phase_alignment, "calculate_alignment_trims", reject_authoritative_trim_input
-    )
-    monkeypatch.setattr(
-        phase_alignment,
-        "ClipAlignmentState",
-        lambda **_kwargs: pytest.fail("provisional audio candidate reached alignment application"),
-    )
-
-    output = _run_align_phase(ctx, selected_frames=[0])
+    output = _run_align_phase(ctx, SelectionBreakdown(user=(0,)))
 
     assert output.comparisons[0].alignment is None
     assert output.reference.trim.trim_start_frames == 0
     assert output.comparisons[0].trim.trim_start_frames == 0
     assert output.comparisons[0].audio_attempt == attempt
+    assert output.selection.frames == (0,)
 
 
 def test_tampered_diagnostic_cannot_authorize_provisional_alignment_or_trims(
@@ -292,7 +277,7 @@ def test_tampered_diagnostic_cannot_authorize_provisional_alignment_or_trims(
 
     monkeypatch.setattr(phase_alignment, "align_clips_from_request", align_then_tamper)
 
-    output = _run_align_phase(ctx, selected_frames=[0])
+    output = _run_align_phase(ctx, SelectionBreakdown(user=(0,)))
 
     assert output.comparisons[0].alignment is None
     assert output.reference.trim.trim_start_frames == 0
@@ -375,7 +360,7 @@ def test_unavailable_alignment_warns_and_rendering_continues(
         )
 
     monkeypatch.setattr(alignment_audio, "probe_streams", unavailable_probe)
-    ctx.selection = replace(ctx.selection, frames=(0, 1, 2))
+    ctx.selection = replace(ctx.selection, breakdown=SelectionBreakdown(user=(0, 1, 2)))
     state = ExecutionState()
     request = make_run_request(
         root=tmp_path,
@@ -385,10 +370,20 @@ def test_unavailable_alignment_warns_and_rendering_continues(
     )
     reporter = Mock(spec=NullProgressReporter)
     steps = RunSteps(reporter=reporter, state=state, monotonic_timer=monotonic)
-    prep = prep_for_context(ctx, state)
+    prep = prep_for_context(ctx)
     deps = RunDependencies(vs_loader=FakeVSLoader())
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0, 1, 2])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(
+            SelectionBreakdown(
+                user=(
+                    0,
+                    1,
+                    2,
+                )
+            )
+        ),
     )
 
     async def run() -> None:
@@ -639,7 +634,7 @@ def test_extra_footage_describes_final_shared_range(
         )
 
     monkeypatch.setattr(phase_alignment, "align_clips_from_request", align)
-    output = _run_align_phase(ctx, selected_frames=[30])
+    output = _run_align_phase(ctx, SelectionBreakdown(user=(30,)))
     assert output.alignment_summary is not None
     note = output.alignment_summary.extra_footage
     assert note == (expected + "; frames come from the shared range." if expected else None)
@@ -647,7 +642,9 @@ def test_extra_footage_describes_final_shared_range(
 
     state = ExecutionState()
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([30])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(30,))),
     )
     monkeypatch.setattr(execution, "run_align_phase", lambda *a, **kw: output)
     asyncio.run(
@@ -655,19 +652,14 @@ def test_extra_footage_describes_final_shared_range(
             ctx,
             RunSteps(reporter=NullProgressReporter(), state=state, monotonic_timer=lambda: 0.0),
             request=make_run_request(root=tmp_path, config=ctx.config, skip_analysis=True),
-            prep=prep_for_context(ctx, state),
+            prep=prep_for_context(ctx),
             state=state,
             deps=RunDependencies(),
         )
     )
-    result = _assemble_run_result(
-        artifacts=state.artifacts,
-        selected_frames=output.selected_frames,
-        context=ctx,
-        preflight_warnings=[],
-        phase_timings={},
-        duration_seconds=1.0,
-    )
+    state.clip_count = 1 + len(ctx.comparisons)
+    state.selected_frame_count = len(ctx.selected_frames)
+    result = _assemble_run_result(state, duration_seconds=1.0)
     assert result.alignment_summary == output.alignment_summary
 
 
@@ -723,7 +715,7 @@ def test_unapplied_and_unresolved_review_warn_only_the_align_phase(
     monkeypatch.setattr(
         phase_alignment, "align_clips_from_request", lambda *_args, **_kwargs: outcome
     )
-    output = _run_align_phase(ctx, selected_frames=[0])
+    output = _run_align_phase(ctx, SelectionBreakdown(user=(0,)))
     assert output.has_unapplied_offsets is unapplied
     assert output.review_unresolved is (review_kind == "unresolved")
     expected_warnings = (
@@ -789,7 +781,9 @@ def test_unapplied_and_unresolved_review_warn_only_the_align_phase(
     advance = Mock(wraps=reporter.advance)
     monkeypatch.setattr(reporter, "advance", advance)
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(execution, "run_align_phase", lambda *a, **kw: output)
     asyncio.run(
@@ -797,7 +791,7 @@ def test_unapplied_and_unresolved_review_warn_only_the_align_phase(
             ctx,
             RunSteps(reporter=reporter, state=state, monotonic_timer=lambda: 0.0),
             request=make_run_request(root=tmp_path, config=ctx.config, skip_analysis=True),
-            prep=prep_for_context(ctx, state),
+            prep=prep_for_context(ctx),
             state=state,
             deps=RunDependencies(),
         )
@@ -808,14 +802,9 @@ def test_unapplied_and_unresolved_review_warn_only_the_align_phase(
     )
     assert " · " in phase_line
     assert state.warnings == expected_warnings
-    result = _assemble_run_result(
-        artifacts=state.artifacts,
-        selected_frames=[0],
-        context=ctx,
-        preflight_warnings=[],
-        phase_timings={},
-        duration_seconds=0,
-    )
+    state.clip_count = 1 + len(ctx.comparisons)
+    state.selected_frame_count = len(ctx.selected_frames)
+    result = _assemble_run_result(state, duration_seconds=0)
     completion = StringIO()
     print_result_summary(
         Console(file=completion, no_color=True, width=120), result=result, quiet=False

@@ -92,8 +92,16 @@ ERROR_CASES = (
     pytest.param(
         "path-escape",
         {
-            "config": {"paths": {"config_dir": "../outside"}},
-            "arguments": ["run", "--json", "--dry-run", "--skip-metadata", "--no-upload"],
+            "config": None,
+            "arguments": [
+                "run",
+                "--json",
+                "--dry-run",
+                "--skip-metadata",
+                "--no-upload",
+                "--config",
+                "../outside.toml",
+            ],
         },
         4,
         "FC-3009",
@@ -172,7 +180,7 @@ def test_cli_names_unknown_config_key_and_suggests_keys_from_its_section(
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("field_name", ["input_dir", "generated_dir", "config_dir"])
+@pytest.mark.parametrize("field_name", ["input_dir", "generated_dir"])
 def test_cli_rejects_nul_paths_as_typed_config_errors(
     field_name: str,
     run_cli: Callable[..., CommandResult],

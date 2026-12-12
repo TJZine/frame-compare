@@ -11,7 +11,7 @@
   "properties": {
     "manifest_version": {
       "type": "integer",
-      "enum": [2, 3]
+      "const": 3
     },
     "bundle": {
       "type": "object",

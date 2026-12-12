@@ -32,6 +32,7 @@ from frame_compare.services.alignment_evidence import (
 )
 from frame_compare.services.alignment_keys import alignment_key
 from frame_compare.services.alignment_presentation import (
+    panel_audio_review_lines,
     present_alignment_evidence,
 )
 from frame_compare.services.alignment_review_projection import build_audio_review_presentation
@@ -663,6 +664,30 @@ def test_combined_raw_audio_and_video_failures_both_render() -> None:
         "The audio points to +146f, but the video could not be read to confirm the exact frame.",
         "The audio does not agree on one offset across the track.",
     )
+
+
+def test_video_confirmation_cannot_supply_a_withheld_audio_candidate(tmp_path: Path) -> None:
+    attempt = _audio_failed_video_confirmed_attempt()
+    attempt = replace(
+        attempt,
+        audio=replace(attempt.audio, status="search_edge"),
+        decision=replace(
+            attempt.decision,
+            state="unavailable",
+            candidate=None,
+            primary_reason="search_edge",
+            failed_gates=("search_edge",),
+        ),
+    )
+    result = replace(
+        _provisional_result(tmp_path / "ref", tmp_path / "comp"), audio_attempt=attempt
+    )
+    summary, details = panel_audio_review_lines(
+        ComparisonResolution(result, "key", "computed_this_run")
+    )
+
+    assert summary[0].startswith("No usable audio candidate")
+    assert any("Video: confirmed +146f" in line for line in details)
 
 
 def test_audio_failed_but_video_confirmed_gets_v6_reason(

@@ -23,6 +23,7 @@ from frame_compare.services.types import (
     ComparisonResolution,
     ReusableAlignmentEntry,
 )
+from frame_compare.utils.alignment_math import aligned_frame_ranges
 from frame_compare.utils.cancellation import raise_if_cancelling
 from frame_compare.utils.progress_protocol import ProgressReporter
 from frame_compare.utils.types import AlignmentClipRequest, AlignmentRequest
@@ -86,22 +87,6 @@ def _shared_reuse_prompt_input(
     )
 
 
-def _apply_cached_alignment_result(
-    *,
-    request: AlignmentRequest,
-    comparison: AlignmentClipRequest,
-    result: AlignmentResult,
-    resolutions: dict[str, ComparisonResolution],
-    computed_cache_hit: bool,
-) -> None:
-    raise_if_cancelling()
-    key = _alignment_key_from_request(request, comparison)
-    comparison_key = comparison_cache_key(comparison)
-    resolutions[key] = resolution_from_reuse(
-        result, comparison_cache_key=comparison_key, computed=computed_cache_hit
-    )
-
-
 def can_reuse_written_offsets_without_confirmation(
     request: AlignmentRequest, resolutions: Sequence[ComparisonResolution]
 ) -> bool:
@@ -116,58 +101,27 @@ def can_reuse_written_offsets_without_confirmation(
 def apply_shared_reuse(
     *,
     request: AlignmentRequest,
-    unresolved_comparisons: list[AlignmentClipRequest],
     cache_results: bool,
     progress: ProgressReporter | None,
     no_color: bool,
     verbose: bool = False,
 ) -> tuple[dict[str, ComparisonResolution], bool]:
     """Apply shared cache hits and return whether confirmed reuse completed alignment."""
-    resolutions: dict[str, ComparisonResolution] = {}
-    if not cache_results or not unresolved_comparisons:
-        return resolutions, False
+    if not cache_results or not request.comparisons:
+        return {}, False
 
-    reusable_entries = load_reusable_offset_entries(
-        request,
-        comparisons=unresolved_comparisons,
-    )
+    reusable_entries = load_reusable_offset_entries(request)
     if reusable_entries is None:
-        return resolutions, False
+        return {}, False
 
-    confirmed_comparisons: list[AlignmentClipRequest] = []
-    for comparison in unresolved_comparisons:
-        entry = reusable_entries[comparison_cache_key(comparison)]
-        if entry.origin == "computed":
-            _apply_cached_alignment_result(
-                request=request,
-                comparison=comparison,
-                result=entry.result,
-                resolutions=resolutions,
-                computed_cache_hit=True,
-            )
-            continue
-        confirmed_comparisons.append(comparison)
-
-    if not confirmed_comparisons:
-        return resolutions, False
-
-    if request.previous_offsets == "disabled":
-        for comparison in confirmed_comparisons:
-            entry = reusable_entries[comparison_cache_key(comparison)]
-            if entry.computed_result is None:
-                continue
-            _apply_cached_alignment_result(
-                request=request,
-                comparison=comparison,
-                result=entry.computed_result,
-                resolutions=resolutions,
-                computed_cache_hit=True,
-            )
-        return resolutions, False
-
-    prompt_accepted_confirmed = False
-    if request.previous_offsets == "prompt":
-        accepted = prompt_for_previous_alignment_offset_reuse(
+    confirmed_comparisons = [
+        comparison
+        for comparison in request.comparisons
+        if reusable_entries[comparison_cache_key(comparison)].origin == "interactive_confirmed"
+    ]
+    reuse_confirmed = bool(confirmed_comparisons) and request.previous_offsets == "always"
+    if confirmed_comparisons and request.previous_offsets == "prompt":
+        reuse_confirmed = prompt_for_previous_alignment_offset_reuse(
             prompt_input=_shared_reuse_prompt_input(
                 request=request,
                 unresolved_comparisons=confirmed_comparisons,
@@ -177,32 +131,42 @@ def apply_shared_reuse(
             no_color=no_color,
             verbose=verbose,
         )
-        if not accepted:
-            for comparison in confirmed_comparisons:
-                entry = reusable_entries[comparison_cache_key(comparison)]
-                if entry.computed_result is None:
-                    continue
-                _apply_cached_alignment_result(
-                    request=request,
-                    comparison=comparison,
-                    result=entry.computed_result,
-                    resolutions=resolutions,
-                    computed_cache_hit=True,
-                )
-            return resolutions, False
-        prompt_accepted_confirmed = True
-
-    for comparison in confirmed_comparisons:
+    choices: list[tuple[AlignmentClipRequest, AlignmentResult, bool]] = []
+    for comparison in request.comparisons:
         comparison_key = comparison_cache_key(comparison)
-        result = reusable_entries[comparison_key].result
-        _apply_cached_alignment_result(
-            request=request,
-            comparison=comparison,
-            result=result,
-            resolutions=resolutions,
-            computed_cache_hit=False,
+        entry = reusable_entries[comparison_key]
+        used_confirmation = entry.origin == "interactive_confirmed" and reuse_confirmed
+        result = (
+            entry.result
+            if entry.origin == "computed" or used_confirmation
+            else entry.computed_result
         )
-    return resolutions, prompt_accepted_confirmed or request.previous_offsets == "always"
+        if result is not None:
+            choices.append((comparison, result, used_confirmation))
+
+    # Declining confirmation can form a different set from the primary offsets
+    # validated by the cache reader. Pending comparisons will be aligned afresh.
+    if (
+        confirmed_comparisons
+        and not reuse_confirmed
+        and aligned_frame_ranges(
+            request.reference.base_frames,
+            [clip.base_frames for clip, _, _ in choices],
+            [result.frame_offset for _, result, _ in choices],
+        )
+        is None
+    ):
+        return {}, False
+
+    resolutions: dict[str, ComparisonResolution] = {}
+    for comparison, result, used_confirmation in choices:
+        raise_if_cancelling()
+        resolutions[_alignment_key_from_request(request, comparison)] = resolution_from_reuse(
+            result,
+            comparison_cache_key=comparison_cache_key(comparison),
+            computed=not used_confirmation,
+        )
+    return resolutions, reuse_confirmed
 
 
 def prompt_for_previous_alignment_offset_reuse(

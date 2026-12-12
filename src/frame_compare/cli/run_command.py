@@ -62,7 +62,6 @@ from .run_contracts import (
     validate_cache_flag_contract,
     validate_dry_run_mode_contract,
     validate_run_contracts,
-    validate_write_config_contracts,
 )
 
 log = structlog.get_logger()
@@ -316,7 +315,6 @@ def handle_run(args: RunCliRawArgs, deps: RunCommandDeps) -> None:
             return
 
         if args.write_config:
-            validate_write_config_contracts(config)
             deps.write_config_to(inputs.config_path, inputs.config)
             return
 

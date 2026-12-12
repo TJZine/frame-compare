@@ -1,7 +1,7 @@
 """Native mapper and VSView packing proof for generated preview sessions.
 
-Source loading and overlays are injected. The fast and fallback cases use real
-VSView registration and packing. Each case owns an offscreen child process.
+Source loading and overlays are injected. The fast and unavailable cases use
+real VSView registration and packing. Each case owns an offscreen child process.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from frame_compare.vs.env import ensure_vs_environment, detect_plugins
 from frame_compare.vs.tonemap_runtime import probe_libplacebo_runtime
 ensure_vs_environment()
 mode = sys.argv[1]
-check_packing = mode in {"fast", "fallback"}
+check_packing = mode in {"fast", "unavailable"}
 if mode in {"quality", "fast", "probe"} and (
     not detect_plugins(vs.core).get("libplacebo") or not probe_libplacebo_runtime()
 ):
@@ -48,7 +48,7 @@ from frame_compare.render.prepare import resolve_tonemap_settings
 from frame_compare.vs import hdr_probe, source_admission
 from frame_compare.vs.props import detect_hdr
 from frame_compare.vs.tonemap import apply_tonemap
-from frame_compare.vs.types import FallbackTonemap, LibplaceboTonemap
+from frame_compare.vs.types import LibplaceboTonemap
 from frame_compare.vsview import session_runtime as runtime
 from frame_compare.vsview.session_script import write_vsview_session_script
 from frame_compare.vsview.alignment_review_contract import (
@@ -89,10 +89,10 @@ else:
     vsview_module.set_output = capture_output
     sys.modules["vsview"] = vsview_module
 root = Path(sys.argv[2])
-speed = "fast" if mode in {"fast", "fallback"} else "quality"
+speed = "fast" if mode == "fast" else "quality"
 config = ConfigSchema.model_validate({"color": {"tonemap_speed": speed}})
 settings = resolve_tonemap_settings(config)
-if mode in {"disabled", "legacy"}:
+if mode == "disabled":
     settings = None
 core = vs.core
 def gray(width, luma):
@@ -113,6 +113,11 @@ if mode == "sdr":
     source = core.std.SetFrameProps(source, _Transfer=1, _Primaries=1, _Matrix=2)
 if mode == "probe":
     source = core.std.RemoveFrameProps(source, props=["_Transfer", "_Primaries", "_Matrix"])
+if mode == "unavailable":
+    # Keep explicit signals that differ from header/default values on frame 1.
+    source = core.std.Splice([
+        source[0], source[1].std.SetFrameProps(_Transfer=18, _Matrix=1), source[2],
+    ])
 
 ref = root / "ref.mkv"
 comparisons = [root / "zeta.mkv", root / "alpha.mkv"]
@@ -126,6 +131,10 @@ def probe_headers(argv, **_kwargs):
     stream = {"index": 0, "width": 64, "height": 32, "coded_width": 64, "coded_height": 32}
     if mode == "probe":
         stream.update(color_primaries="bt2020", color_transfer="smpte2084", color_space="bt2020nc")
+    if mode == "unavailable":
+        stream.update(color_primaries="bt2020", color_transfer="smpte2084")
+        if Path(argv[-1]) == ref:
+            stream["color_space"] = "bt2020nc"
     payload = {"streams": [stream], "format": {"format_name": "matroska,webm"}}
     return subprocess.CompletedProcess(argv, 0, json.dumps(payload).encode(), b"")
 def scan_frames(argv, *, stdout_consumer, **_kwargs):
@@ -138,6 +147,15 @@ hdr_probe.run_subprocess = probe_headers
 source_admission.run_subprocess = scan_frames
 clips = {"ref": source, "zeta": core.std.AssumeFPS(source, fpsnum=25, fpsden=1),
          "alpha": core.std.AssumeFPS(source, fpsnum=30, fpsden=1)}
+if mode == "unavailable":
+    clips["ref"] = core.std.Splice([
+        source[0].std.RemoveFrameProps(props=["_Transfer", "_Primaries", "_Matrix"]),
+        source[1], source[2],
+    ])
+    clips["zeta"] = core.std.Splice([
+        clips["zeta"][0].std.SetFrameProps(_Transfer=2, _Primaries=2, _Matrix=2),
+        clips["zeta"][1], clips["zeta"][2],
+    ])
 class Loader:
     def LWLibavSource(self, path, **kwargs):
         return clips[Path(path).stem]
@@ -150,8 +168,8 @@ def overlay(core, clip, model, *, warn):
 runtime.apply_alignment_overlay = overlay
 # Observe the real product mapper result; never replace native processing.
 import frame_compare.vs.tonemap as tonemap_module
-if mode == "fallback":
-    tonemap_module._libplacebo_runtime_usable = lambda: False
+if mode == "unavailable":
+    tonemap_module.env.detect_plugins = lambda _core: {"libplacebo": False}
 applied = []
 def observe_mapper(*args, **kwargs):
     result = apply_tonemap(*args, **kwargs)
@@ -184,18 +202,7 @@ text = script.read_text(encoding="utf-8")
 script_module = types.ModuleType("__vsview__")
 script_module.__file__ = str(script)
 sys.modules[script_module.__name__] = script_module
-if mode == "legacy":
-    # Older generated payloads have no optional settings key.
-    import ast
-    module = ast.parse(text)
-    assignment = next(n for n in module.body if isinstance(n, ast.Assign))
-    payload = next(n.value for n in ast.walk(assignment)
-                   if isinstance(n, ast.Constant) and isinstance(n.value, str))
-    data = json.loads(payload)
-    data.pop("preview_tonemap")
-    runtime.run_session(data, script, metadata_version=runtime.REVIEW_METADATA_VERSION)
-else:
-    exec(compile(text, str(script), "exec"), {"__file__": str(script)})
+exec(compile(text, str(script), "exec"), {"__file__": str(script)})
 if check_packing:
     registrations = get_outputs()
     native_outputs = vs.get_outputs()
@@ -204,6 +211,22 @@ if check_packing:
         for index, meta in registrations.items()
     ]
     assert all(meta.hdr is False for meta in registrations.values())
+    # Use the same output preparation and packer as the VSView workspace.
+    packer = Packer(8)
+    packed_outputs = {}
+    for index, registration in registrations.items():
+        output = VideoOutput(native_outputs[index], index, packer, registration)
+        output.prepare_video(None)
+        packed_outputs[index] = output
+if mode == "unavailable":
+    expected = packer.pack_clip(source)
+    for n in range(source.num_frames):
+        packed_frame = expected.get_frame(n)
+        expected_image = packer.frame_to_qimage(packed_frame)
+        for output in packed_outputs.values():
+            frame = output.prepared_clip.get_frame(n)
+            image = packer.frame_to_qimage(frame)
+            assert image == expected_image
 assert [output[1:3] for output in outputs] == [(0, "Reference"), (1, "Comparison 1"), (2, "Comparison 2")]
 workspace = parse_alignment_review_workspace_metadata(tuple(
     AlignmentReviewOutputCandidate(index, clip.num_frames, metadata)
@@ -218,16 +241,13 @@ if mode in {"quality", "fast", "probe"}:
         assert facts.requested == settings
         assert facts.requested.tonemap_speed is settings.tonemap_speed
         assert facts.requested.dynamic_peak_detection is (mode != "fast")
-elif mode == "fallback":
-    assert len(applied) == 3
-    assert all(isinstance(facts.transform, FallbackTonemap) for facts in applied)
 else:
     assert applied == []
 assert json.loads(outputs[1][3]["frame_compare_audio_review"])["current_authority"]["frame_offset"] == 1
 assert json.loads(outputs[2][3]["frame_compare_audio_review"])["current_authority"]["frame_offset"] is None
 assert outputs[1][3]["frame_compare_alignment_key"] == "ref:zeta"
 assert outputs[2][3]["frame_compare_alignment_key"] == "ref:alpha"
-assert all(output[3]["frame_compare_contract_version"] == 6 for output in outputs)
+assert all(output[3]["frame_compare_contract_version"] == 7 for output in outputs)
 for clip, index, name, metadata in outputs:
     assert clip.num_frames == 3
     assert clip.fps == Fraction(24000, 1001)
@@ -238,45 +258,41 @@ for clip, index, name, metadata in outputs:
         assert props["_Primaries"] == 1, props
         assert props["_Range"] == 1, props
         assert clip.format.id == vs.RGBS
-    elif mode != "fallback":
+    else:
         assert "transfer" not in metadata and "primaries" not in metadata
-        if mode == "disabled":
+        if mode == "unavailable":
+            assert (props["_Transfer"], props["_Primaries"], props["_Matrix"]) == (18, 9, 1)
+            with clip.get_frame(0) as first:
+                assert (first.props["_Transfer"], first.props["_Primaries"], first.props["_Matrix"]) == (16, 9, 9)
+        elif mode == "disabled":
             assert (props["_Transfer"], props["_Primaries"], props["_Matrix"]) == (16, 9, 9)
         else:
             assert (props["_Transfer"], props["_Primaries"], props["_Matrix"]) == (1, 1, 1)
         assert clip.format.id == vs.YUV420P16
 assert probes == [ref, *comparisons]
 assert scans == ([ref, *comparisons] if mode == "probe" else [])
-if mode in {"quality", "fast", "fallback"}:
+def pixels(clip, n):
+    with clip.get_frame(n) as frame:
+        return tuple(bytes(frame[p]) for p in range(frame.format.num_planes))
+if mode == "unavailable":
+    assert all(pixels(clip, n) == pixels(source, n)
+               for clip, *_ in outputs for n in range(source.num_frames))
+if mode in {"quality", "fast"}:
     with source.get_frame(0) as frame:
         _, metadata = detect_hdr(dict(frame.props))
     expected = apply_tonemap(source, settings, metadata, still_image=False)
-    if mode != "fallback":
-        assert isinstance(expected.applied.transform, LibplaceboTonemap)
-        assert expected.applied.transform.frame_policy == "sequence"
+    assert isinstance(expected.applied.transform, LibplaceboTonemap)
+    assert expected.applied.transform.frame_policy == "sequence"
     assert expected.applied.requested.dynamic_peak_detection is (mode == "quality")
-    def pixels(clip, n):
-        with clip.get_frame(n) as frame:
-            return tuple(bytes(frame[p]) for p in range(frame.format.num_planes))
     actual = [pixels(outputs[0][0], n) for n in range(3)]
     assert actual == [pixels(expected.clip, n) for n in range(3)]
     assert len(set(actual)) == 3
     if check_packing:
         stills = apply_tonemap(source, settings, metadata, still_image=True)
-        if mode == "fast":
-            assert isinstance(stills.applied.transform, LibplaceboTonemap)
-            assert stills.applied.transform.frame_policy == "shared_stateless"
-        else:
-            assert isinstance(stills.applied.transform, FallbackTonemap)
+        assert isinstance(stills.applied.transform, LibplaceboTonemap)
+        assert stills.applied.transform.frame_policy == "shared_stateless"
         assert actual == [pixels(stills.clip, n) for n in range(3)]
-if check_packing:
-    # Use the same output preparation and packer as the VSView workspace.
-    packer = Packer(8)
-    packed_outputs = {}
-    for index, registration in registrations.items():
-        output = VideoOutput(native_outputs[index], index, packer, registration)
-        output.prepare_video(None)
-        packed_outputs[index] = output
+if mode == "fast":
     screenshot = root / "sample.png"
     for n in range(source.num_frames):
         render_frame_detailed(RenderRequest(
@@ -300,11 +316,9 @@ print("OK")
 
 
 @pytest.mark.vs_required
-@pytest.mark.parametrize(
-    "mode", ["quality", "fast", "fallback", "sdr", "disabled", "legacy", "probe"]
-)
+@pytest.mark.parametrize("mode", ["quality", "fast", "unavailable", "sdr", "disabled", "probe"])
 def test_generated_session_native_preview(mode: str, tmp_path: Path) -> None:
-    if mode in {"fast", "fallback"} and importlib.util.find_spec("vsview") is None:
+    if mode in {"fast", "unavailable"} and importlib.util.find_spec("vsview") is None:
         pytest.skip("VSView unavailable for native preview packing")
     result = subprocess.run(
         [sys.executable, "-c", _NATIVE_PREVIEW, mode, str(tmp_path)],
@@ -323,3 +337,7 @@ def test_generated_session_native_preview(mode: str, tmp_path: Path) -> None:
         pytest.skip(f"Native preview runtime unavailable.\n{details}")
     assert result.returncode == 0, details
     assert result.stdout.strip().endswith("OK"), details
+    if mode == "unavailable":
+        assert "VSView display assumptions" in result.stderr
+        assert result.stderr.casefold().count("untonemapped hdr") == 3
+        assert "libplacebo" in result.stderr

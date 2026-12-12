@@ -8,7 +8,7 @@ from time import monotonic
 import httpx
 import pytest
 
-from frame_compare.analysis.types import SelectionBreakdown, SelectionDetail
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.analysis.window import SelectionWindow
 from frame_compare.orchestration import execution
 from frame_compare.orchestration.context import RunContext, SelectionSnapshot
@@ -57,44 +57,28 @@ async def test_late_snapshot_replacements_reach_align_render_publish_and_report(
     observed: dict[str, object] = {}
 
     def frame_plan(_ctx: RunContext, **_kwargs) -> FramePlanPhaseOutput:
-        return FramePlanPhaseOutput(
-            selected_frames=[2], selection_breakdown=SelectionBreakdown(user=[12])
-        )
+        return FramePlanPhaseOutput(SelectionBreakdown(user=(12,)))
 
     def analyze(current: RunContext, **_kwargs) -> AnalyzePhaseOutput:
-        assert current.selection.frames == (2,)
+        assert current.selected_frames == [2]
         assert current.selection.analysis_metrics is None
         return AnalyzePhaseOutput(
-            selected_frames=[4],
-            selection_breakdown=SelectionBreakdown(quantile_dark=[14]),
-            selection_details_by_source_frame={
-                14: SelectionDetail(
-                    frame_index=14, label="After analysis", source="test", notes="motion"
-                )
-            },
+            selection=SelectionBreakdown(quantile_dark=(14,)),
             metrics_cache_hit=False,
             analysis_metrics=metrics,
         )
 
-    async def align(
-        current: RunContext, *, selected_frames: list[int], **_kwargs
-    ) -> AlignPhaseOutput:
+    async def align(current: RunContext, **_kwargs) -> AlignPhaseOutput:
         assert current.selection.analysis_metrics == metrics
-        observed["align"] = selected_frames
-        rows = selection_rows(current, frames=selected_frames)
-        assert [(row.reference_source_frame, row.label) for row in rows] == [(14, "After analysis")]
+        observed["align"] = current.selected_frames
+        rows = selection_rows(current, frames=current.selected_frames)
+        assert [(row.frame, row.label) for row in rows] == [(4, "Dark")]
         return AlignPhaseOutput(
             reference=current.reference.with_trim(
                 trim_start_frames=20, trim_end_frame_inclusive=99
             ),
             comparisons=current.comparisons,
-            selected_frames=[5],
-            selection_breakdown=SelectionBreakdown(motion=[25]),
-            selection_details_by_source_frame={
-                25: SelectionDetail(
-                    frame_index=25, label="Aligned latest", source="test", notes="motion"
-                )
-            },
+            selection=SelectionBreakdown(motion=(25,)),
         )
 
     async def publish(
@@ -117,7 +101,7 @@ async def test_late_snapshot_replacements_reach_align_render_publish_and_report(
     )
     state = ExecutionState(artifacts=RunArtifacts())
     request = make_run_request(root=tmp_path, config=ctx.config, skip_metadata=True)
-    prep = prep_for_context(ctx, state)
+    prep = prep_for_context(ctx)
     steps = execution.RunSteps(
         reporter=NullProgressReporter(), state=state, monotonic_timer=monotonic
     )
@@ -125,7 +109,7 @@ async def test_late_snapshot_replacements_reach_align_render_publish_and_report(
     def reject_request(_request: httpx.Request) -> httpx.Response:
         raise AssertionError("unexpected network request")
 
-    assert ctx.selection.frames == ()
+    assert ctx.selected_frames == []
     async with httpx.AsyncClient(transport=httpx.MockTransport(reject_request)) as client:
         deps = RunDependencies(http_client=client, vs_loader=FakeVSLoader())
         await execution.run_selection_steps(
@@ -139,13 +123,13 @@ async def test_late_snapshot_replacements_reach_align_render_publish_and_report(
         "align": [4],
         "publish": [5],
         "report": [5],
-        "details": [("Aligned latest", "motion")],
+        "details": [("Frame 5", "motion")],
     }
     assert [r.overlay.selection_label if r.overlay is not None else None for r in recorded] == [
-        "Aligned latest"
+        "Motion"
     ]
     assert [r.frame_number for r in recorded] == [25]
-    assert ctx.selection.frames == (5,)
+    assert ctx.selected_frames == [5]
 
 
 def test_domain_build_keeps_metric_range_validation_at_use_boundary(tmp_path: Path) -> None:

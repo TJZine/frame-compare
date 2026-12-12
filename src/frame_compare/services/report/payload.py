@@ -29,7 +29,7 @@ from frame_compare.utils.media_facts import (
     SourceSignalFacts,
 )
 from frame_compare.utils.paths import require_managed_descendant
-from frame_compare.vs.types import AppliedTonemap, FallbackTonemap, TonemapSettings
+from frame_compare.vs.types import AppliedTonemap, TonemapSettings
 
 REPORT_VERSION = "1.4"
 
@@ -139,7 +139,6 @@ class ReportAppliedTonemapPayload(TypedDict):
     source_peak_nits: int
     source_peak_origin: str
     effective_controls: dict[str, object]
-    fallback_cause: str | None
 
 
 class ReportSharedTonemapPayload(TypedDict):
@@ -499,15 +498,6 @@ def build_rendering_payload(
 
 def _shared_tonemap_payload(tonemap: AppliedTonemap) -> ReportSharedTonemapPayload:
     transform = tonemap.transform
-    if isinstance(transform, FallbackTonemap):
-        return {
-            "implementation": "fallback",
-            "algorithm": transform.algorithm,
-            "effective_controls": {
-                "target_nits": transform.target_nits,
-                "gamma_lift": transform.gamma_lift,
-            },
-        }
     controls: dict[str, object] = dict(_tonemap_settings_payload(transform.settings))
     for key in ("enabled", "preset", "tone_curve", "source_peak"):
         controls.pop(key)
@@ -525,12 +515,9 @@ def _applied_tonemap_payload(tonemap: AppliedTonemap) -> ReportAppliedTonemapPay
     transform = tonemap.transform
     return {
         **shared,
-        "target_nits": transform.target_nits
-        if isinstance(transform, FallbackTonemap)
-        else transform.settings.target_nits,
+        "target_nits": transform.settings.target_nits,
         "source_peak_nits": transform.source_peak.nits,
         "source_peak_origin": transform.source_peak.origin,
-        "fallback_cause": transform.cause.value if isinstance(transform, FallbackTonemap) else None,
     }
 
 
@@ -552,15 +539,7 @@ def build_report_identity_clips(
 ) -> list[ReportIdentityClipPayload]:
     identity_clips: list[ReportIdentityClipPayload] = []
     for info, clip in zip(clip_infos, clips, strict=True):
-        presentation = clip["presentation"]
-        tonemap = presentation["tonemap"]
         identity_clip = {key: value for key, value in clip.items() if key != "display"}
-        identity_clip["presentation"] = {
-            **presentation,
-            "tonemap": {key: value for key, value in tonemap.items() if key != "fallback_cause"}
-            if tonemap
-            else None,
-        }
         identity_clips.append(
             cast(
                 ReportIdentityClipPayload,

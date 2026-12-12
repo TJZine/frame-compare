@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from frame_compare.analysis.errors import ExclusionRecoverySelectionError
+from frame_compare.analysis.types import SelectionBreakdown
 from frame_compare.orchestration import coordinator, execution
 from frame_compare.orchestration.execution import RunSteps
 from frame_compare.orchestration.execution_types import (
@@ -21,7 +22,7 @@ from frame_compare.orchestration.execution_types import (
     RenderPhaseOutput,
     ReportPhaseOutput,
 )
-from frame_compare.orchestration.types import ReservedRunCapture, RunDependencies
+from frame_compare.orchestration.types import RunDependencies
 from frame_compare.services.errors import AudioAlignmentCleanupError
 from frame_compare.services.run_result_record import read_run_result
 from frame_compare.utils.cancellation import raise_if_cancelling
@@ -40,7 +41,9 @@ async def test_unresolved_align_review_renders_warning_line(
     state = ExecutionState()
     reporter = RichProgressReporter(no_color=True)
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(
         execution,
@@ -48,7 +51,7 @@ async def test_unresolved_align_review_renders_warning_line(
         lambda *a, **kw: AlignPhaseOutput(
             reference=ctx.reference,
             comparisons=[],
-            selected_frames=[],
+            selection=SelectionBreakdown(user=()),
             success_summary="SCOPE needs visual confirmation",
             review_unresolved=True,
         ),
@@ -57,7 +60,7 @@ async def test_unresolved_align_review_renders_warning_line(
         ctx,
         RunSteps(reporter=reporter, state=state, monotonic_timer=lambda: 0.0),
         request=make_run_request(root=tmp_path, config=ctx.config, skip_analysis=True),
-        prep=prep_for_context(ctx, state),
+        prep=prep_for_context(ctx),
         state=state,
         deps=RunDependencies(),
     )
@@ -76,7 +79,7 @@ async def test_fatal_exclusion_recovery_stops_warn_only_analyze_and_run(
     ctx = _context(tmp_path)
     ctx.config.analysis.dark_frame_count = 1
     state = ExecutionState()
-    prep = prep_for_context(ctx, state)
+    prep = prep_for_context(ctx)
     error = ExclusionRecoverySelectionError(
         "configured exclusions leave too little media for frame selection",
         requested=8,
@@ -88,12 +91,18 @@ async def test_fatal_exclusion_recovery_stops_warn_only_analyze_and_run(
     async def fail_analyze(*_args: object, **_kwargs: object) -> Never:
         raise error
 
-    async def fake_prep(*_args: object, **_kwargs: object) -> PrepState:
+    async def fake_prep(
+        _request: object, _deps: RunDependencies, run_state: ExecutionState
+    ) -> PrepState:
+        nonlocal state
+        state = run_state
         return prep
 
     monkeypatch.setattr(coordinator, "execute_prep", fake_prep)
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(execution, "run_analyze_phase", fail_analyze)
     monkeypatch.setattr(execution, "run_render_phase", render)
@@ -126,7 +135,7 @@ async def test_interrupted_warn_only_report_stops_without_applying_output(
     ctx.config.report.enable = True
     ctx.config.slowpics.auto_upload = False
     state = ExecutionState()
-    prep = prep_for_context(ctx, state)
+    prep = prep_for_context(ctx)
     run_dir = prep.workspace.run_dir
     assert run_dir is not None
     run_dir.mkdir()
@@ -162,17 +171,14 @@ async def test_interrupted_warn_only_report_stops_without_applying_output(
     reporter.start_phase.side_effect = start_phase
     reporter.complete_phase.side_effect = complete_phase
 
-    async def fake_prep(_request: object, deps: RunDependencies) -> PrepState:
-        assert deps.capture_reserved_run is not None
-        deps.capture_reserved_run(
-            ReservedRunCapture(
-                workspace=prep.workspace,
-                clip_count=len(prep.clips),
-                preflight_duration=prep.preflight_duration,
-                preflight_warnings=prep.preflight_warnings,
-                run_warnings=state.warnings,
-            )
-        )
+    async def fake_prep(
+        _request: object, _deps: RunDependencies, run_state: ExecutionState
+    ) -> PrepState:
+        nonlocal state
+        state = run_state
+        state.workspace = prep.workspace
+        state.clip_count = len(prep.clips)
+        state.phase_timings["preflight"] = 0.0
         return prep
 
     def finish_report(*_args: object, **_kwargs: object) -> ReportPhaseOutput:
@@ -184,7 +190,9 @@ async def test_interrupted_warn_only_report_stops_without_applying_output(
 
     monkeypatch.setattr(coordinator, "execute_prep", fake_prep)
     monkeypatch.setattr(
-        execution, "select_initial_frame_plan", lambda *a, **kw: FramePlanPhaseOutput([0])
+        execution,
+        "select_initial_frame_plan",
+        lambda *a, **kw: FramePlanPhaseOutput(SelectionBreakdown(user=(0,))),
     )
     monkeypatch.setattr(
         execution,
