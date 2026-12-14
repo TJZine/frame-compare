@@ -160,6 +160,9 @@ Review notes stay in this browser for this report. The **Review** tab lets you
 bookmark a frame, choose a tag or preferred clip, and write a note of up to
 1000 Unicode scalars.
 
+In **Diff**, wait for both images to load before editing a frame. If one
+fails to load, choose **Retry** or select another frame.
+
 Use **Export review JSON** to keep a copy and **Import review JSON** to load it.
 Import checks that the file matches this report and asks before replacing saved
 notes.

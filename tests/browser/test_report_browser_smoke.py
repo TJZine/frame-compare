@@ -1500,6 +1500,79 @@ def _run_browser_input(
 
 
 @pytest.mark.integration
+def test_diff_review_waits_for_current_pair_through_navigation_and_retry(tmp_path: Path) -> None:
+    browser = _browser_executable()
+    if browser is None:
+        pytest.skip("Chrome/Chromium is unavailable")
+    report_path = _generated_report(tmp_path, frames=(10, 11, 12, 13), encoded_image_paths=True)
+    missing_image = next(tmp_path.glob("screenshots*/encode 13*.png"))
+    missing_image.rename(missing_image.with_suffix(".held"))
+    script = _viewer_input_script(
+        r"""
+        await evaluate(`(() => {
+            ReportViewer.inspector.setOpen(true, { save: false });
+            ReportViewer.inspector.setTab('review', { save: false });
+            const { reviewBookmark, reviewPreferred, reviewTag, reviewNote } = ReportViewer.dom;
+            globalThis.editors = [reviewBookmark, reviewPreferred, reviewTag, reviewNote];
+            globalThis.pairVisible = index => {
+                const { canvas, leftImg, rightImg } = ReportViewer.dom;
+                return getComputedStyle(canvas).visibility === 'visible'
+                    && [leftImg, rightImg].every((img, side) => img.complete && !img.hidden
+                        && img.naturalWidth && img.getAttribute('src') ===
+                            ReportViewer.state.data.frames[index].images[side].src);
+            };
+        })()`);
+        await waitFor('pairVisible(0)', 'initial Diff pair did not load');
+        // Hold one uncached source past the next navigation without relying on a timer.
+        await evaluate(`(() => {
+            const decode = HTMLImageElement.prototype.decode;
+            const delayed = ReportViewer.state.data.frames[2].images[1].src;
+            HTMLImageElement.prototype.decode = async function() {
+                await decode.call(this);
+                if (this.getAttribute('src') === delayed) {
+                    await new Promise(resolve => { globalThis.releaseDecode = resolve; });
+                }
+            };
+            ReportViewer.setFrame(2);
+        })()`);
+        await waitFor('Boolean(globalThis.releaseDecode)', 'second source was not delayed');
+        const blocked = `editors.every(control => control.disabled)
+            && getComputedStyle(ReportViewer.dom.canvas).visibility === 'hidden'
+            && !ReportViewer.dom.emptyState.hidden`;
+        assert.ok(await evaluate(blocked));
+        assert.match(await evaluate('ReportViewer.dom.emptyState.textContent'), /Loading.*12/);
+        await evaluate(`(() => {
+            const { reviewBookmark, reviewNote } = ReportViewer.dom;
+            reviewBookmark.click();
+            reviewNote.value = 'late edit';
+            reviewNote.dispatchEvent(new Event('input'));
+        })()`);
+        assert.equal(await evaluate('ReportViewer.dom.reviewNote.value'), '');
+        assert.equal(await evaluate('ReportViewer.reviewController.model.status().count'), 0);
+
+        await evaluate("document.getElementById('btn-next').click()");
+        const retry = "document.querySelector('[data-empty-state] button')";
+        await waitFor(`Boolean(${retry})`, 'missing frame 13 did not offer retry');
+        await evaluate(`releaseDecode();
+            requestAnimationFrame(() => requestAnimationFrame(() => { globalThis.settled = true; }))`);
+        await waitFor('globalThis.settled', 'stale decode did not settle');
+        assert.ok(await evaluate(`${blocked} && Boolean(${retry})`));
+        await fs.rename(HELD_IMAGE, MISSING_IMAGE);
+        await evaluate(`${retry}.click()`);
+        await waitFor('pairVisible(3) && editors.every(control => !control.disabled)',
+            'retry did not unlock review on the correct Diff pair');
+        await evaluate('ReportViewer.dom.reviewBookmark.click()');
+        const saved = JSON.parse(await evaluate('ReportViewer.reviewController.model.exportText()'));
+        assert.deepEqual(saved.reviews.map(row => [row.frame_ordinal, row.bookmark]), [[3, true]]);
+""".replace("HELD_IMAGE", json.dumps(str(missing_image.with_suffix(".held")))).replace(
+            "MISSING_IMAGE", json.dumps(str(missing_image))
+        )
+    )
+    result = _run_browser_input(browser, report_path, tmp_path / "chrome-diff-review", script)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.integration
 def test_review_note_native_insertion_uses_unicode_scalar_limit(tmp_path: Path) -> None:
     """CDP input enters through Chrome editing, including trusted input events."""
     browser = _browser_executable()
@@ -1507,6 +1580,7 @@ def test_review_note_native_insertion_uses_unicode_scalar_limit(tmp_path: Path) 
         pytest.skip("Chrome/Chromium is unavailable")
     report_path = _generated_report(tmp_path)
     script = _viewer_input_script(r"""
+        await waitFor('!ReportViewer.dom.reviewNote.disabled', 'initial Diff pair did not load');
         await evaluate(`(() => {
             ReportViewer.inspector.setOpen(true, { save: false });
             ReportViewer.inspector.setTab('review', { save: false });
@@ -1628,6 +1702,7 @@ def test_review_notes_persist_and_import_replaces(tmp_path: Path) -> None:
         const model = 'ReportViewer.reviewController.model';
         const stored = `JSON.parse(localStorage.getItem(${model}.storageKey)).reviews`;
         await evaluate(openReview);
+        await waitFor(`!${note}.disabled`, 'initial Diff pair did not load');
         await evaluate(`${note}.focus()`);
         await command('Input.insertText', { text: 'Saved review 😀' });
         assert.equal(await evaluate(`${note}.value`), 'Saved review 😀');
@@ -1724,6 +1799,7 @@ def test_review_import_keeps_session_warning_after_storage_quota(tmp_path: Path)
             document.getElementById('inspector-tab-review').click();
         })()`;
         await evaluate(openReview);
+        await waitFor(`!${note}.disabled`, 'initial Diff pair did not load');
         await evaluate(`${note}.focus()`);
         await command('Input.insertText', { text: 'On disk' });
         const savedNote = "Object.entries(localStorage).find(([key]) => key.startsWith('frame-compare:report-review:'))[1]";

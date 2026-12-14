@@ -1356,6 +1356,11 @@ action. Source-label text remains available without presenting the failed image'
 badge as visible content. Navigation and successful retry clear the unavailable
 state; generation and retry-attempt checks reject stale image callbacks.
 
+During a Diff transition, the stage covers the previous pair with a loading
+message. Frame-specific review controls stay disabled until both selected
+images are ready, including after a failed load and retry. Switching modes
+invalidates the pending Diff request.
+
 #### Lens
 
 `assets/lens.js` is the focused owner for the optional

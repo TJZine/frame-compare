@@ -286,6 +286,10 @@ const ReviewState = (() => {
         }
 
         function mutate(patch) {
+            if (viewer.state.diffPending) {
+                render({ force: true });
+                return;
+            }
             try {
                 const saved = model.mutate(viewer.state.currentFrameIdx, patch);
                 showStatus({ announce: !saved });
