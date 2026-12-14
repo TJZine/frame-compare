@@ -462,8 +462,20 @@
       "sha256": "b9fe5a88aa0e6501e45320049f9cf8d2d6978e77d8e75ee84ea6090e9ecca2fa",
       "bytes": 16086999,
       "license": {
-        "spdx": "MIT AND GPL-3.0-or-later",
+        "spdx": "MIT AND GPL-3.0-or-later AND BSD-3-Clause AND ISC",
         "url": "https://github.com/vapoursynth/bestsource/blob/R23/LICENSE",
+        "files": [
+          {
+            "path": "licenses/bestsource/davs2-NOTICES.txt",
+            "sha256": "2b1747d1cc58bf6b7a38249b5451fc9fe7a82551eaa57689ef5ae4afc9d20673",
+            "source_url": "https://codeload.github.com/pkuvcl/davs2/tar.gz/b41cf117452e2d73d827f02d3e30aa20f1c721ac"
+          },
+          {
+            "path": "licenses/bestsource/uavs3d-COPYING.txt",
+            "sha256": "5a8dcb7da222df8a81b6e334000f859248196335e2d28e1db9f3c552827d7cdf",
+            "source_url": "https://raw.githubusercontent.com/uavs3/uavs3d/0e20d2c291853f196c68922a264bcd8471d75b68/COPYING"
+          }
+        ],
         "notes": "BestSource is MIT. Its Windows DLL includes FFmpeg built with --enable-gpl and --enable-version3. The GPLv3 text is in licenses/frame-compare-LICENSE.txt."
       },
       "install": { "type": "python_wheel" },
@@ -503,6 +515,18 @@
       "source_url": "https://code.videolan.org/videolan/dav1d/-/archive/1.5.3/dav1d-1.5.3.tar.gz",
       "sha256": "cbe212b02faf8c6eed5b6d55ef8a6e363aaab83f15112e960701a9c3df813686",
       "bytes": 1713950
+    },
+    {
+      "name": "davs2 (BestSource R23)",
+      "version": "1.6.1",
+      "selection_kind": "commit",
+      "source_ref": "b41cf117452e2d73d827f02d3e30aa20f1c721ac",
+      "source_commit": "b41cf117452e2d73d827f02d3e30aa20f1c721ac",
+      "license": "GPL-2.0-or-later AND ISC",
+      "source_url": "https://codeload.github.com/pkuvcl/davs2/tar.gz/b41cf117452e2d73d827f02d3e30aa20f1c721ac",
+      "sha256": "efa1d5080a42c6fe4a74177111bc20c82dd1cef7adfc5ed2ca997f4b03c8dd9c",
+      "bytes": 535215,
+      "notes": "libbestsource.dll embeds 1.6.1 and b41cf117452e2d73."
     },
     {
       "name": "FFmpeg (BestSource R23 Windows wheel)",
@@ -690,6 +714,18 @@
       "source_url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz",
       "sha256": "0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300",
       "bytes": 18260624
+    },
+    {
+      "name": "uavs3d (BestSource R23)",
+      "version": "1.2.1",
+      "selection_kind": "commit",
+      "source_ref": "0e20d2c291853f196c68922a264bcd8471d75b68",
+      "source_commit": "0e20d2c291853f196c68922a264bcd8471d75b68",
+      "license": "BSD-3-Clause",
+      "source_url": "https://codeload.github.com/uavs3/uavs3d/tar.gz/0e20d2c291853f196c68922a264bcd8471d75b68",
+      "sha256": "1c1eb778b6080bc01493180ea7ae671c6444ce3aa760b5d021ba882eb0f9e3a0",
+      "bytes": 629567,
+      "notes": "libbestsource.dll embeds 1.2.1 and 0e20d2c291853f196c68922a264bcd8471d75b68."
     },
     {
       "name": "xxHash",
