@@ -30,6 +30,7 @@ foreach ($name in 'pq10-reference','hlg10-comparison') {
     ffmpeg -v error -nostdin -i "$source/$name.ts" -map 0:v:0 -c:v copy -tag:v hvc1 "$work/comparison_videos/$name.mp4"
     if ($LASTEXITCODE) { throw "Remux failed for $name" }
     ffprobe -v error -show_entries stream=nb_frames,width,height,color_transfer,r_frame_rate "$work/comparison_videos/$name.mp4"
+    if ($LASTEXITCODE) { throw "Probe failed for $name" }
 }
 uv run --no-sync frame-compare doctor --root $work
 if ($LASTEXITCODE) { throw 'Check media runtime' }
@@ -45,17 +46,24 @@ Both probes should show 1,500 frames, 50 fps, 7680 × 4320, with PQ
 (`smpte2084`) and HLG (`arib-std-b67`), respectively. Check the six pairs in
 the first report. Look for scene cuts, timing differences, broken images and
 private data. Check that the sailboat appears only on the HLG side at frame
-1000. The filmstrip in `film/timeline.js`, the sample checks and the homepage
-depend on this exact set. Revisit all three if selection changes.
+1000. The filmstrip in `film/timeline.js`, the export list in `stills.mjs`,
+the sample checks and the homepage all depend on this exact set.
 
 ## Capture and render
 
+Run each block as a unit. Stop on any failure and discard partial exports
+before retrying. The still exporter checks all inputs before starting FFmpeg,
+but a conversion can still fail after earlier images have been written.
+
 ```powershell
 $node = uv run --no-sync python -c "from nodejs_wheel import node; node(['-p','process.execPath'])"
+if ($LASTEXITCODE) { throw 'Node lookup failed' }
 & $node tools/showcase/capture.mjs $run "$work/captures"
 if ($LASTEXITCODE) { throw 'Capture failed' }
 & $node tools/showcase/stills.mjs $run "$work/captures" $diagnostic "$work/stills"
+if ($LASTEXITCODE) { throw 'Still export failed' }
 & $node tools/showcase/film/render.mjs $run "$work/captures" "$work/film" proof
+if ($LASTEXITCODE) { throw 'Trailer proof failed' }
 ```
 
 Inspect the stills and `film/proof.jpg`. Check the Grid fills both cells, the lens
@@ -67,6 +75,7 @@ Update the transcript in `docs/index.md` when the edit changes.
 
 ```powershell
 & $node tools/showcase/film/render.mjs $run "$work/captures" "$work/film" all
+if ($LASTEXITCODE) { throw 'Trailer render failed' }
 ```
 
 The output includes a silent 50-second H.264 trailer, a ProRes master, an
@@ -117,14 +126,15 @@ built site. Zensical rewrites the `src` attribute but leaves `poster` relative
 to the built guide URL, so the Markdown uses `../showcase/` for the video
 and `../../showcase/` for its poster.
 
-## Update and verify the site
+## Stage the sample
+
+Choose a new output directory outside `docs/`. The generator makes it
+available only after it has written the report and all twelve WebPs.
 
 ```powershell
-uv run --no-sync python tools/showcase/sample/prepare.py $run
+$sample = Join-Path $work 'sample'
+uv run --no-sync python tools/showcase/sample/prepare.py $run $sample
 if ($LASTEXITCODE) { throw 'Sample generation failed' }
-Copy-Item "$work/stills/*.webp" docs/images/
-Copy-Item "$work/film/poster.webp","$work/film/trailer.mp4" docs/showcase/
-uv run --isolated --only-group docs --frozen zensical build --clean --strict
 ```
 
 The sample script reads the trusted local report payload and rebuilds the viewer
@@ -133,6 +143,41 @@ keeps review storage separate from the original run. On first visit at widths
 up to 768 px, the sample uses Fit height to keep the sailboat in view. Saved
 fit settings take precedence. Report Information includes attribution and an
 explanation of the lossy previews.
+
+Open `$sample/report.html` and check all six pairs, the source labels and
+the credits before copying anything. Keep the staged folder intact.
+
+## Update and verify the site
+
+Back up the current report and frames together. Copy the reviewed frames
+first and the report last. Leave the guide videos and posters in place.
+
+```powershell
+$stills = Get-ChildItem -LiteralPath "$work/stills" -Filter *.webp -File -ErrorAction Stop
+if ($stills.Count -ne 14 -or ($stills | Where-Object Length -eq 0)) { throw 'Incomplete still export' }
+$frames = Get-ChildItem -LiteralPath "$sample/frames" -Filter *.webp -File -ErrorAction Stop
+if ($frames.Count -ne 12 -or ($frames | Where-Object Length -eq 0)) { throw 'Incomplete sample frames' }
+$report = Get-Item -LiteralPath "$sample/report.html" -ErrorAction Stop
+if (!$report.Length) { throw 'Empty report' }
+
+$backup = New-Item -ItemType Directory -Path "$work/previous-sample" -ErrorAction Stop
+Copy-Item -LiteralPath docs/showcase/frames,docs/showcase/report.html -Destination $backup.FullName -Recurse -ErrorAction Stop
+foreach ($file in $frames + $report) {
+    $target = Join-Path docs/showcase $file.FullName.Substring($sample.Length + 1)
+    Copy-Item -LiteralPath $file.FullName -Destination $target -ErrorAction Stop
+    if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+        throw "Sample copy failed for $target"
+    }
+}
+Copy-Item -LiteralPath $stills.FullName -Destination docs/images/ -ErrorAction Stop
+Copy-Item "$work/film/poster.webp","$work/film/trailer.mp4" docs/showcase/ -ErrorAction Stop
+uv run --isolated --only-group docs --frozen zensical build --clean --strict
+if ($LASTEXITCODE) { throw 'Documentation build failed' }
+```
+
+The copy is not atomic. If interrupted, restore both `frames/` and
+`report.html` from `$work/previous-sample` or repeat the complete copy from
+the reviewed folder. Check the hashes and rebuild before committing.
 
 Serve the build locally under `/frame-compare/`. Check the homepage and both
 guide links, the keyboard divider, playback and transcript, the six pairs,

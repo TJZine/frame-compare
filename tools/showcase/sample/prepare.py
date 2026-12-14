@@ -1,8 +1,8 @@
 """Prepare the static web sample from a trusted, completed harbour.toml run.
 
 From the repository root in the locked application environment, run
-`uv run --no-sync python tools/showcase/sample/prepare.py <run-folder>`.
-Inspect filenames, labels and the rendered images before publishing.
+`uv run --no-sync python tools/showcase/sample/prepare.py <run-folder> <output>`.
+Use a new staging directory outside docs. Review it before updating the site.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import hashlib
 import json
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
@@ -33,7 +34,7 @@ EXPECTED_FRAMES = [
     (1050, "quantile_dark"),
     (1080, "random"),
 ]
-SAMPLE = Path(__file__).resolve().parents[3] / "docs" / "showcase"
+DOCS = Path(__file__).resolve().parents[3] / "docs"
 
 
 def web_preview(path: Path) -> bytes:
@@ -47,6 +48,12 @@ def web_preview(path: Path) -> bytes:
 
 
 def prepare(run: Path, destination: Path) -> None:
+    if destination.is_symlink() or destination.exists():
+        raise FileExistsError(f"Use a new staging directory: {destination}")
+    destination = destination.resolve()
+    if destination.is_relative_to(DOCS.resolve()):
+        raise ValueError("Stage the sample outside the documentation tree")
+
     # Read only the generated payload. Regenerate the entire viewer with this checkout.
     run = run.resolve(strict=True)
     report = (run / "report.html").read_text(encoding="utf-8")
@@ -113,18 +120,21 @@ def prepare(run: Path, destination: Path) -> None:
 </body>""",
     )
     html = "\n".join(line.rstrip() for line in html.splitlines()) + "\n"
-    frame_dir = destination / "frames"
-    if frame_dir.exists():
-        for path in frame_dir.iterdir():
-            if f"frames/{path.name}" not in assets or not path.is_file() or path.is_symlink():
-                raise ValueError(f"Unexpected sample asset: {path.name}")
-    frame_dir.mkdir(exist_ok=True, parents=True)
-    for url, content in assets.items():
-        (destination / url).write_bytes(content)
-    (destination / "report.html").write_text(html, encoding="utf-8", newline="\n")
+
+    # Expose the staged directory only once all twelve images and the report exist.
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as scratch:
+        sample = Path(scratch) / "sample"
+        (sample / "frames").mkdir(parents=True)
+        for url, content in assets.items():
+            (sample / url).write_bytes(content)
+        (sample / "report.html").write_text(html, encoding="utf-8", newline="\n")
+        sample.rename(destination)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="Run folder containing report.html and screenshots")
-    prepare(parser.parse_args().run, SAMPLE)
+    parser.add_argument("output", type=Path, help="New staging directory outside docs")
+    args = parser.parse_args()
+    prepare(args.run, args.output)
