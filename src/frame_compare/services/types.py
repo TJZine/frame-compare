@@ -2,10 +2,11 @@ import math
 from dataclasses import dataclass
 from typing import Literal
 
-from frame_compare.utils.alignment_evidence import (
+from frame_compare.services.alignment_evidence import (
     AlignmentStabilitySummary,
     AudioAlignmentAttempt,
 )
+from frame_compare.vs.types import TonemapSettings
 
 type AlignmentSource = Literal["manual", "computed", "cached"]
 type AlignmentAlgorithm = Literal["cross_correlation"]
@@ -17,12 +18,11 @@ type AlignmentWriteProvenance = Literal[
     "interactive_confirmed_this_run",
     "shared_computed_offsets",
     "shared_previous_offsets",
-    "preexisting_manual_override",
 ]
 type AlignmentEvidenceAvailability = Literal[
     "current_attempt",
+    "no_audio_attempt",
     "historical_details_unavailable",
-    "not_computed",
 ]
 
 
@@ -82,15 +82,36 @@ class AlignmentResult:
             raise ValueError("trusted automatic evidence must match the applied result")
 
 
-@dataclass(frozen=True)
-class AlignmentProvenance:
-    """Current-run provenance used to decide shared alignment-cache write eligibility."""
+@dataclass(frozen=True, slots=True)
+class ComparisonResolution:
+    """Current authority and original evidence for one requested comparison."""
 
     result: AlignmentResult
     comparison_cache_key: str
-    provenance: AlignmentWriteProvenance
-    computed_result: AlignmentResult | None = None
-    evidence_availability: AlignmentEvidenceAvailability = "not_computed"
+    origin: AlignmentWriteProvenance
+    computed_fallback: AlignmentResult | None = None
+
+    def __post_init__(self) -> None:
+        if self.origin != "computed_this_run" and not self.result.applied:
+            raise ValueError("historical or confirmed resolution must be applied")
+        if self.computed_fallback is not None and (
+            self.origin != "interactive_confirmed_this_run"
+            or not self.computed_fallback.applied
+            or self.computed_fallback.algorithm != "cross_correlation"
+        ):
+            raise ValueError("computed fallback requires confirmed authority and applied audio")
+
+    @property
+    def evidence_availability(self) -> AlignmentEvidenceAvailability:
+        if self.result.audio_attempt is not None:
+            return "current_attempt"
+        if self.origin == "computed_this_run" or self.result.diagnostic is not None:
+            return "no_audio_attempt"
+        return "historical_details_unavailable"
+
+    @property
+    def accepted_offset(self) -> int | None:
+        return self.result.frame_offset if self.result.applied else None
 
 
 @dataclass(frozen=True)
@@ -103,22 +124,29 @@ class ReusableAlignmentEntry:
     computed_result: AlignmentResult | None = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class AlignmentReviewSummary:
     """Aggregate native-review outcome for human summaries (memory only).
 
-    This carrier is filled during alignment review and read back by the
-    orchestration layer for terminal summaries. It is never persisted to the
-    run record, ``phase_timings``, or JSON output.
+    Returned with alignment results for orchestration terminal summaries. Never
+    persisted to the run record, ``phase_timings``, or JSON output.
     """
 
     review_ran: bool = False
     pairs_confirmed: int = 0
     comparisons_kept: int = 0
     review_seconds: float = 0.0
-    # Set when review was pending but VSView never ran, so the durable Align
-    # line warns instead of showing success.
+    # Pending review without an accepted result warns on the durable Align line.
     review_unresolved: bool = False
+
+
+@dataclass(frozen=True)
+class AlignmentOperationOutcome:
+    """Ordered alignment results and memory-only native review telemetry."""
+
+    results: tuple[AlignmentResult, ...]
+    review: AlignmentReviewSummary = AlignmentReviewSummary()
+    resolutions: tuple[ComparisonResolution, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -131,6 +159,7 @@ class AlignmentConfig:
     cache_results: bool = True
     memory_limit_mb: int | None = None
     no_color: bool = False
+    preview_tonemap: TonemapSettings | None = None
 
 
 @dataclass(frozen=True)
@@ -157,8 +186,6 @@ class TmdbMetadata:
     year: int
     media_type: Literal["movie", "tv"]
     original_language: str | None = None
-    poster_url: str | None = None
-    backdrop_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -175,7 +202,6 @@ class MetadataConfig:
     """Configuration for metadata service."""
 
     api_key: str | None = None
-    unattended: bool = False  # Do not prompt for unresolved matches
     timeout_seconds: float = 10.0
     year_tolerance: int = 2
     category_preference: Literal["movie", "tv"] | None = None

@@ -4,8 +4,8 @@
 
 import pytest
 
-from frame_compare.services.alignment_math import calculate_alignment_trims
 from frame_compare.services.types import AlignmentConfig
+from frame_compare.utils.alignment_math import aligned_frame_ranges
 
 
 def test_alignment_config_defaults() -> None:
@@ -20,9 +20,5 @@ def test_alignment_config_defaults() -> None:
 
 def test_calculate_alignment_trims_rejects_mismatched_lengths_when_offsets_are_unknown() -> None:
     """Default trim path preserves the same length invariant as aligned offsets."""
-    with pytest.raises(ValueError, match=r"comp_offsets and comp_num_frames.*1 != 2"):
-        calculate_alignment_trims(
-            ref_num_frames=100,
-            comp_offsets=[None],
-            comp_num_frames=[100, 100],
-        )
+    with pytest.raises(ValueError, match="zip"):
+        aligned_frame_ranges(range(100), [range(100), range(100)], [None])

@@ -2,22 +2,91 @@ const ALL_CATEGORY_FILTER_KEY = '__fc_all__';
 const DEFAULT_FRAME_CATEGORY = 'selected';
 const EMPTY_IMAGE_SRC = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
 
+class HelpInfoDialog {
+    constructor(viewer, element, trigger, closeButton) {
+        this.viewer = viewer;
+        this.element = element;
+        this.trigger = trigger;
+        this.closeButton = closeButton;
+        this.restoreFocus = null;
+
+        trigger.addEventListener('click', () => this.open());
+        closeButton.addEventListener('click', () => this.close());
+        element.addEventListener('click', (e) => {
+            if (e.target === element) this.close();
+        });
+        element.addEventListener('keydown', (e) => this.handleKey(e));
+    }
+
+    isOpen() {
+        return this.element.classList.contains('open');
+    }
+
+    open() {
+        this.viewer.closeAlignmentPopover({ restoreFocus: false });
+        const activeElement = document.activeElement;
+        this.restoreFocus = activeElement && typeof activeElement.focus === 'function'
+            ? activeElement
+            : this.trigger;
+        this.element.classList.add('open');
+        this.element.setAttribute('aria-hidden', 'false');
+        this.viewer.focusElement(this.closeButton);
+    }
+
+    close(options = {}) {
+        if (!this.isOpen()) return;
+        this.element.classList.remove('open');
+        this.element.setAttribute('aria-hidden', 'true');
+        const restoreTarget = this.restoreFocus?.isConnected
+            ? this.restoreFocus
+            : this.trigger;
+        this.restoreFocus = null;
+        if (options.restoreFocus !== false) this.viewer.focusElement(restoreTarget);
+    }
+
+    handleKey(e) {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.close();
+            return;
+        }
+        if (e.key !== 'Tab') return;
+
+        const focusable = Array.from(
+            this.element.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
+        ).filter(element => !element.disabled && !element.hidden);
+        if (focusable.length === 0) {
+            e.preventDefault();
+            this.viewer.focusElement(this.element);
+            return;
+        }
+
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            this.viewer.focusElement(last);
+        } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            this.viewer.focusElement(first);
+        }
+    }
+}
+
 const ReportViewer = {
     state: {
         data: null,
         currentFrameIdx: 0,
         leftClipIdx: 0,
         rightClipIdx: 1,
-        activeClipIdx: 0, // For overlay/blink
+        activeClipIdx: 0,
         mode: 'slider',
         zoom: 1.0,
         fitMode: 'actual',
         panX: 0,
         panY: 0,
         revealPercent: 50,
-        alignmentPreset: 'none',
-        alignX: 0,
-        alignY: 0,
         pairAlignments: {},
         blinkInterval: null,
         blinkPauseRequested: false,
@@ -32,12 +101,11 @@ const ReportViewer = {
         categoryFilterKeys: new Map(),
         imageLoadPromises: new Map(),
         imageRequestToken: 0,
+        diffPending: false,
         mainImageRequests: {
             left: null,
             right: null,
         },
-        helpRestoreFocus: null,
-        infoRestoreFocus: null,
         inspectorRestoreFocus: null,
         rawAlignX: null,
         rawAlignY: null,
@@ -70,12 +138,13 @@ const ReportViewer = {
             if (this.state.inspectorOpen && this.state.inspectorTab === 'review') {
                 this.ensureReviewController();
             }
-            this.bindHelpEvents();
+            this.bindDialogEvents();
             this.updateOverlayVisibility();
             this.viewport.updateFitButtons();
             this.inspector.updateTabs();
             this.inspector.updateVisibility();
             this.inspector.renderReportInformation();
+            this.observeToolbar();
 
             if (!this.hasRenderableData()) {
                 this.renderEmptyState(this.emptyStateMessage());
@@ -83,7 +152,7 @@ const ReportViewer = {
             }
 
             this.bindInteractionEvents();
-            this.setMode(this.state.mode); // Apply default mode UI state
+            this.setMode(this.state.mode);
             this.preloadImages();
         } catch (e) {
             console.error("Failed to initialize viewer:", e);
@@ -165,10 +234,6 @@ const ReportViewer = {
             reviewExport: document.querySelector('[data-review-export]'),
             reviewImportTrigger: document.querySelector('[data-review-import-trigger]'),
             reviewImport: document.querySelector('[data-review-import]'),
-            reviewPreview: document.querySelector('[data-review-preview]'),
-            reviewPreviewCounts: document.querySelector('[data-review-preview-counts]'),
-            reviewImportApply: document.querySelector('[data-review-import-apply]'),
-            reviewImportCancel: document.querySelector('[data-review-import-cancel]'),
             btnAlignToggle: document.getElementById('btn-align-toggle'),
             alignPopover: document.getElementById('align-popover'),
             lensSettingsPopover: document.getElementById('lens-settings-popover'),
@@ -246,10 +311,6 @@ const ReportViewer = {
             this.dom.reviewExport,
             this.dom.reviewImportTrigger,
             this.dom.reviewImport,
-            this.dom.reviewPreview,
-            this.dom.reviewPreviewCounts,
-            this.dom.reviewImportApply,
-            this.dom.reviewImportCancel,
             this.dom.btnAlignToggle,
             this.dom.alignPopover,
             this.dom.btnOverlays
@@ -376,7 +437,6 @@ const ReportViewer = {
                 action.key === previous.actions[index].key
                 && action.ariaLabel === previous.actions[index].ariaLabel
             ))) {
-            // Keep focused controls, but bind them to the current request generation.
             previous.actions = retryActions;
             return;
         }
@@ -420,137 +480,40 @@ const ReportViewer = {
         document.querySelectorAll(
             '.rv-controls button, .rv-controls select, .rv-controls input, .rv-viewport-palette button, .rv-viewport-palette select, .rv-viewport-palette input, .rv-bottom-panel button, .rv-bottom-panel select, .rv-bottom-panel input, .rv-inspector button, .rv-inspector select, .rv-inspector input'
         ).forEach(control => {
-            if (control === this.dom.btnHelp) return;
+            if (control.closest('.rv-bar-actions')) return;
             control.disabled = disabled;
         });
     },
 
     focusElement(element) {
+        const outsideFullscreen = document.fullscreenElement
+            && !document.fullscreenElement.contains(element);
+        const hidden = (element?.getClientRects && element.getClientRects().length === 0)
+            || element?.checkVisibility?.({ visibilityProperty: true }) === false;
+        if (outsideFullscreen || hidden) element = this.dom.stage;
         if (element && typeof element.focus === 'function') {
             element.focus({ preventScroll: true });
         }
     },
 
     isHelpModalOpen() {
-        return this.dom.modal.classList.contains('open');
+        return this.helpDialog.isOpen();
     },
 
     openHelpModal() {
-        this.closeAlignmentPopover({ restoreFocus: false });
-        const activeElement = document.activeElement;
-        this.state.helpRestoreFocus = activeElement && typeof activeElement.focus === 'function'
-            ? activeElement
-            : this.dom.btnHelp;
-        this.dom.modal.classList.add('open');
-        this.dom.modal.setAttribute('aria-hidden', 'false');
-        this.focusElement(this.dom.btnCloseHelp);
+        this.helpDialog.open();
     },
 
     closeHelpModal(options = {}) {
-        if (!this.isHelpModalOpen()) return;
-        this.dom.modal.classList.remove('open');
-        this.dom.modal.setAttribute('aria-hidden', 'true');
-
-        const shouldRestoreFocus = options.restoreFocus !== false;
-        const restoreTarget = this.state.helpRestoreFocus?.isConnected
-            ? this.state.helpRestoreFocus
-            : this.dom.btnHelp;
-        this.state.helpRestoreFocus = null;
-        if (shouldRestoreFocus) this.focusElement(restoreTarget);
-    },
-
-    modalFocusableElements() {
-        return Array.from(
-            this.dom.modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
-        ).filter(element => !element.disabled && !element.hidden);
-    },
-
-    handleModalKey(e) {
-        if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            this.closeHelpModal();
-            return;
-        }
-        if (e.key !== 'Tab') return;
-
-        const focusable = this.modalFocusableElements();
-        if (focusable.length === 0) {
-            e.preventDefault();
-            this.focusElement(this.dom.modal);
-            return;
-        }
-
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-            e.preventDefault();
-            this.focusElement(last);
-        } else if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            this.focusElement(first);
-        }
+        this.helpDialog.close(options);
     },
 
     isInfoModalOpen() {
-        return this.dom.infoModal.classList.contains('open');
-    },
-
-    openInfoModal() {
-        this.closeAlignmentPopover({ restoreFocus: false });
-        const activeElement = document.activeElement;
-        this.state.infoRestoreFocus = activeElement && typeof activeElement.focus === 'function'
-            ? activeElement
-            : this.dom.btnInfo;
-        this.dom.infoModal.classList.add('open');
-        this.dom.infoModal.setAttribute('aria-hidden', 'false');
-        this.focusElement(this.dom.btnCloseInfo);
+        return this.infoDialog.isOpen();
     },
 
     closeInfoModal(options = {}) {
-        if (!this.isInfoModalOpen()) return;
-        this.dom.infoModal.classList.remove('open');
-        this.dom.infoModal.setAttribute('aria-hidden', 'true');
-
-        const shouldRestoreFocus = options.restoreFocus !== false;
-        const restoreTarget = this.state.infoRestoreFocus?.isConnected
-            ? this.state.infoRestoreFocus
-            : this.dom.btnInfo;
-        this.state.infoRestoreFocus = null;
-        if (shouldRestoreFocus) this.focusElement(restoreTarget);
-    },
-
-    infoModalFocusableElements() {
-        return Array.from(
-            this.dom.infoModal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
-        ).filter(element => !element.disabled && !element.hidden);
-    },
-
-    handleInfoModalKey(e) {
-        if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            this.closeInfoModal();
-            return;
-        }
-        if (e.key !== 'Tab') return;
-
-        const focusable = this.infoModalFocusableElements();
-        if (focusable.length === 0) {
-            e.preventDefault();
-            this.focusElement(this.dom.infoModal);
-            return;
-        }
-
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-            e.preventDefault();
-            this.focusElement(last);
-        } else if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            this.focusElement(first);
-        }
+        this.infoDialog.close(options);
     },
 
     isAlignmentPopoverOpen() {
@@ -623,6 +586,8 @@ const ReportViewer = {
             isDragging: false,
             isPanning: false,
             activePointerId: null,
+            panStartX: 0,
+            panStartY: 0,
             lastPanX: 0,
             lastPanY: 0,
             panMoved: false,
@@ -649,10 +614,13 @@ const ReportViewer = {
         });
         this.bindRadioGroup(this.dom.fitBtns, btn => this.viewport.setFitMode(btn.dataset.fit));
         this.dom.sizerImg.addEventListener('load', () => this.viewport.applyFitMode());
-        window.addEventListener('resize', () => this.viewport.applyFitMode());
+        if (typeof ResizeObserver === 'function') {
+            new ResizeObserver(() => this.viewport.applyFitMode()).observe(this.dom.stage);
+        }
         document.addEventListener('fullscreenchange', () => {
             this.viewport.applyFitMode();
             this.updateFullscreenButton();
+            if (document.fullscreenElement) this.focusElement(this.dom.stage);
         });
         this.dom.btnFullscreen.addEventListener('click', () => this.toggleFullscreen());
         this.updateFullscreenButton();
@@ -744,6 +712,18 @@ const ReportViewer = {
         this.dom.stage.addEventListener('wheel', (e) => this.handleViewportWheel(e), { passive: false });
     },
 
+    observeToolbar() {
+        const toolbar = document.querySelector('.rv-controls');
+        const update = () => document.body.style.setProperty(
+            '--rv-toolbar-bottom',
+            `${toolbar.getBoundingClientRect().bottom}px`,
+        );
+        update();
+        const observer = new ResizeObserver(update);
+        observer.observe(toolbar);
+        observer.observe(this.dom.status);
+    },
+
     isViewerChromeEvent(e) {
         return Boolean(e.target?.closest?.('.rv-viewport-palette, .rv-lens, .rv-lens-settings, .rv-empty-state'));
     },
@@ -809,15 +789,13 @@ const ReportViewer = {
             e.preventDefault();
             this.viewport.commitRawAlignmentInput('y');
         });
-        this.dom.btnAlignmentReset.addEventListener('click', () => this.viewport.setAlignmentPreset('none'));
+        this.dom.btnAlignmentReset.addEventListener('click', () => this.resetCurrentPairAlignment());
 
-        // Toggle popover visibility
         this.dom.btnAlignToggle.addEventListener('click', (e) => {
             e.stopPropagation();
             this.setAlignmentPopoverOpen(!this.isAlignmentPopoverOpen());
         });
 
-        // Close on outside click
         document.addEventListener('click', (e) => {
             if (
                 this.isAlignmentPopoverOpen()
@@ -828,7 +806,6 @@ const ReportViewer = {
             }
         });
 
-        // Close on Escape key
         this.dom.alignPopover.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -851,20 +828,13 @@ const ReportViewer = {
         this.setAlignmentPopoverOpen(false, options);
     },
 
-    bindHelpEvents() {
-        this.dom.btnHelp.addEventListener('click', () => this.openHelpModal());
-        this.dom.btnCloseHelp.addEventListener('click', () => this.closeHelpModal());
-        this.dom.modal.addEventListener('click', (e) => {
-            if (e.target === this.dom.modal) this.closeHelpModal();
-        });
-        this.dom.modal.addEventListener('keydown', (e) => this.handleModalKey(e));
-
-        this.dom.btnInfo.addEventListener('click', () => this.openInfoModal());
-        this.dom.btnCloseInfo.addEventListener('click', () => this.closeInfoModal());
-        this.dom.infoModal.addEventListener('click', (e) => {
-            if (e.target === this.dom.infoModal) this.closeInfoModal();
-        });
-        this.dom.infoModal.addEventListener('keydown', (e) => this.handleInfoModalKey(e));
+    bindDialogEvents() {
+        this.helpDialog = new HelpInfoDialog(
+            this, this.dom.modal, this.dom.btnHelp, this.dom.btnCloseHelp
+        );
+        this.infoDialog = new HelpInfoDialog(
+            this, this.dom.infoModal, this.dom.btnInfo, this.dom.btnCloseInfo
+        );
     },
 
     bindInspectorEvents() {
@@ -954,6 +924,12 @@ const ReportViewer = {
     },
 
     bindKeyboardEvents() {
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape' || !document.fullscreenElement) return;
+            // Fullscreen owns Escape even when focus is inside the Inspector.
+            this.handleKey(e);
+            e.stopPropagation();
+        }, true);
         document.addEventListener('keydown', (e) => this.handleKey(e));
     },
 
@@ -972,7 +948,7 @@ const ReportViewer = {
         const count = this.clipCount();
         if (count <= 0) return 0;
 
-        const idx = parseInt(value);
+        const idx = typeof value === 'number' ? value : parseInt(value);
         const fallbackIdx = Number.isInteger(fallback) ? fallback : 0;
         if (Number.isInteger(idx) && idx >= 0 && idx < count) return idx;
         if (fallbackIdx >= 0 && fallbackIdx < count) return fallbackIdx;
@@ -995,14 +971,29 @@ const ReportViewer = {
         return idx;
     },
 
-    ensureDistinctPairSelection(mode = this.state.mode) {
-        if (!this.modeUsesDistinctPair(mode) || this.clipCount() <= 1) return;
-        if (this.state.leftClipIdx !== this.state.rightClipIdx) return;
-
-        this.state.rightClipIdx = this.nextDistinctClipIndex(
-            this.state.rightClipIdx,
-            this.state.leftClipIdx,
-        );
+    selectPair(selection = {}, { render = true } = {}) {
+        const { left, right, mode = this.state.mode, activate } = selection;
+        const previousKey = this.viewport.currentPairAlignmentKey();
+        this.state.mode = mode;
+        this.state.leftClipIdx = this.clipIndexOrDefault(left, this.state.leftClipIdx);
+        this.state.rightClipIdx = this.clipIndexOrDefault(right, this.state.rightClipIdx);
+        if (this.modeUsesDistinctPair(mode) && this.clipCount() > 1
+            && this.state.leftClipIdx === this.state.rightClipIdx) {
+            this.state.rightClipIdx = this.nextDistinctClipIndex(
+                this.state.rightClipIdx, this.state.leftClipIdx,
+            );
+        }
+        if (activate === 'left') this.state.activeClipIdx = this.state.leftClipIdx;
+        if (activate === 'right') this.state.activeClipIdx = this.state.rightClipIdx;
+        if (mode === 'blink' && this.state.activeClipIdx !== this.state.leftClipIdx
+            && this.state.activeClipIdx !== this.state.rightClipIdx) {
+            this.state.activeClipIdx = this.state.leftClipIdx;
+        }
+        if (Object.hasOwn(selection, 'left') || Object.hasOwn(selection, 'right')
+            || previousKey !== this.viewport.currentPairAlignmentKey()) {
+            this.viewport.clearRawAlignmentInputs();
+        }
+        if (render) this.render();
     },
 
     defaultPairIndexes() {
@@ -1015,60 +1006,25 @@ const ReportViewer = {
 
     applyDefaultSelection() {
         const [left, right] = this.defaultPairIndexes();
-
-        this.state.leftClipIdx = left;
-        this.state.rightClipIdx = right;
-        this.state.activeClipIdx = left;
-        this.ensureDistinctPairSelection();
+        this.selectPair({ left, right, activate: 'left' }, { render: false });
     },
 
     setLeftClip(idx) {
-        const nextIndex = this.clipIndexOrDefault(idx, this.state.leftClipIdx);
-        this.viewport.storeCurrentPairAlignment();
-        this.state.leftClipIdx = nextIndex;
-        this.ensureDistinctPairSelection();
-        this.viewport.loadCurrentPairAlignment();
-        if (this.state.mode === 'blink') this.keepBlinkActiveInPair();
-        this.render();
+        this.selectPair({ left: idx });
     },
 
     setRightClip(idx) {
-        const nextIndex = this.clipIndexOrDefault(idx, this.state.rightClipIdx);
-        this.viewport.storeCurrentPairAlignment();
-        this.state.rightClipIdx = nextIndex;
-        this.ensureDistinctPairSelection();
-        this.viewport.loadCurrentPairAlignment();
-        if (this.state.mode === 'blink') {
-            this.state.activeClipIdx = this.state.rightClipIdx;
-        }
-        if (this.state.mode === 'blink') this.keepBlinkActiveInPair();
-        this.render();
+        this.selectPair({ right: idx, activate: this.state.mode === 'blink' ? 'right' : undefined });
     },
 
     swapPairClips() {
         if (this.state.mode === 'overlay' || this.state.mode === 'grid' || this.clipCount() <= 1) return;
-
-        this.viewport.storeCurrentPairAlignment();
-        const previousLeft = this.state.leftClipIdx;
-        this.state.leftClipIdx = this.state.rightClipIdx;
-        this.state.rightClipIdx = previousLeft;
-        this.viewport.loadCurrentPairAlignment();
-        if (this.state.mode === 'blink') this.keepBlinkActiveInPair();
-        this.render();
-    },
-
-    keepBlinkActiveInPair() {
-        if (
-            this.state.activeClipIdx !== this.state.leftClipIdx &&
-            this.state.activeClipIdx !== this.state.rightClipIdx
-        ) {
-            this.state.activeClipIdx = this.state.leftClipIdx;
-        }
+        this.selectPair({ left: this.state.rightClipIdx, right: this.state.leftClipIdx });
     },
 
     viewerStorageKey() {
         const reportId = this.state.data?.report_id || 'unknown-report';
-        return `frame-compare:report-viewer:${reportId}:viewport`;
+        return `frame-compare:report-viewer:${reportId}:viewport-v2`;
     },
 
     restorePersistedState() {
@@ -1084,18 +1040,23 @@ const ReportViewer = {
 
         if (!saved || typeof saved !== 'object') return;
 
-        if (['slider', 'overlay', 'diff', 'blink', 'grid'].includes(saved.mode)) {
-            this.state.mode = saved.mode;
-        }
+        const mode = this.validMode(saved.mode) ? saved.mode : this.state.mode;
         if (['actual', 'width', 'height', 'custom'].includes(saved.fitMode)) {
             this.state.fitMode = saved.fitMode;
         }
-        this.state.leftClipIdx = this.clipIndexOrDefault(saved.leftClipIdx, this.state.leftClipIdx);
-        this.state.rightClipIdx = this.clipIndexOrDefault(saved.rightClipIdx, this.state.rightClipIdx);
-        this.state.activeClipIdx = this.clipIndexOrDefault(saved.activeClipIdx, this.state.activeClipIdx);
+        this.state.activeClipIdx = this.clipIndexOrDefault(
+            Number.isInteger(saved.activeClipIdx) ? saved.activeClipIdx : undefined,
+            this.state.activeClipIdx,
+        );
         this.state.zoom = this.viewport.clampZoom(saved.zoom);
         this.state.panX = this.numberOrDefault(saved.panX, 0);
         this.state.panY = this.numberOrDefault(saved.panY, 0);
+        const pendingGridPan = saved.pendingGridPan;
+        if (mode !== 'grid' && Number.isFinite(pendingGridPan?.x) && Number.isFinite(pendingGridPan?.y)) {
+            this.viewport.pendingGridPan = { x: pendingGridPan.x, y: pendingGridPan.y };
+            this.state.panX = 0;
+            this.state.panY = 0;
+        }
         this.state.revealPercent = Math.max(0, Math.min(100, this.numberOrDefault(saved.revealPercent, 50)));
         if (typeof saved.overlaysHidden === 'boolean') {
             this.state.overlaysHidden = saved.overlaysHidden;
@@ -1125,17 +1086,19 @@ const ReportViewer = {
         ) {
             this.state.currentFrameIdx = saved.currentFrameIdx;
         }
-        this.ensureDistinctPairSelection();
+        this.selectPair({
+            mode,
+            left: Number.isInteger(saved.leftClipIdx) ? saved.leftClipIdx : undefined,
+            right: Number.isInteger(saved.rightClipIdx) ? saved.rightClipIdx : undefined,
+        }, { render: false });
         this.state.pairAlignments = this.viewport.normalizedPairAlignments(saved.pairAlignments);
-        this.viewport.loadCurrentPairAlignment();
+        this.viewport.clearRawAlignmentInputs();
         this.normalizeCurrentFrameForFilter();
-        if (this.state.mode === 'blink') this.keepBlinkActiveInPair();
     },
 
     persistViewerState() {
         const storage = this.localStorage();
         if (!this.state.storageKey || !storage) return false;
-        this.viewport.storeCurrentPairAlignment();
 
         const payload = {
             currentFrameIdx: this.state.currentFrameIdx,
@@ -1147,6 +1110,7 @@ const ReportViewer = {
             zoom: this.state.zoom,
             panX: this.state.panX,
             panY: this.state.panY,
+            pendingGridPan: this.viewport.pendingGridPan,
             revealPercent: this.state.revealPercent,
             overlaysHidden: this.state.overlaysHidden,
             filmstripCollapsed: this.state.filmstripCollapsed,
@@ -1175,8 +1139,7 @@ const ReportViewer = {
     },
 
     numberOrDefault(value, fallback) {
-        const numberValue = Number(value);
-        return Number.isFinite(numberValue) ? numberValue : fallback;
+        return Number.isFinite(value) ? value : fallback;
     },
 
     hasFilmstripThumbnails() {
@@ -1324,14 +1287,14 @@ const ReportViewer = {
     },
     resetCurrentPairAlignment() {
         delete this.state.pairAlignments[this.viewport.currentPairAlignmentKey()];
-        this.viewport.applyAlignmentState(this.viewport.neutralAlignmentState());
+        this.viewport.clearRawAlignmentInputs();
         this.viewport.applyAlignment();
         this.persistViewerState();
     },
 
     resetAllPairAlignments() {
         this.state.pairAlignments = {};
-        this.viewport.applyAlignmentState(this.viewport.neutralAlignmentState());
+        this.viewport.clearRawAlignmentInputs();
         this.viewport.applyAlignment();
         this.persistViewerState();
     },
@@ -1375,9 +1338,10 @@ const ReportViewer = {
 
     blinkGestureActive() {
         const pointer = this.pointerInteraction;
-        return Boolean(pointer && (
-            pointer.isPanning || pointer.pinchActive || pointer.lensPointHandled
-        ));
+        return Boolean(
+            pointer?.isPanning || pointer?.pinchActive || pointer?.lensPointHandled
+            || this.lens?.isDraggingGrip?.()
+        );
     },
 
     isBlinkPaused() {
@@ -1576,19 +1540,19 @@ const ReportViewer = {
                 this.closeAlignmentPopover();
                 return;
             }
+            if (document.fullscreenElement) {
+                e.preventDefault();
+                this.toggleFullscreen();
+                return;
+            }
             if (this.inspector.isVisible()) {
                 e.preventDefault();
                 this.inspector.setOpen(false);
                 return;
             }
-            if (document.fullscreenElement) {
-                e.preventDefault();
-                document.exitFullscreen?.();
-                return;
-            }
         }
 
-        if (this.dom.modal.classList.contains('open') || this.dom.infoModal.classList.contains('open')) return;
+        if (this.isHelpModalOpen() || this.isInfoModalOpen()) return;
         if (this.isAlignmentPopoverOpen()) return;
         if (this.isShortcutEditableTarget(e.target)) return;
 
@@ -1687,22 +1651,13 @@ const ReportViewer = {
 
     setMode(mode) {
         if (!this.validMode(mode)) return;
-        const previousMode = this.state.mode;
-        if (previousMode !== 'grid' && mode === 'grid') {
-            const base = this.viewport.baseCanvasSize();
-            this.state.panX = base.width > 0 ? this.state.panX / base.width : 0;
-            this.state.panY = base.height > 0 ? this.state.panY / base.height : 0;
-        }
-        this.state.mode = mode;
-        this.ensureDistinctPairSelection(mode);
-        if (mode === 'blink') this.keepBlinkActiveInPair();
+        this.viewport.prepareModePan(mode);
+        this.selectPair({ mode }, { render: false });
 
-        // Stop blink if leaving blink mode
         if (this.state.blinkInterval && mode !== 'blink') {
             clearInterval(this.state.blinkInterval);
             this.state.blinkInterval = null;
         }
-        // Start blink if entering
         if (mode === 'blink' && !this.state.blinkInterval) {
             if (this.reducedMotionActive()) {
                 this.state.blinkPauseRequested = true;
@@ -1728,11 +1683,6 @@ const ReportViewer = {
         );
         this.dom.stage.classList.add(`rv-mode-${mode}`);
         this.gridView?.setActive(mode === 'grid');
-        if (previousMode === 'grid' && mode !== 'grid') {
-            const base = this.viewport.baseCanvasSize();
-            this.state.panX = base.width > 0 ? this.state.panX * base.width : 0;
-            this.state.panY = base.height > 0 ? this.state.panY * base.height : 0;
-        }
         this.updateModeControls();
         this.updateBlinkControls();
         this.render();
@@ -1825,10 +1775,8 @@ const ReportViewer = {
         if (count <= 0) return;
         if (this.state.mode === 'grid') return;
         if (this.state.mode === 'slider') {
-            // Cycle left clip
             this.setLeftClip((this.state.leftClipIdx + direction + count) % count);
         } else if (this.state.mode === 'diff' || this.state.mode === 'blink') {
-            // Cycle the comparison side of the explicit pair.
             this.setRightClip(
                 this.nextDistinctClipIndex(this.state.rightClipIdx, this.state.leftClipIdx, direction)
             );
@@ -1840,12 +1788,14 @@ const ReportViewer = {
         }
     },
 
-    toggleFullscreen() {
-        if (document.fullscreenElement) {
-            document.exitFullscreen?.();
-            return;
+    async toggleFullscreen() {
+        try {
+            if (document.fullscreenElement) await document.exitFullscreen?.();
+            else await document.body.requestFullscreen?.();
+        } catch {
+            // Rejected requests leave the browser's actual fullscreen state authoritative.
+            this.updateFullscreenButton();
         }
-        this.dom.stage.requestFullscreen?.();
     },
 
     updateFullscreenButton() {
@@ -1869,7 +1819,7 @@ const ReportViewer = {
         if (['INPUT', 'SELECT', 'BUTTON', 'TEXTAREA'].includes(tagName)) return true;
 
         const closestEditable = target.closest?.(
-            'input, select, button, textarea, [contenteditable=""], [contenteditable="true"]'
+            'input, select, button, textarea, [contenteditable=""], [contenteditable="true"], .rv-lens-caption--scrollable'
         );
         return Boolean(closestEditable);
     },
@@ -1952,6 +1902,9 @@ const ReportViewer = {
             return;
         }
 
+        // The inspector already targets the new frame. Cover the previous pair
+        // until both main images for this request are ready, even after a retry.
+        this.refreshMainImageAvailability();
         Promise.all([
             this.ensureImageReady(imageState.leftSrc),
             this.ensureImageReady(imageState.rightSrc),
@@ -2025,14 +1978,19 @@ const ReportViewer = {
         );
         this.dom.leftLayer.classList.toggle(
             'rv-layer--aligned-active',
-            isOverlay && this.state.activeClipIdx === this.state.rightClipIdx
+            this.singleShowsPairRight()
         );
         this.dom.rightLayer.classList.toggle(
             'active',
             isBlink && this.state.activeClipIdx === this.state.rightClipIdx
         );
         this.refreshMainImageAvailability();
+        this.viewport.applyFitMode();
         this.lens?.sync();
+    },
+
+    singleShowsPairRight() {
+        return this.state.mode === 'overlay' && this.state.activeClipIdx === this.state.rightClipIdx;
     },
 
     updateImages() {
@@ -2046,6 +2004,7 @@ const ReportViewer = {
 
         if (this.state.mode === 'grid') {
             this.invalidatePendingImageState();
+            this.setDiffPending(false);
             this.hideStageMessage();
             this.clearStatus();
             this.gridView.render();
@@ -2076,11 +2035,8 @@ const ReportViewer = {
             leftAlt = `${ViewerFormat.clipAccessibleName(leftClip)} - Frame ${frameData.number}`;
             rightAlt = `${ViewerFormat.clipAccessibleName(rightClip)} - Frame ${frameData.number}`;
 
-            // For Diff mode, right layer is the "compare" one which gets difference blend
-            // Left layer is base.
 
         } else {
-            // Overlay uses the left layer as the single visible layer.
             const activeImage = frameData.images?.[this.state.activeClipIdx];
             const rightImage = frameData.images?.[this.state.rightClipIdx];
             const activeClip = this.state.data.clips[this.state.activeClipIdx];
@@ -2092,7 +2048,6 @@ const ReportViewer = {
                 return;
             }
             leftSrc = activeImage.src;
-            // Right layer remains hidden; keep its source tied to the comparison pair.
             rightSrc = rightImage.src;
 
             leftClip = activeClip;
@@ -2127,6 +2082,7 @@ const ReportViewer = {
 
     clearFrameImages() {
         this.invalidatePendingImageState();
+        this.setDiffPending(this.state.mode === 'diff');
         ['left', 'right'].forEach(side => {
             const request = this.state.mainImageRequests[side];
             this.detachMainImageRequest(request);
@@ -2134,7 +2090,7 @@ const ReportViewer = {
         });
         this.gridView?.clear();
         this.lens?.clearTransient?.();
-        if (this.dom.sizerImg) this.dom.sizerImg.src = EMPTY_IMAGE_SRC;
+        this.dom.sizerImg?.removeAttribute('src');
         if (this.dom.leftImg) {
             this.dom.leftImg.src = EMPTY_IMAGE_SRC;
             this.dom.leftImg.alt = '';
@@ -2159,7 +2115,6 @@ const ReportViewer = {
         }
         this.normalizeCurrentFrameForFilter();
 
-        // Update controls
         this.dom.frameSelect.value = this.state.currentFrameIdx;
         this.updateFrameNavigationControls();
         this.updateFrameOptionVisibility();
@@ -2176,14 +2131,11 @@ const ReportViewer = {
         this.updatePaletteOrientation();
         this.updateBlinkControls();
         this.updateInspectorData();
-        // Update images and labels
-        this.updateImages();
         this.viewport.updateSlider();
-        this.viewport.applyFitMode();
-        this.viewport.applyAlignment();
-        this.viewport.applyPan();
+        this.viewport.applyAlignment({ updateViewport: false });
+        this.updateImages();
+        if (this.state.mode === 'grid') this.viewport.applyFitMode();
 
-        // Update filmstrip active state
         Array.from(this.dom.filmstrip.children).forEach((el, idx) => {
             const frameIdx = parseInt(el.dataset.idx);
             const categoryKey = el.dataset.categoryKey
@@ -2336,20 +2288,36 @@ const ReportViewer = {
         request.status = succeeded ? 'ready' : 'error';
         request.image.hidden = !succeeded;
         request.layer.dataset.status = request.status;
-        if (refreshAvailability) this.refreshMainImageAvailability();
+        if (refreshAvailability) {
+            this.refreshMainImageAvailability();
+            if (side === 'right' && request.required) this.viewport.applyFitMode();
+        }
         if (succeeded) this.lens?.sync?.();
     },
 
+    setDiffPending(pending) {
+        if (this.state.diffPending === pending) return;
+        this.state.diffPending = pending;
+        const { reviewBookmark, reviewPreferred, reviewNote, reviewTag } = this.dom;
+        for (const control of [reviewBookmark, reviewPreferred, reviewNote, reviewTag]) {
+            control.disabled = pending;
+        }
+    },
+
     refreshMainImageAvailability() {
-        const unavailable = ['left', 'right']
+        const required = ['left', 'right']
             .map(side => this.state.mainImageRequests[side])
-            .filter(request => (
-                request?.token === this.state.imageRequestToken
-                && request.required
-                && request.status === 'error'
-            ));
+            .filter(request => request?.token === this.state.imageRequestToken && request.required);
+        const unavailable = required.filter(request => request.status === 'error');
+        const pending = this.state.mode === 'diff'
+            && (required.length < 2 || required.some(request => request.status !== 'ready'));
+        this.setDiffPending(pending);
         if (unavailable.length === 0) {
-            this.hideStageMessage();
+            if (pending) {
+                this.showStageMessage(`Loading Diff for frame ${this.currentFrame().number}\u2026`);
+            } else {
+                this.hideStageMessage();
+            }
             this.clearStatus();
             return;
         }

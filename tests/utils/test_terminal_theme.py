@@ -1,8 +1,10 @@
 """Tests for the shared terminal style tokens (S3)."""
 
 import io
+import os
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from rich.console import Console
@@ -58,6 +60,27 @@ def test_human_console_disables_highlight(monkeypatch: pytest.MonkeyPatch) -> No
     assert stream.getvalue() == "seed 20202020\n"
 
 
+@pytest.mark.parametrize("explicit_file", [False, True], ids=["stderr-flag", "stderr-file"])
+@pytest.mark.parametrize("operation", ["write", "flush"])
+def test_stderr_human_console_quiets_on_broken_pipe(
+    monkeypatch: pytest.MonkeyPatch, explicit_file: bool, operation: str
+) -> None:
+    stderr = io.StringIO()
+    broken = Mock(side_effect=BrokenPipeError)
+    redirect = Mock()
+    monkeypatch.setattr(stderr, operation, broken)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    monkeypatch.setattr(os, "dup2", redirect)
+    console = human_console(file=stderr) if explicit_file else human_console(stderr=True)
+
+    console.print("a warning")
+    assert console.quiet
+    console.print("another warning")
+
+    broken.assert_called_once()
+    redirect.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("encoding", "expected"),
     [
@@ -88,3 +111,14 @@ def test_result_summary_degrades_generated_punctuation_on_non_utf_stderr(
 
     assert expected in output
     assert ("?bersicht" if encoding == "ascii" else "Übersicht") in output
+
+
+def test_ascii_fallback_maps_section_and_step_map_characters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    monkeypatch.setattr(sys, "stderr", stream)
+    use_ascii_fallback_on_non_utf_streams()
+    stream.write("╭─ │ ╰─ ● ○ · › … ×")
+    stream.flush()
+    assert stream.buffer.getvalue() == b"+- | +- * o | > ... x"

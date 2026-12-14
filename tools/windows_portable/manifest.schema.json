@@ -11,7 +11,7 @@
   "properties": {
     "manifest_version": {
       "type": "integer",
-      "const": 2
+      "const": 3
     },
     "bundle": {
       "type": "object",
@@ -43,6 +43,7 @@
           "type": "string"
         },
         "ffmpeg_policy": {
+          "description": "License policy for standalone FFmpeg tools. Embedded FFmpeg builds require separate release review.",
           "type": "string",
           "enum": [
             "lgpl-only"

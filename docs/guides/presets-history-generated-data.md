@@ -1,12 +1,17 @@
+---
+description: Where Frame Compare keeps run folders and caches, how to reopen past runs, and how to save presets.
+---
+
 # Presets, history, and generated data
 
-Frame Compare separates authored configuration from generated run state. Presets help
-reuse intentional settings, while history reads persisted run results from the selected
-generated-data root.
+Frame Compare keeps your configuration separate from what runs produce. This guide
+covers where run folders and caches go, how to reopen a past run, and how to save
+settings
+as a preset.
 
 ## Choose a durable generated-data location
 
-`paths.generated_dir` owns:
+`paths.generated_dir` sets the generated-data root, which holds:
 
 - reserved run folders;
 - screenshots and reports;
@@ -14,17 +19,20 @@ generated-data root.
 - shared analysis, probe, and alignment caches;
 - run-local generated state.
 
-For Windows portable installs, choose a normal directory outside the replaceable bundle
-when reports and reusable state must survive a reinstall, update rollback, or bundle
-move.
+A Windows portable reinstall moves the bundle's non-empty `generated/` folder by
+default. Use `install.cmd -UserData Leave` to keep it in the active bundle when you
+switch. To use one generated-data root across bundles, set an external path in the
+config you use with both.
 
 ```toml
 [paths]
 generated_dir = "D:/FrameCompareData"
 ```
 
-Use a normal user-writable directory. The Windows updater and uninstaller leave an
-external generated-data root outside their replacement boundary.
+Choose a user-writable directory. The Windows installer and uninstaller leave
+external generated-data roots in place. Review the
+[Windows reinstall steps](../getting-started/windows-portable.md#update-behavior)
+before switching bundles.
 
 Environment variables and platform-specific path rules are documented in the
 [CLI behavioral contract](../current-cli-contract.md#shared-path-resolution-rules).
@@ -44,8 +52,9 @@ Environment variables and platform-specific path rules are documented in the
     └── run_result.toml
 ```
 
-The top-level shared cache is not a history entry. Each immediate run folder is
-self-contained for review, while selected caches remain reusable across compatible runs.
+History reads persisted run results from the selected generated-data root. It excludes
+the top-level shared cache. Each immediate run folder is self-contained for review,
+while selected caches remain reusable across compatible runs.
 
 See [Output layout](../reference/output-layout.md) for ownership and portability rules.
 
@@ -55,9 +64,11 @@ See [Output layout](../reference/output-layout.md) for ownership and portability
 frame-compare history list
 ```
 
-The list uses persisted lifecycle records and reports `completed`,
-`completed_with_warnings`, `failed`, or `unavailable` entries. It does not require the
-original media to remain at its old path.
+The table shows the run name, local date and time, source and frame counts when
+available, status, and whether a report is available. It can show `completed`,
+`completed with warnings`, `failed`, `interrupted`, or `unavailable`. Older
+interrupted runs may still show `failed`. You can list recorded runs after moving
+the original media.
 
 For structured automation:
 
@@ -71,8 +82,9 @@ frame-compare history list --json
 frame-compare history open <run-name>
 ```
 
-History uses exact run names rather than fuzzy matching. It is read-only: the current
-command surface does not rename, delete, replay, or migrate runs.
+History opens the exact run name you give it. It uses no fuzzy matching and is
+read-only:
+it does not rename, delete, replay, or migrate runs.
 
 ## Save a preset
 
@@ -80,8 +92,8 @@ command surface does not rename, delete, replay, or migrate runs.
 frame-compare preset save publication-quality
 ```
 
-Presets are appropriate for reusable comparison intent such as frame counts, overlays,
-analysis mode, and publishing policy. Generated preset files omit runtime secrets.
+Use presets to reuse settings such as frame counts, overlays, analysis mode, and
+publishing policy. Generated preset files omit runtime secrets.
 User-authored symlinks for the preset directory remain supported: `preset save` follows
 the directory link and writes the preset file to its resolved target.
 
@@ -104,17 +116,19 @@ frame-compare preset list
 
 Generated configuration and preset writes exclude sensitive values such as webhook URLs
 and TMDB API keys. Supply secrets through environment variables or an external secret
-manager rather than committing them to TOML.
+manager. Keep them out of committed TOML files.
 
 ## Cache maintenance
 
-Cache reuse is performance-first. Source identity uses path, size, and modification time
-rather than hashing multi-gigabyte media. If a workflow replaces media while preserving
-all three values, clear the relevant cache or advance the modification time.
+Analysis and alignment reuse identify sources by path, size, and modification
+time without hashing the full source file. If a workflow replaces media while
+preserving all three values, clear the relevant cache or advance the modification
+time. Probe facts and decoder indexes use a stronger filesystem identity that
+includes change time for reuse between runs.
 
 For unmanaged native runtimes, clear generated caches and Frame Compare-owned indexes
 after replacing FFmpeg, VapourSynth, or decoder/plugin binaries outside the managed
 profile contract.
 
 Do not delete the complete generated-data root merely to solve one stale entry. Remove
-the smallest relevant cache or run directory after confirming it is safe to discard.
+the smallest relevant cache or run folder after confirming it is safe to discard.

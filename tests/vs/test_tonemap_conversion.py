@@ -1,46 +1,10 @@
-"""Tests for tonemapping module."""
-
+import asyncio
 from unittest.mock import MagicMock
 
 import pytest
-import vapoursynth as vs  # noqa: E402, I001
+import vapoursynth as vs
 
-import frame_compare.vs.tonemap_conversion as tonemap_module  # noqa: E402, I001
-
-
-def test_to_rgbs_no_op_when_already_rgbs_real():
-    """Verify to_rgbs is no-op if format is already RGBS (real function)."""
-    from frame_compare.vs.tonemap_conversion import to_rgbs
-
-    mock_clip = MagicMock()
-    mock_clip.format.id = vs.RGBS
-
-    result = to_rgbs(mock_clip)
-
-    assert result is mock_clip
-    mock_clip.resize.Bicubic.assert_not_called()
-
-
-def test_to_rgbs_converts_non_rgbs():
-    """Verify to_rgbs converts to RGBS when needed."""
-    from frame_compare.vs.tonemap_conversion import to_rgbs
-
-    mock_clip = MagicMock()
-    # Something different from mock_vs.RGBS (which is 0)
-    mock_clip.format.id = 1
-
-    # Setup resize return
-    mock_resized = MagicMock()
-    mock_clip.resize.Bicubic.return_value = mock_resized
-
-    result = to_rgbs(mock_clip)
-
-    assert result is mock_resized
-    mock_clip.resize.Bicubic.assert_called_once_with(
-        format=vs.RGBS,
-        matrix_in=vs.MATRIX_BT709,
-        range_in=vs.RANGE_LIMITED,
-    )
+import frame_compare.vs.tonemap_conversion as tonemap_module
 
 
 @pytest.mark.parametrize(
@@ -113,3 +77,36 @@ def test_convert_non_rgb_signal_cases(
     )
     assert result is resized
     clip.resize.Bicubic.assert_called_once_with(format=vs.RGBS, **expected_kwargs)
+
+
+@pytest.mark.parametrize("operation", ["metadata", "rgb_conversion"])
+@pytest.mark.parametrize("interrupted_before_frame", [False, True])
+def test_tonemap_conversion_checks_frame_and_next_native_admission(
+    operation: str, interrupted_before_frame: bool
+) -> None:
+    from frame_compare.utils.cancellation import _RunInterrupt, cancellation_checkpoint
+
+    async def run() -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        clip = MagicMock()
+
+        def frame(_index: int) -> MagicMock:
+            task.cancel()
+            return MagicMock(props={"_Matrix": 9, "_Transfer": 16, "_Primaries": 9})
+
+        clip.get_frame.side_effect = frame
+        if interrupted_before_frame:
+            task.cancel()
+        with pytest.raises(_RunInterrupt):
+            if operation == "metadata":
+                tonemap_module.resolve_hdr_tonemap_inputs(clip, None)
+            else:
+                tonemap_module.convert_non_rgb_with_matrix_hint(clip, target_format=vs.RGBS)
+        assert clip.get_frame.call_count == (0 if interrupted_before_frame else 1)
+        clip.resize.Bicubic.assert_not_called()
+        assert task.cancelling() == 1
+        await cancellation_checkpoint()
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run())

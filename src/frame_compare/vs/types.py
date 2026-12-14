@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from frame_compare.config.schema import ToneCurve, TonemapPreset
+from frame_compare.config.schema_enums import TonemapSpeed
 
 if TYPE_CHECKING:
     import vapoursynth as vs
@@ -40,18 +41,19 @@ class SourceInfo:
     hdr_metadata: HDRMetadata | None
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class TonemapSettings:
     """Resolved tonemap settings for VS operations."""
 
     enabled: bool = True
     preset: TonemapPreset = TonemapPreset.REFERENCE
+    tonemap_speed: TonemapSpeed = TonemapSpeed.QUALITY
     tone_curve: ToneCurve = ToneCurve.BT2390
     target_nits: int = 100
     source_peak: int | None = None
     dynamic_peak_detection: bool = True
     dst_min_nits: float = 0.18
-    knee_offset: float = 0.50
+    knee_offset: float = 1.0
     smoothing_period: float = 45.0
     scene_threshold_low: float = 0.8
     scene_threshold_high: float = 2.4
@@ -61,3 +63,29 @@ class TonemapSettings:
     use_dovi: bool | None = True
     contrast_recovery: float = 0.3
     gamma_lift: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedSourcePeak:
+    nits: int
+    origin: Literal["configured", "max_cll", "default"]
+
+
+@dataclass(frozen=True, slots=True)
+class LibplaceboTonemap:
+    curve: ToneCurve
+    settings: TonemapSettings
+    source_peak: ResolvedSourcePeak
+    frame_policy: Literal["sequence", "independent_frames", "shared_stateless"] = "sequence"
+
+
+@dataclass(frozen=True, slots=True)
+class AppliedTonemap:
+    requested: TonemapSettings
+    transform: LibplaceboTonemap
+
+
+@dataclass(frozen=True, slots=True)
+class TonemapResult:
+    clip: vs.VideoNode
+    applied: AppliedTonemap | None

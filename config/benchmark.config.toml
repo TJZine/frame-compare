@@ -4,7 +4,6 @@
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 
 [sources]
 # The benchmark command supplies inputs in reference/comparison order.

@@ -1,0 +1,31 @@
+[runtime]
+memory_limit_mb = 2048
+
+[sources]
+reference = "Harbour Master.mp4"
+analysis_source = "reference"
+label_mode = "stem"
+
+[analysis]
+user_frames = [44, 48]
+random_frame_count = 0
+dark_frame_count = 0
+bright_frame_count = 0
+motion_frame_count = 0
+
+[audio_alignment]
+enable = true
+cache_results = false
+
+[screenshots]
+overlay_mode = "none"
+
+[report]
+auto_open = false
+default_mode = "slider"
+
+[slowpics]
+auto_upload = false
+
+[tmdb]
+enabled = false

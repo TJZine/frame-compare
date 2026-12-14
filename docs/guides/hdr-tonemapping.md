@@ -1,21 +1,66 @@
+---
+description: How HDR sources become SDR screenshots, which settings change the result, and what the overlay reports.
+---
+
 # HDR and tonemapping
 
-Frame Compare can normalize HDR sources into SDR screenshots so sources with different
-HDR metadata or delivery formats can be reviewed in the same browser report. The
-selected VapourSynth and vs-placebo path performs tonemapping when the effective source
-properties indicate it is required.
+Frame Compare turns HDR sources into SDR screenshots so you can compare them in one
+browser report. It tonemaps a source with vs-placebo when the source's properties show
+that it is HDR.
 
 ## What the pipeline does
+
+You can review sources with different HDR metadata or delivery formats in the same
+browser report. Frame Compare uses the selected VapourSynth and vs-placebo path for
+HDR tonemapping.
 
 1. Probe container metadata and source-frame properties.
 2. Preserve explicit frame evidence and fill only missing or unspecified color facts.
 3. Decide whether the frame requires HDR-to-SDR conversion.
 4. Convert to the working color representation without unnecessary 8-bit reduction.
 5. Apply the configured vs-placebo tonemapping preset and target luminance.
-6. Render the screenshot and selected overlay.
+6. Convert the native SDR destination's BT.1886 samples to full-range sRGB before
+   reducing to RGB8, then render the screenshot and selected overlay.
 
-Ambiguous transfer or primaries metadata remains unknown at the conservative FFmpeg
-fallback boundary rather than being treated as ordinary SDR.
+Screenshot rendering gives each source frame its own native mapper state. Random
+access, helper reads of frame zero, parallel requests and cache eviction cannot
+carry peak-detector history from another frame into a screenshot. Preset controls
+remain unchanged; the report records `independent_frames` as the applied frame
+policy. This policy renders still images independently of chronological playback and
+temporal smoothing.
+
+## Fast screenshots
+
+For a large still-image batch, set `color.tonemap_speed = "fast"` or pass
+`--tm-speed fast`. Fast mode turns off dynamic peak detection and lets libplacebo use
+per-frame stream metadata when available, then static HDR metadata, then the resolved
+source-peak default. Still preparation can therefore share one stateless native
+mapper, and the report records `shared_stateless` as
+**Shared (metadata peak, no per-frame measurement)**. This is faster and reproducible,
+but it can look different from `quality`, which measures each frame independently;
+inspect scenes where the source peak changes. When no usable MaxCLL or configured peak is
+available, the report and run log identify the default 1000-nit input hint.
+Other metadata, such as mastering display luminance, can still affect the output.
+The setting is independent of the tone curve, target, and preset.
+
+VSView alignment previews also use these configured tone settings for HDR sources
+when tonemapping is enabled. Fast previews use the same metadata peak policy as
+fast screenshots. Quality previews retain temporal sequence measurement; quality
+screenshots measure each still independently, so their appearance can differ.
+Mapping occurs before alignment labels and preserves sRGB output properties.
+SDR sources, disabled tonemapping and older sessions without tone settings keep
+their existing preview handling. Source frame positions and alignment decisions
+are unchanged.
+
+The sRGB conversion uses the native destination's configured black and white
+endpoints: the selected black maps to sRGB zero and white to one. It preserves
+BT.709 primaries and D65. It changes the representation for browser images while preserving
+the tone curve and source grade. The monitor controls physical luminance. Pillow PNGs declare sRGB; an untagged PNG from the fpng writer also
+contains sRGB samples. Original source metadata remains available in diagnostics;
+converted SDR frames no longer claim PQ/BT.2020 or carry source HDR metadata.
+
+This conversion applies only to the known vs-placebo SDR destination. Existing SDR
+sources keep their original interpretation.
 
 ## Runtime requirements
 
@@ -28,7 +73,7 @@ HDR tonemapping requires:
 
 The Windows portable bundle includes the selected application and plugin stack but still
 uses the host Vulkan-capable graphics environment. The default Docker route uses the
-canonical software-Vulkan path. Native installations own their host setup.
+canonical software-Vulkan path. For a native installation, you manage the host setup.
 
 Run `frame-compare doctor` after installation and after any graphics-driver, Vulkan,
 VapourSynth, source-plugin, or vs-placebo change.
@@ -38,33 +83,50 @@ VapourSynth, source-plugin, or vs-placebo change.
 The wizard does not configure tonemapping. Choose a preset in `[color]`, save it in a
 preset, or override it for one run with `--tm-preset`, `--tm-target`, and `--tm-curve`.
 
-The preset sets every value; `target_nits`, `tone_curve`, `gamma_lift`, and
-`contrast_recovery` override it only when explicitly supplied in the configuration file
-or environment variables. `--tm-target` and `--tm-curve` take precedence for one run;
+The preset sets every value. Explicit `[color]` values for `target_nits`,
+`tone_curve`, `gamma_lift`, and `contrast_recovery` override any preset when
+supplied in the configuration file or environment variables. `--tm-target` and
+`--tm-curve` take precedence for one run;
 `--tm-preset` replaces only the preset, and explicitly supplied configuration values
-still override it (source: `src/frame_compare/render/prepare.py:37-74`).
+still override it (source: `render.prepare.resolve_tonemap_settings`).
 
-| Preset | Curve | Target | Gamma lift |
-| --- | --- | --- | --- |
-| `reference` (default) | `bt2390` | 100 nits | Off |
-| `bt2390_spec` | `bt2390` | 100 nits | Off |
-| `filmic` | `spline` | 203 nits | Off |
-| `spline` | `spline` | 203 nits | Off |
-| `contrast` | `reinhard` | 203 nits | Off |
-| `highlight_guard` | `spline` | 180 nits | Off |
-| `bright_lift` | `bt2390` | 250 nits | On |
+| Preset | Curve | Target | Gamma lift | Curve parameter (`knee_offset`) |
+| --- | --- | --- | --- | --- |
+| `reference` (default) | `bt2390` | 100 nits | Off | 1.0 |
+| `contrast` | `reinhard` | 203 nits | Off | 0.5 |
+| `spline` | `spline` | 203 nits | Off | 0.5 |
+| `bright_lift` | `bt2390` | 250 nits | On | 1.0 |
+| `highlight_guard` | `spline` | 180 nits | Off | 0.5 |
+
+`reference` uses BT.2390 knee offset 1.0. This keeps more separation in bright
+areas than the earlier 0.5 default, so HDR screenshots can look slightly different.
+Clipping can still occur, and the transform cannot restore detail already lost in
+the source. Perceptual gamut mapping and contrast recovery remain unchanged.
+Softclip remains experimental and is unavailable through these presets.
+
+An explicit curve override that changes the preset's curve uses the new curve's
+default parameter: BT.2390 1.0, spline 0.5, or Reinhard 0.5. An explicit curve equal
+to the preset's curve keeps the preset's parameter. For example, `highlight_guard`
+with `--tm-curve bt2390` uses knee 1.0. The field name `knee_offset` describes
+BT.2390's knee offset; the same field controls contrast for spline and Reinhard.
+
+To select a preset for one run:
+
+```bash
+frame-compare run --tm-preset spline
+```
+
+Or set the preset and an explicit target in `[color]`:
 
 ```toml
 [color]
-preset = "filmic"
+preset = "spline"
 target_nits = 160
 ```
 
-This keeps the `filmic` curve and replaces only its target.
+This keeps the `spline` curve and replaces only its target.
 
-`enable_tonemap = false` renders HDR sources without conversion; the FFmpeg screenshot
-path (`screenshots.use_ffmpeg = true`) requires it for HDR sources (source:
-`src/frame_compare/render/prepare.py:283`, `src/frame_compare/vs/errors.py:63`).
+`enable_tonemap = false` renders HDR sources without tonemapping.
 
 Use one consistent target and preset for every source in a comparison unless the goal is
 specifically to study different conversions. See the
@@ -72,32 +134,32 @@ specifically to study different conversions. See the
 
 ## HDR versus SDR sources
 
-Comparing an HDR source with an SDR source is valid only after deciding what question the
+Comparing an HDR source with an SDR source is valid only after deciding what question
+the
 comparison should answer:
 
-- **Encode fidelity after a common SDR presentation transform** — tonemap the HDR source
+- **Encode fidelity after a common SDR presentation transform**: tonemap the HDR source
   and review both as SDR screenshots.
-- **Native HDR mastering differences** — static SDR screenshots are insufficient; use
+- **Native HDR mastering differences**: static SDR screenshots are insufficient; use
   HDR-aware playback and measurement outside this report workflow.
-- **Metadata correctness** — use diagnostic overlays and recorded properties, but do not
+- **Metadata correctness**: use diagnostic overlays and recorded properties, but do not
   infer perceptual equivalence from metadata alone.
 
-Frame Compare’s report is an SDR browser review artifact unless a future documented
-output contract says otherwise.
+Frame Compare's report presents SDR screenshots for browser review.
 
 ## Dolby Vision considerations
 
-The conservative supported presentation records source-level DV RPU presence on the
-Signal line, exact selected-frame RPU presence in the Frame inspector when the
-VapourSynth source exposes it, and a DV L5-derived active picture as `DV L5` in
-geometry. It does not present L1, L2, or L6 values from a frame-0 probe snapshot as
+The diagnostic **Signal** line labels source-level RPU presence as `DV RPU (clip)`.
+When VapourSynth confirms RPU presence on the selected frame, the overlay adds
+`DV RPU (frame)` and the **Frame** tab in the **Inspector** also records it.
+Frame Compare does not present L1, L2, or L6 values from a frame-0 probe snapshot as
 though they came from the selected frame.
 
-Dynamic L1/L2/L6 presentation remains gated on documented provider semantics, exact selected
-source-frame access, correct types and units, independent frame-specific validation,
-repeatability, clean negative cases, and bounded access without scanning. Insufficient
-evidence closes the gate: absence is preferred to plausible but invented metadata. No
-raw-RPU parser is included merely to populate the UI.
+Frame Compare requires documented provider semantics and exact selected source-frame
+access before presenting dynamic L1/L2/L6 values. Those values also require correct
+types and units, independent frame-specific validation, repeatability, clean negative
+cases, and bounded access without scanning. Frame Compare omits values with insufficient
+evidence. It includes no raw-RPU parser to populate the UI.
 
 For publication-bound comparisons:
 
@@ -106,24 +168,39 @@ For publication-bound comparisons:
 - check for raised blacks, clipped highlights, hue shifts, and range mistakes;
 - validate the result on the physical Windows/GPU environment intended for release.
 
+## Applied transforms and runtime errors
+
+The pre-run preview shows your requested preset and settings. Reports disclose the
+transform that actually ran for each source, including its resolved source peak and
+origin. When HDR tonemapping is enabled, missing or unusable libplacebo and runtime
+mapping errors fail screenshot rendering. Run `frame-compare doctor` to check the
+plugin version and registration. Render an HDR screenshot to confirm that
+the Vulkan driver and mapping actually work. SDR sources and runs with
+tonemapping disabled can render without libplacebo.
+
+VSView shows the original HDR frames for alignment review when libplacebo is
+missing or unusable. The display assumptions identify the affected sources and
+warn that preview brightness and colors may be inaccurate.
+
 ## Overlays and measurements
 
 `diagnostic` overlays can include observed mastering metadata, MaxCLL/MaxFALL, source
-color evidence, source-level RPU presence, DV L5 geometry provenance, applied tonemap
-settings, and selection context. Exact-frame RPU presence stays in the Frame inspector
-to keep baked overlays concise. Dynamic Dolby Vision values require exact selected-frame
-provenance. Missing values compose away without placeholders or fabricated defaults.
+color evidence, labeled RPU presence, active-picture geometry, applied tonemap
+settings, and selection context.
+
+Dynamic Dolby Vision values require exact selected-frame provenance. Frame Compare omits
+missing values without placeholders or fabricated defaults.
 
 <figure class="fc-figure">
   <img src="../images/hdr-diagnostic-overlay.webp" alt="Diagnostic overlay on the EBU DVB HLG10 comparison at frame 1000, listing the source, geometry, HLG BT.2020 signal, and BT.2390 tonemap at 100 nits." width="1920" height="1080" loading="lazy">
-  <figcaption>A diagnostic overlay bakes the observed signal and the applied tonemap into the screenshot. The target nits describe the output transform, not measured luminance. Footage © EBU, CC BY 4.0.</figcaption>
+  <figcaption>A diagnostic overlay bakes the observed signal and the applied tonemap into the screenshot. The target nits describe the output transform. Luminance requires separate measurement. Footage © EBU, CC BY 4.0.</figcaption>
 </figure>
 
-Selection scores are useful for explaining why a frame was chosen. They are not a
-replacement for calibrated luminance measurement, VMAF, or a perceptual review. Frame
-Compare does not derive pseudo-nits from selection scores. A tonemap target such as
-100 or 203 nits is an applied output setting, not an observation about source-frame
-luminance.
+Selection scores explain why Frame Compare chose a frame. Use calibrated luminance
+measurement, VMAF, or a perceptual review to assess the result; selection scores cannot
+replace them. Frame Compare does not derive pseudo-nits from selection scores. A tonemap
+target such as 100 or 203 nits sets
+the output transform; it does not measure source-frame luminance.
 
 ## Common problems
 

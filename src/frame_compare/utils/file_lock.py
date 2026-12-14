@@ -90,7 +90,7 @@ def exclusive_file_lock(
         raise ValueError("poll_interval_seconds must be positive")
 
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_RDWR | os.O_CREAT
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
     fd = os.open(lock_path, flags, 0o666)

@@ -1,9 +1,10 @@
-"""Screenshot file naming utilities."""
-
 import hashlib
 import os
 import re
 from pathlib import Path
+
+from frame_compare.render.errors import EncodingError, ScreenshotOutputCollisionError
+from frame_compare.utils.cancellation import raise_if_cancelling
 
 INVALID_LABEL_PATTERN = re.compile(r'[<>:"/\\|?*\x00-\x1f\ud800-\udfff]')
 _MAX_LEGACY_WINDOWS_PATH_CHARS = 259
@@ -27,7 +28,6 @@ def _filesystem_component_limit(path: Path) -> int:
 
 
 def sanitize_filename_stem(label: str) -> str:
-    """Return a legacy-compatible filesystem-safe screenshot label."""
     sanitized = INVALID_LABEL_PATTERN.sub("_", label)
     if os.name == "nt":
         sanitized = sanitized.rstrip(" .")
@@ -36,7 +36,6 @@ def sanitize_filename_stem(label: str) -> str:
 
 
 def generate_screenshot_name(filename_label: str, frame_number: int, extension: str = "png") -> str:
-    """Return a stable screenshot filename as ``{frame} - {safe label}.{extension}``."""
     if frame_number < 0:
         raise ValueError("frame_number must be non-negative")
     extension = extension.lstrip(".")
@@ -87,3 +86,66 @@ def generate_screenshot_path(output_dir: Path, filename_label: str, frame_number
     if available_label_units < 1 or available_label_bytes < 1 or not shortened_label:
         raise ValueError("screenshot output directory is too long for a browser-safe filename")
     return output_dir / f"{prefix}{shortened_label}{suffix}"
+
+
+def validate_screenshot_paths(paths: list[Path]) -> None:
+    exact: set[str] = set()
+    for path in paths:
+        if str(path) in exact:
+            raise ScreenshotOutputCollisionError(path, path)
+        exact.add(str(path))
+
+    identities: dict[tuple[int, int], Path] = {}
+    owned_reservations: list[tuple[Path, tuple[int, int] | None]] = []
+    current_path: Path | None = None
+    primary_error: BaseException | None = None
+    try:
+        for path in paths:
+            raise_if_cancelling()
+            current_path = path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                # The filesystem determines equivalence, including Unicode normalization,
+                # case rules, and Windows per-directory flags.
+                with path.open("xb") as reservation:
+                    owned_reservations.append((path, None))
+                    status = os.fstat(reservation.fileno())
+                    identity = (status.st_dev, status.st_ino)
+                    owned_reservations[-1] = (path, identity)
+            except FileExistsError:
+                status = path.stat()
+                identity = (status.st_dev, status.st_ino)
+            previous = identities.get(identity)
+            if previous is not None:
+                raise ScreenshotOutputCollisionError(previous, path)
+            identities[identity] = path
+        raise_if_cancelling()
+    except OSError:
+        assert current_path is not None
+        primary_error = EncodingError(current_path, "Unable to validate screenshot output names")
+        raise primary_error from None
+    except BaseException as original_error:
+        primary_error = original_error
+        raise
+    finally:
+        cleanup_failure: Path | None = None
+        for path, identity in reversed(owned_reservations):
+            try:
+                if identity is None:
+                    path.unlink()
+                else:
+                    status = path.stat(follow_symlinks=False)
+                    if (status.st_dev, status.st_ino) == identity:
+                        path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                cleanup_failure = path
+        if cleanup_failure is not None:
+            if primary_error is None:
+                raise EncodingError(
+                    cleanup_failure, "Unable to remove screenshot name reservation"
+                ) from None
+            primary_error.add_note(
+                f"Unable to remove screenshot name reservation: {cleanup_failure}"
+            )

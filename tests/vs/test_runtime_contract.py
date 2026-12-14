@@ -30,7 +30,6 @@ from frame_compare.vs.runtime_contract import (
     WINDOWS_FFMPEG_RELEASE,
     WINDOWS_PYSIDE6_RELEASE,
     WINDOWS_QT_DEPLOYMENT_PROFILE,
-    WINDOWS_QT_MULTIMEDIA_FFMPEG_RELEASE,
     index_cache_token,
     media_runtime_fingerprint,
     media_runtime_identity,
@@ -204,7 +203,7 @@ def test_windows_full_runtime_tracks_qt_deployment_profile_only() -> None:
         "binding": "PySide6",
         "binding_release": WINDOWS_PYSIDE6_RELEASE,
         "required_addon": "QtMultimedia",
-        "multimedia_ffmpeg_release": WINDOWS_QT_MULTIMEDIA_FFMPEG_RELEASE,
+        "multimedia_backend": "windows",
         "webengine": "excluded",
     }
     assert "qt_deployment" not in cast(
@@ -259,7 +258,7 @@ def test_alignment_identity_includes_decoder_and_standalone_ffmpeg() -> None:
     assert set(cast(_RuntimeComponents, identity["components"])) == {"decoder", "standalone_ffmpeg"}
     assert (
         cast(_RuntimeComponents, identity["components"])["decoder"]["vapoursynth"]["release"]
-        == "R81"
+        == "R82"
     )
     assert "l_smash_works" in cast(_RuntimeComponents, identity["components"])["decoder"]
     assert (
@@ -353,7 +352,7 @@ def test_supported_report_contains_observable_component_contract() -> None:
     report = supported_media_runtime_report(profile="debian-trixie")
 
     assert (
-        cast(_RuntimeComponents, report["components"])["decoder"]["vapoursynth"]["release"] == "R81"
+        cast(_RuntimeComponents, report["components"])["decoder"]["vapoursynth"]["release"] == "R82"
     )
     assert cast(_RuntimeComponents, report["components"])["decoder"]["l_smash_works"][
         "native_release"
@@ -365,7 +364,7 @@ def test_supported_report_contains_observable_component_contract() -> None:
     assert cast(_RuntimeComponents, report["components"])["ffms2"]["included"] is True
     assert (
         cast(_RuntimeComponents, report["components"])["tone_mapping"]["vs_placebo"]["release"]
-        == "2.0.4"
+        == "2.0.5"
     )
     assert report["fingerprints"]["full"] == media_runtime_fingerprint(
         "full", profile="debian-trixie"
@@ -450,7 +449,7 @@ def test_docker_provenance_covers_every_distributed_media_component(
     assert '\\"version\\":\\"${DEBIAN_FFMPEG_PACKAGE_VERSION}\\"' in dockerfile
     assert '\\"license\\":\\"GPL-2.0-or-later\\"' in dockerfile
     assert "Debian-FFmpeg-copyright" in dockerfile
-    assert '"version":"7:7.1.5-0+deb13u1"' not in dockerfile
+    assert '"version":"7:7.1.6-0+deb13u1"' not in dockerfile
     for license_name in (
         "Debian-FFmpeg-copyright",
         "VapourSynth-LGPL-2.1.txt",
@@ -470,9 +469,9 @@ def test_docker_provenance_derives_vapoursynth_release_from_build_arg(
 ) -> None:
     dockerfile = (repo_root / "Dockerfile").read_text(encoding="utf-8")
 
-    assert "ARG VAPOURSYNTH_VERSION=81" in dockerfile
+    assert "ARG VAPOURSYNTH_VERSION=82" in dockerfile
     assert '\\"version\\":\\"R${VAPOURSYNTH_VERSION}\\"' in dockerfile
-    assert '\\"version\\":\\"R81\\"' not in dockerfile
+    assert '\\"version\\":\\"R82\\"' not in dockerfile
 
 
 def test_docker_lsmash_works_meson_rewrite_fails_closed(repo_root: Path, tmp_path: Path) -> None:
@@ -497,7 +496,7 @@ def test_docker_lsmash_works_meson_rewrite_fails_closed(repo_root: Path, tmp_pat
 
     def run_rewrite(content: str) -> subprocess.CompletedProcess[str]:
         meson_path = tmp_path / "meson.build"
-        meson_path.write_text(content, encoding="utf-8")
+        meson_path.write_text(content, encoding="utf-8", newline="\n")
         return subprocess.run(
             [perl, "-0pi", "-e", perl_program, str(meson_path)],
             check=False,
@@ -539,4 +538,4 @@ def test_docker_uses_verified_tracked_source_tree_digests(repo_root: Path) -> No
 def test_docker_runtime_reads_release_and_api_identities_separately(repo_root: Path) -> None:
     script = (repo_root / "tools/verify_docker_integration.sh").read_text(encoding="utf-8")
 
-    assert "DOCKER_PROOF vapoursynth_import=ok version=R81 api=4.3" in script
+    assert "DOCKER_PROOF vapoursynth_import=ok version=R82 api=4.3" in script

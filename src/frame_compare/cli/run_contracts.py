@@ -102,21 +102,6 @@ def validate_run_contracts(args: RunCliRawArgs, deps: RunCommandDeps, config: Co
     )
 
 
-def validate_write_config_contracts(config: ConfigSchema) -> None:
-    """Reject persisted effective configs that normal runs would not accept."""
-    validation_errors = previous_offset_reuse_persisted_contract_errors(config)
-    if not validation_errors:
-        return
-    raise ConfigValidationError(
-        validation_errors,
-        message="Previous offset reuse is not supported with this run configuration",
-        hint=(
-            "Set audio_alignment.previous_offsets to disabled, enable "
-            "audio_alignment.cache_results, or disable force interactive alignment"
-        ),
-    )
-
-
 def validate_skip_analysis_frame_selection_contract(
     args: RunCliRawArgs,
     config: ConfigSchema,
@@ -179,52 +164,6 @@ def previous_offset_reuse_contract_errors(
                 "msg": "Previous offset prompt mode is not supported with --quiet.",
                 "input": previous_offsets,
             }
-        )
-    validation_errors.extend(previous_offset_reuse_persisted_contract_errors(config))
-    return validation_errors
-
-
-def previous_offset_reuse_persisted_contract_errors(
-    config: ConfigSchema,
-) -> list[dict[str, JSONValue]]:
-    previous_offsets = config.audio_alignment.previous_offsets
-    if previous_offsets == "disabled":
-        return []
-
-    validation_errors: list[dict[str, JSONValue]] = []
-    if config.audio_alignment.force_interactive:
-        validation_errors.extend(
-            [
-                {
-                    "type": "value_error",
-                    "loc": ["audio_alignment", "force_interactive"],
-                    "msg": "Previous offset reuse is not supported with force interactive alignment.",
-                    "input": True,
-                },
-                {
-                    "type": "value_error",
-                    "loc": ["audio_alignment", "previous_offsets"],
-                    "msg": "Previous offset reuse is not supported with force interactive alignment.",
-                    "input": previous_offsets,
-                },
-            ]
-        )
-    if not config.audio_alignment.cache_results:
-        validation_errors.extend(
-            [
-                {
-                    "type": "value_error",
-                    "loc": ["audio_alignment", "cache_results"],
-                    "msg": "Previous offset reuse requires audio_alignment.cache_results = true.",
-                    "input": False,
-                },
-                {
-                    "type": "value_error",
-                    "loc": ["audio_alignment", "previous_offsets"],
-                    "msg": "Previous offset reuse requires audio_alignment.cache_results = true.",
-                    "input": previous_offsets,
-                },
-            ]
         )
     return validation_errors
 
@@ -304,9 +243,7 @@ def validation_error_hint(failures: frozenset[RunContractFailure]) -> str:
         )
     if RunContractFailure.PREVIOUS_OFFSETS in failures:
         return (
-            "Set audio_alignment.previous_offsets to disabled, enable "
-            "audio_alignment.cache_results, disable force interactive alignment, "
-            "or run without --json/--quiet prompt mode"
+            "Use a non-prompt audio_alignment.previous_offsets mode or run without --json/--quiet"
         )
     if RunContractFailure.REPORT_CONFIRMED_SLOWPICS in failures:
         return (

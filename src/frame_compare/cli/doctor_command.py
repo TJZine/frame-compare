@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
 import typer
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from frame_compare.cli.errors import ExitCode, format_error_json, get_exit_code
 from frame_compare.errors import FrameCompareError, JSONValue
+from frame_compare.orchestration.doctor_types import DoctorConfigSelection
+from frame_compare.orchestration.run_inputs import select_run_config_path
 from frame_compare.utils.terminal_theme import (
     ACCENT,
     FAIL,
@@ -26,7 +30,6 @@ from .cli_helpers import HandleErrorFn
 
 if TYPE_CHECKING:
     from frame_compare.orchestration.doctor import DoctorCheck, DoctorReport
-    from frame_compare.utils.progress_protocol import ProgressReporter
 
 _DOCTOR_DISPLAY_LABELS = {
     "vapoursynth": "VapourSynth",
@@ -48,7 +51,7 @@ class RunDoctorFn(Protocol):
     def __call__(
         self,
         checks: list[DoctorCheck] | None = None,
-        reporter: ProgressReporter | None = None,
+        selection: DoctorConfigSelection | None = None,
     ) -> DoctorReport: ...
 
 
@@ -58,13 +61,21 @@ def handle_doctor(
     run_doctor: RunDoctorFn,
     handle_error: HandleErrorFn,
     no_color: bool,
+    root: Path | None = None,
+    config_path: Path | None = None,
 ) -> None:
     """Run dependency diagnostics."""
     try:
-        report = run_doctor(checks=None, reporter=None)
+        resolved_root, selected = select_run_config_path(config_path, root)
+        selection = DoctorConfigSelection(resolved_root, selected, config_path is not None)
+        report = run_doctor(selection=selection)
     except FrameCompareError as error:
         if json_output:
-            typer.echo(json.dumps(format_error_json(error), sort_keys=True, separators=(",", ":")))
+            typer.echo(
+                json.dumps(
+                    format_error_json(error), sort_keys=True, separators=(",", ":"), allow_nan=False
+                )
+            )
             raise typer.Exit(code=int(get_exit_code(error))) from error
         raise typer.Exit(
             code=handle_error(
@@ -77,7 +88,7 @@ def handle_doctor(
 
     if json_output:
         payload = doctor_report_json(report)
-        typer.echo(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+        typer.echo(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False))
     else:
         print_doctor_report(report, no_color=no_color)
 
@@ -165,7 +176,7 @@ def print_doctor_report(report: DoctorReport, *, no_color: bool = False) -> None
                 escape(result.message),
             )
             if result.hint:
-                table.add_row("", "", f"[{MUTED}]hint[/] {escape(result.hint)}")
+                table.add_row("", "", Text.assemble(("hint", MUTED), f" {result.hint}"))
         console.print(table)
 
     failed_count = len(critical_failures)
