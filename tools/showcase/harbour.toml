@@ -1,0 +1,46 @@
+# Example workspace for the two remuxed EBU/DVB harbour clips.
+# Keep your own config separate. The two source names below must match.
+[runtime]
+memory_limit_mb = 2048
+
+[sources]
+reference = "pq10-reference.mp4"
+analysis_source = "reference"
+label_mode = "stem"
+
+[sources.overrides."pq10-reference.mp4"]
+label = "PQ10 Reference"
+
+[sources.overrides."hlg10-comparison.mp4"]
+label = "HLG10 Comparison"
+
+[analysis]
+user_frames = [1000]
+random_frame_count = 3
+dark_frame_count = 1
+bright_frame_count = 1
+motion_frame_count = 0
+random_seed = 42
+
+[audio_alignment]
+enable = false
+
+[screenshots]
+overlay_mode = "none"
+geometry_mode = "aligned"
+aligned_scale_policy = "explicit_size"
+aligned_target_width = 3840
+aligned_target_height = 2160
+
+[color]
+preset = "reference"
+
+[report]
+auto_open = false
+default_mode = "slider"
+
+[slowpics]
+auto_upload = false
+
+[tmdb]
+enabled = false

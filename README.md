@@ -15,9 +15,12 @@ edits when possible, and renders labeled screenshots. It builds a static HTML re
 that works without a server. Publishing to slow.pics and webhook notification are
 explicit opt-ins.
 
-![Frame Compare report in Slider mode comparing the EBU DVB PQ10 reference with the HLG10 comparison at frame 1000.](docs/images/report-overview.webp)
+**[Try the interactive demo](https://tjzine.github.io/frame-compare/showcase/report.html)** ·
+**[Watch the video demo](https://tjzine.github.io/frame-compare/#watch-demo)**
 
-<sub>Footage: EBU/DVB HEVC test content © EBU, shot by Frans de Jong (EBU), PQ10 conversion by Andrew Cotton (BBC), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
+[![Frame Compare report in Slider mode comparing the EBU DVB PQ10 reference with the HLG10 comparison at frame 1000.](docs/images/report-overview.webp)](https://tjzine.github.io/frame-compare/showcase/report.html)
+
+<sub>[EBU/DVB HEVC test footage](https://dvb.org/specifications/verification-validation/hevc-test-content/) © EBU, shot by Frans de Jong (EBU), PQ10 conversion by Andrew Cotton (BBC), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
 
 ## What it does
 
@@ -36,7 +39,7 @@ explicit opt-ins.
 
 | Route | Best for | Start here |
 | --- | --- | --- |
-| Windows portable | Windows 10/11 x64 users who want the complete supported runtime, VSView, installer, and updater | [Install the Windows portable bundle](docs/getting-started/windows-portable.md) |
+| Windows portable | Windows 10/11 x64 users who want the complete supported runtime, VSView, and ZIP installer | [Install the Windows portable bundle](docs/getting-started/windows-portable.md) |
 | Docker | Reproducible headless use on macOS or Linux, including HDR software tonemapping | [Run with Docker](docs/getting-started/docker.md) |
 | Native source | Advanced users who already manage FFmpeg, VapourSynth, source plugins, and Vulkan | [Install from source](docs/getting-started/native.md) |
 

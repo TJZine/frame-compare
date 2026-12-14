@@ -9,20 +9,22 @@ from typing import Literal
 import pytest
 
 from frame_compare.config.errors import ConfigNotFoundError, ConfigValidationError
+from frame_compare.config.overrides import CLIConfigOverrides
 from frame_compare.config.schema import ConfigSchema, PathsConfig
 from frame_compare.errors import PathEscapesRootError
 from frame_compare.orchestration.errors import (
-    DirectoryNotFoundError,
     NoVideosFoundError,
 )
 from frame_compare.orchestration.preflight import (
-    PreflightResult,
     discover_inputs,
-    prepare_preflight,
-    resolve_contained_path,
     resolve_paths,
     resolve_selected_config_path,
-    resolve_workspace,
+)
+from frame_compare.orchestration.run_inputs import (
+    AcquiredRunConfig,
+    acquire_run_config,
+    resolve_run_workspace,
+    select_run_config_path,
 )
 
 # Minimal valid TOML config content
@@ -30,7 +32,6 @@ MINIMAL_CONFIG = """\
 [paths]
 input_dir = "comparison_videos"
 generated_dir = "generated"
-config_dir = "config"
 """
 
 
@@ -50,31 +51,12 @@ def _create_video_files(input_dir: Path, *filenames: str) -> None:
         (input_dir / name).touch()
 
 
-class TestResolveWorkspace:
-    """Tests for resolve_workspace function."""
-
-    @pytest.mark.parametrize(
-        ("explicit", "has_config", "subdirectory"),
-        [(True, False, False), (False, True, False), (False, True, True), (False, False, False)],
-        ids=["explicit-root", "cwd-config", "upward-config", "cwd-fallback"],
-    )
-    def test_resolve_workspace(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        explicit: bool,
-        has_config: bool,
-        subdirectory: bool,
-    ) -> None:
-        if has_config:
-            _create_config(tmp_path)
-        cwd = tmp_path / "subdir" if subdirectory else tmp_path
-        if subdirectory:
-            cwd.mkdir()
-        if not explicit:
-            monkeypatch.chdir(cwd)
-        result = resolve_workspace(tmp_path if explicit else None)
-        assert result == (tmp_path.resolve() if explicit else tmp_path)
+def test_selection_does_not_search_parent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _create_config(tmp_path)
+    child = tmp_path / "child"
+    child.mkdir()
+    monkeypatch.chdir(child)
+    assert select_run_config_path(None, None) == (child, child / "config/config.toml")
 
 
 class TestResolvePaths:
@@ -88,7 +70,6 @@ class TestResolvePaths:
             paths=PathsConfig(
                 input_dir="comparison_videos",
                 generated_dir="generated",
-                config_dir="config",
             )
         )
 
@@ -104,9 +85,10 @@ class TestResolvePaths:
             result.shared_alignment_cache_dir
             == (tmp_path / "generated" / "cache" / "alignment").resolve()
         )
-        assert result.config_dir == (tmp_path / "config").resolve()
-        # config_file is derived as config_dir / "config.toml"
-        assert result.config_file == (tmp_path / "config" / "config.toml").resolve()
+        assert (
+            result.shared_source_index_cache_dir
+            == (tmp_path / "generated" / "cache" / "source-indexes").resolve()
+        )
 
     def test_resolve_paths_expands_env_vars(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -121,7 +103,6 @@ class TestResolvePaths:
             paths=PathsConfig(
                 input_dir="$TEST_ROOT/in",
                 generated_dir="generated",
-                config_dir="config",
             )
         )
 
@@ -129,42 +110,6 @@ class TestResolvePaths:
 
         # The env var should be expanded
         assert result.input_dir == (Path(test_root) / "in").resolve()
-
-    @pytest.mark.parametrize(
-        "field_name",
-        ["config_dir"],
-    )
-    @pytest.mark.parametrize("escape_kind", ["relative", "absolute", "symlink"])
-    def test_contained_config_paths_reject_resolved_escapes(
-        self,
-        tmp_path: Path,
-        field_name: str,
-        escape_kind: str,
-    ) -> None:
-        root = tmp_path / "workspace"
-        root.mkdir()
-        external = tmp_path / "external"
-        external.mkdir()
-        if escape_kind == "relative":
-            escaped_value = "../external/output"
-        elif escape_kind == "absolute":
-            escaped_value = str(external / "output")
-        else:
-            (root / "linked-outside").symlink_to(external, target_is_directory=True)
-            escaped_value = "linked-outside/output"
-
-        paths = PathsConfig().model_copy(update={field_name: escaped_value})
-        config = ConfigSchema(paths=paths)
-
-        with pytest.raises(PathEscapesRootError) as exc_info:
-            resolve_paths(config, root)
-
-        error = exc_info.value
-        assert error.code == "FC-3009"
-        assert error.context.details == {
-            "path": str((external / "output").resolve()),
-            "root": str(root.resolve()),
-        }
 
     @pytest.mark.parametrize(
         ("field", "external_name", "link_name", "environment"),
@@ -272,8 +217,8 @@ class TestResolvePaths:
 
     @pytest.mark.parametrize(
         ("name", "is_directory"),
-        [("analysis", True), ("tmdb.toml", False)],
-        ids=["analysis", "tmdb"],
+        [("analysis", True), ("source-indexes", True), ("tmdb.toml", False)],
+        ids=["analysis", "source-indexes", "tmdb"],
     )
     def test_resolve_paths_rejects_shared_cache_symlink_escape(
         self, tmp_path: Path, name: str, is_directory: bool
@@ -351,19 +296,7 @@ class TestResolvePaths:
         if absent_generated:
             assert not (root / "generated").exists()
 
-    def test_resolve_contained_path_expands_environment_variables(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        monkeypatch.setenv("CONTAINED_OUTPUT", "generated/custom")
-
-        assert (
-            resolve_contained_path("$CONTAINED_OUTPUT", tmp_path)
-            == (tmp_path / "generated" / "custom").resolve()
-        )
-
-    @pytest.mark.parametrize("field_name", ["input_dir", "generated_dir", "config_dir"])
+    @pytest.mark.parametrize("field_name", ["input_dir", "generated_dir"])
     def test_resolve_paths_rejects_invalid_environment_path_value(
         self,
         tmp_path: Path,
@@ -464,37 +397,16 @@ class TestDiscoverInputs:
         self, tmp_path: Path, names: list[str], expected: list[str]
     ) -> None:
         _create_video_files(tmp_path, *names)
-        result = discover_inputs(tmp_path, ["*.mkv"])
+        result = discover_inputs(tmp_path)
         assert [path.name for path in result] == expected
 
-    @pytest.mark.parametrize(
-        ("names", "pattern", "expected"),
-        [
-            (["a.mkv", "A.mkv"], "*.mkv", ["A.mkv", "a.mkv"]),
-            (
-                ["z/same.mkv", "a/same.mkv", "A/same.mkv"],
-                "**/*.mkv",
-                ["A/same.mkv", "a/same.mkv", "z/same.mkv"],
-            ),
-        ],
-        ids=["exact-name", "recursive-relative-path"],
-    )
     def test_discover_inputs_breaks_casefold_ties(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        names: list[str],
-        pattern: str,
-        expected: list[str],
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        candidates = [tmp_path / name for name in names]
-        if pattern == "**/*.mkv":
-            monkeypatch.setattr(Path, "rglob", lambda _path, _pattern: iter(candidates))
-        else:
-            monkeypatch.setattr(Path, "iterdir", lambda _path: iter(candidates))
+        candidates = [tmp_path / "a.mkv", tmp_path / "A.mkv"]
+        monkeypatch.setattr(Path, "iterdir", lambda _path: iter(candidates))
         monkeypatch.setattr(Path, "is_file", lambda path: path in candidates)
-        result = discover_inputs(tmp_path, [pattern])
-        assert [path.relative_to(tmp_path).as_posix() for path in result] == expected
+        assert [path.name for path in discover_inputs(tmp_path)] == ["A.mkv", "a.mkv"]
 
     def test_discover_inputs_empty_raises_no_videos_found_error_preserves_patterns(
         self, tmp_path: Path
@@ -525,90 +437,63 @@ class TestDiscoverInputs:
 
 
 class TestPreparePreflight:
-    """Tests for prepare_preflight function."""
+    """Tests for acquire_run_config function."""
 
-    def test_prepare_preflight_success(self, tmp_path: Path) -> None:
-        """Given valid config dir with video files → returns PreflightResult."""
+    def test_acquire_run_config_success(self, tmp_path: Path) -> None:
+        """Given valid config dir with video files → returns AcquiredRunConfig."""
         _create_config(tmp_path)
         input_dir = tmp_path / "comparison_videos"
         _create_video_files(input_dir, "source.mkv", "encode.mp4")
 
-        result = prepare_preflight(root=tmp_path)
+        result = acquire_run_config(root=tmp_path)
 
-        assert isinstance(result, PreflightResult)
+        assert isinstance(result, AcquiredRunConfig)
         assert result.config is not None
-        assert result.workspace.root == tmp_path.resolve()
-        assert result.workspace.input_dir == input_dir.resolve()
+        assert resolve_run_workspace(result).root == tmp_path.resolve()
+        assert resolve_run_workspace(result).input_dir == input_dir.resolve()
 
-    @pytest.mark.parametrize(
-        ("has_config", "has_input_dir", "error_type"),
-        [
-            (False, False, ConfigNotFoundError),
-            (True, False, DirectoryNotFoundError),
-            (True, True, NoVideosFoundError),
-        ],
-        ids=["missing-config", "missing-input", "empty-input"],
-    )
-    def test_prepare_preflight_missing_inputs(
-        self,
-        tmp_path: Path,
-        has_config: bool,
-        has_input_dir: bool,
-        error_type: type[ConfigNotFoundError]
-        | type[DirectoryNotFoundError]
-        | type[NoVideosFoundError],
-    ) -> None:
-        if has_config:
-            _create_config(tmp_path)
-        input_dir = tmp_path / "comparison_videos"
-        if has_input_dir:
-            input_dir.mkdir(parents=True)
-        with pytest.raises(error_type) as exc_info:
-            prepare_preflight(root=tmp_path)
-        if has_input_dir:
-            error = exc_info.value
-            assert isinstance(error, NoVideosFoundError)
-            assert error.path == input_dir.resolve()
-            assert "*.mkv" in error.patterns
+    def test_acquire_missing_config(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigNotFoundError):
+            acquire_run_config(root=tmp_path)
 
-    def test_prepare_preflight_with_explicit_config_path(self, tmp_path: Path) -> None:
+    def test_acquire_run_config_with_explicit_config_path(self, tmp_path: Path) -> None:
         """Given explicit config_path → loads that config file."""
         config_file = _create_config(tmp_path)
         input_dir = tmp_path / "comparison_videos"
         _create_video_files(input_dir, "test.mkv")
 
-        result = prepare_preflight(config_path=config_file)
+        result = acquire_run_config(root=tmp_path, config_path=config_file)
 
-        assert result.workspace.config_file == config_file.resolve()
+        assert result.config_path == config_file.resolve()
 
-    def test_prepare_preflight_overrides_input_dir_before_validation(self, tmp_path: Path) -> None:
+    def test_acquire_run_config_overrides_input_dir_before_validation(self, tmp_path: Path) -> None:
         """Overrides input_dir before validating directory existence."""
         _create_config(tmp_path)
         override_dir = tmp_path / "override_videos"
         _create_video_files(override_dir, "override.mkv")
 
-        result = prepare_preflight(
+        result = acquire_run_config(
             root=tmp_path,
-            overrides={"paths": {"input_dir": "override_videos"}},
+            overrides=CLIConfigOverrides(input_dir=Path("override_videos")),
         )
 
-        assert result.workspace.input_dir == override_dir.resolve()
+        assert resolve_run_workspace(result).input_dir == override_dir.resolve()
 
-    def test_prepare_preflight_allows_external_input_override(self, tmp_path: Path) -> None:
+    def test_acquire_run_config_allows_external_input_override(self, tmp_path: Path) -> None:
         root = tmp_path / "workspace"
         _create_config(root)
         external_input = tmp_path / "media"
         _create_video_files(external_input, "external.mkv")
 
-        result = prepare_preflight(
+        result = acquire_run_config(
             root=root,
-            overrides={"paths": {"input_dir": str(external_input)}},
+            overrides=CLIConfigOverrides(input_dir=external_input),
         )
 
-        assert result.workspace.input_dir == external_input.resolve()
-        assert result.workspace.generated_dir.is_relative_to(root.resolve())
+        assert resolve_run_workspace(result).input_dir == external_input.resolve()
+        assert resolve_run_workspace(result).generated_dir.is_relative_to(root.resolve())
 
-    def test_prepare_preflight_allows_external_generated_root(self, tmp_path: Path) -> None:
+    def test_acquire_run_config_allows_external_generated_root(self, tmp_path: Path) -> None:
         root = tmp_path / "workspace"
         external_generated = tmp_path / "external-generated"
         _create_config(
@@ -620,23 +505,23 @@ class TestPreparePreflight:
         )
         _create_video_files(root / "comparison_videos", "external.mkv")
 
-        result = prepare_preflight(root=root)
+        result = acquire_run_config(root=root)
 
-        assert result.workspace.generated_root == external_generated.resolve()
+        assert resolve_run_workspace(result).generated_root == external_generated.resolve()
         assert not (root / "generated").exists()
 
-    def test_prepare_preflight_allows_symlinked_external_input(self, tmp_path: Path) -> None:
+    def test_acquire_run_config_allows_symlinked_external_input(self, tmp_path: Path) -> None:
         root = tmp_path / "workspace"
         _create_config(root, MINIMAL_CONFIG.replace('"comparison_videos"', '"linked-media"'))
         external_input = tmp_path / "media"
         _create_video_files(external_input, "external.mkv")
         (root / "linked-media").symlink_to(external_input, target_is_directory=True)
 
-        result = prepare_preflight(root=root)
+        result = acquire_run_config(root=root)
 
-        assert result.workspace.input_dir == external_input.resolve()
+        assert resolve_run_workspace(result).input_dir == external_input.resolve()
 
-    def test_prepare_preflight_rejects_external_config_before_exists_or_load(
+    def test_acquire_run_config_rejects_external_config_before_exists_or_load(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -648,11 +533,37 @@ class TestPreparePreflight:
         def _unexpected_load(*_args: object, **_kwargs: object) -> ConfigSchema:
             raise AssertionError("load_config must not run for an external config path")
 
-        monkeypatch.setattr("frame_compare.orchestration.preflight.load_config", _unexpected_load)
-
         with pytest.raises(PathEscapesRootError) as exc_info:
-            prepare_preflight(root=root, config_path=external_config)
+            acquire_run_config(
+                root=root, config_path=external_config, load_config_fn=_unexpected_load
+            )
 
         assert exc_info.value.code == "FC-3009"
         assert exc_info.value.context.details is not None
         assert exc_info.value.context.details["path"] == str(external_config.resolve())
+
+
+def test_workspace_rechecks_containment_after_acquisition(tmp_path: Path) -> None:
+    _create_config(tmp_path)
+    inputs = acquire_run_config(root=tmp_path)
+    cache_parent = tmp_path / "generated/cache"
+    cache_parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (cache_parent / "analysis").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(PathEscapesRootError):
+        resolve_run_workspace(inputs)
+
+
+def test_workspace_does_not_expand_an_acquired_config_path_again(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_dir = tmp_path / "$LITERAL"
+    config_dir.mkdir()
+    config_file = config_dir / "selected.toml"
+    config_file.write_text("[paths]\ninput_dir = 'incoming'\n")
+    monkeypatch.delenv("LITERAL", raising=False)
+    inputs = acquire_run_config(root=tmp_path, config_path=config_file)
+    monkeypatch.setenv("LITERAL", "../../outside")
+    assert resolve_run_workspace(inputs).input_dir == (tmp_path / "incoming").resolve()

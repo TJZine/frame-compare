@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
-from enum import Enum
-from typing import cast
+from math import isfinite
 
 from frame_compare.vs.types import HDRMetadata
 
@@ -13,6 +13,24 @@ _RANGE_FULL = 1
 _COLOR_RANGE_FULL = 0
 _COLOR_RANGE_LIMITED = 1
 _UNSPECIFIED_COLOR_PROP = 2
+_MASTERING_LUMINANCE = re.compile(r"L\((\d+(?:\.\d+)?|\.\d+),(\d+(?:\.\d+)?|\.\d+)\)")
+
+
+def parse_mastering_display_luminance(value: str | None) -> tuple[float | None, float | None]:
+    """Read min and max nits from a recognized mastering display string.
+
+    Unrecognized strings have no luminance. Integral tokens use scaled units.
+    """
+    if value is None or (match := _MASTERING_LUMINANCE.search(value)) is None:
+        return None, None
+    maximum_token, minimum_token = match.groups()
+    if "." in maximum_token or "." in minimum_token:
+        maximum = float(maximum_token)
+        minimum = float(minimum_token)
+    else:
+        maximum = int(maximum_token) / 10000
+        minimum = int(minimum_token) / 10000
+    return minimum, maximum
 
 
 def get_optional_int_prop(props: Mapping[str, object], key: str) -> int | None:
@@ -20,18 +38,10 @@ def get_optional_int_prop(props: Mapping[str, object], key: str) -> int | None:
     val = props.get(key)
     if val is None:
         return None
-    if isinstance(val, Enum):
-        val = cast(object, val.value)
-    if isinstance(val, (int, float)):
-        try:
-            return int(val)
-        except (ValueError, OverflowError):
-            return None
-    if isinstance(val, (bytes, str)):
-        try:
-            return int(val)
-        except ValueError:
-            return None
+    if isinstance(val, int) and not isinstance(val, bool):
+        return int(val)
+    if isinstance(val, float):
+        return int(val) if isfinite(val) and val.is_integer() else None
     return None
 
 
@@ -159,20 +169,6 @@ def detect_hdr(
         True,
         metadata,
     )
-
-
-def hdr_signal_is_unspecified(frame_props: Mapping[str, object]) -> bool:
-    """Return whether probing can affect HDR classification or complete HDR metadata."""
-    transfer = _specified_color_signal(frame_props, "_Transfer")
-    primaries = _specified_color_signal(frame_props, "_Primaries")
-
-    if transfer is None:
-        return primaries is None or primaries == 9
-    if primaries is None:
-        return transfer in {16, 18}
-
-    is_hdr = transfer in {16, 18} and primaries == 9
-    return is_hdr and _specified_color_signal(frame_props, "_Matrix") is None
 
 
 def _specified_color_signal(frame_props: Mapping[str, object], key: str) -> int | None:

@@ -10,23 +10,37 @@
       <div class="fc-hero__copy">
         <p class="fc-hero__kicker">Documentation</p>
         <h1 id="fc-hero-title" class="fc-hero__title">Frame Compare</h1>
-        <p class="fc-hero__lead">{{ config.site_description }}</p>
+        <p class="fc-hero__lead">{{ page.meta.description }}</p>
         <div class="fc-hero__actions">
-          <a class="fc-button fc-button--primary" href="{{ 'getting-started/' | url }}">Install</a>
-          <a class="fc-button fc-button--ghost" href="{{ 'getting-started/first-comparison/' | url }}">Your first comparison</a>
+          <a class="fc-button fc-button--primary" href="{{ 'showcase/report.html' | url }}">
+            Try demo
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 12h16m-7-7 7 7-7 7"/>
+            </svg>
+          </a>
+          <a class="fc-button fc-button--ghost" href="{{ 'getting-started/' | url }}">Install</a>
+          <a class="fc-button fc-button--play" href="#watch-demo">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M6 4a1 1 0 0 1 1.5-.86l13 8a1 1 0 0 1 0 1.72l-13 8A1 1 0 0 1 6 20Z"/>
+            </svg>
+            Watch demo
+          </a>
         </div>
       </div>
       <figure class="fc-compare" data-fc-compare>
         <div class="fc-compare__stage">
           <img class="fc-compare__img" src="{{ 'images/home-frame-pq10.webp' | url }}" alt="EBU DVB PQ10 reference at frame 1000: boats in a harbour at sunset." width="1600" height="900">
-          <img class="fc-compare__img fc-compare__img--top" src="{{ 'images/home-frame-hlg10.webp' | url }}" alt="EBU DVB HLG10 comparison at frame 1000." width="1600" height="900">
+          <img class="fc-compare__img fc-compare__img--top" src="{{ 'images/home-frame-hlg10.webp' | url }}" alt="EBU DVB HLG10 comparison at frame 1000. A sailboat to the right of the sun appears only in this shot." width="1600" height="900">
           <div class="fc-compare__rule" aria-hidden="true"><span class="fc-compare__knob"></span></div>
-          <span class="fc-compare__label fc-compare__label--ref"><span class="fc-compare__source">EBU DVB </span>PQ10 · Reference</span>
-          <span class="fc-compare__label fc-compare__label--cmp"><span class="fc-compare__source">EBU DVB </span>HLG10 · Comparison</span>
+          <span class="fc-compare__label fc-compare__label--ref">PQ10 · Reference</span>
+          <span class="fc-compare__label fc-compare__label--cmp">HLG10 · Comparison</span>
           <span class="fc-compare__frame">Frame 1000</span>
-          <input class="fc-compare__range" type="range" min="0" max="100" step="1" value="50" aria-label="Divider position. Left of the divider shows the PQ10 reference; right shows the HLG10 comparison.">
+          <input class="fc-compare__range" type="range" min="0" max="100" step="1" value="50" aria-label="Divider position. PQ10 reference on the left, HLG10 comparison on the right." aria-describedby="fc-compare-hint">
         </div>
-        <figcaption class="fc-compare__credit">Footage: EBU/DVB HEVC test content © EBU, shot by Frans de Jong (EBU), PQ10 conversion by Andrew Cotton (BBC), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</figcaption>
+        <figcaption>
+          <p class="fc-compare__hint" id="fc-compare-hint"><strong>Drag the divider</strong> across the sailboat to the right of the sun. With audio alignment off, frame 1000 shows two different moments.</p>
+          <p class="fc-compare__credit"><a href="https://dvb.org/specifications/verification-validation/hevc-test-content/">EBU/DVB HEVC test footage</a> © EBU, shot by Frans de Jong (EBU), PQ10 conversion by Andrew Cotton (BBC), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>
+        </figcaption>
       </figure>
     </div>
   </section>

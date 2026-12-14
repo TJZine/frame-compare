@@ -50,8 +50,6 @@ class WorkspacePaths:
         generated_dir: Generated files directory for the current run
         analysis_cache_dir: Workspace-level shared analysis cache directory
         alignment_cache_dir: Workspace-level shared alignment cache directory
-        config_dir: Config and presets directory
-        config_file: Path to config.toml (or None if using defaults)
     """
 
     root: Path
@@ -60,8 +58,6 @@ class WorkspacePaths:
     run_dir: Path | None
     screenshots_dir: Path
     generated_dir: Path
-    config_dir: Path
-    config_file: Path | None
     analysis_cache_dir: Path | None = None
     alignment_cache_dir: Path | None = None
 
@@ -83,6 +79,11 @@ class WorkspacePaths:
     def shared_tmdb_cache_path(self) -> Path:
         """Workspace-level shared TMDB response cache file."""
         return self.generated_root / "cache" / "tmdb.toml"
+
+    @property
+    def shared_source_index_cache_dir(self) -> Path:
+        """Workspace-level decoder indexes shared across runs."""
+        return self.generated_root / "cache" / "source-indexes"
 
     @property
     def alignment_diagnostics_dir(self) -> Path | None:
@@ -120,6 +121,7 @@ class WorkspacePaths:
             resolved_run_dir / "generated",
             self.shared_analysis_cache_dir,
             self.shared_alignment_cache_dir,
+            self.shared_source_index_cache_dir,
             self.shared_tmdb_cache_path,
             self.generated_root / "clip_probe.toml",
             resolved_run_dir / "alignment_diagnostics",
@@ -140,7 +142,7 @@ class WorkspacePaths:
 
 @dataclass(frozen=True, slots=True)
 class AlignmentClipIdentity:
-    """Layer-neutral stat identity for performance-first cache validation.
+    """Resolved path and stat facts frozen at preparation.
 
     Media contents are intentionally not hashed, so a same-path, same-size,
     same-mtime replacement retains identity.
@@ -172,7 +174,6 @@ class AlignmentClipRequest:
     active_rect_height: int | None = None
     preserved_frame_props: PreservedFrameProps = field(default_factory=dict[str, str | int | float])
     presentation_name: str | None = None
-    compact_name: str | None = None
     short_name: str | None = None
 
     def __post_init__(self) -> None:
@@ -200,17 +201,12 @@ class AlignmentClipRequest:
                     "active rectangle fields must describe a positive source rectangle"
                 )
 
-    def identity_is_current(self) -> bool:
-        """Check prepared path/size/mtime without refreshing the frozen identity."""
-        try:
-            stat = self.path.stat()
-            return (
-                self.path.resolve() == self.identity.path.resolve()
-                and stat.st_size == self.identity.size_bytes
-                and stat.st_mtime_ns == self.identity.mtime_ns
-            )
-        except OSError:
-            return False
+    @property
+    def base_frames(self) -> range:
+        """Source frame coordinates after applying the requested base trim."""
+        end = self.trim_end_frame_inclusive
+        stop = self.source_frame_count if end is None else min(end + 1, self.source_frame_count)
+        return range(self.trim_start_frames, stop)
 
     @property
     def timeline_scale(self) -> Fraction:
@@ -248,6 +244,7 @@ class AlignmentRequest:
     generated_dir: Path
     shared_alignment_cache_dir: Path
     settings: AlignmentCacheSettings
+    workspace_root: Path | None = None
     presentation_content: str | None = None
     alignment_diagnostics_dir: Path | None = None
     alignment_diagnostics_root: Path | None = None

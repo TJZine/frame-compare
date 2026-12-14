@@ -1,7 +1,7 @@
 ---
 template: home.html
 title: Documentation
-description: Frame Compare picks frames from two or more videos, aligns them by audio when needed, renders matching screenshots, and writes an offline report.
+description: Compare two or more videos frame by frame. Generate matching screenshots and an interactive offline report from the command line.
 hide:
   - navigation
   - toc
@@ -9,6 +9,62 @@ hide:
 ---
 
 <div class="fc-home" markdown>
+
+<section class="fc-demo" id="watch-demo" aria-labelledby="demo-title" markdown>
+
+<div class="fc-demo__heading" markdown>
+
+<p class="fc-demo__eyebrow">Video demo · 0:50 · Silent</p>
+
+## From terminal to report { #demo-title }
+
+</div>
+
+<video class="fc-demo__video" aria-labelledby="demo-title" controls playsinline preload="none" width="1920" height="1080" poster="showcase/poster.webp" src="showcase/trailer.mp4"></video>
+
+<div class="fc-demo__links" markdown>
+
+<details class="fc-disclosure" markdown>
+<summary>Video transcript</summary>
+
+- **0:00** “Two HDR sources. Frame 1000.” A divider splits the sunset over the
+  harbour between the PQ10 and HLG10 sources.
+- **0:05** The Frame Compare logo appears. The terminal shows
+  `frame-compare run --skip-metadata --no-upload`.
+- **0:10** “Pick a number or sample bright and dark scenes.” A filmstrip
+  scrolls to the requested frame 1000.
+- **0:16** The offline report opens. The slider moves across the boats,
+  revealing one source against the other.
+- **0:23** “Spot the sailboat.” Grid places the screenshots side by side.
+  A sailboat to the right of the sun is visible only in the HLG10 shot.
+- **0:27** The lens magnifies the hull of the sailboat.
+- **0:32** The Clips tab in the Inspector lists each source's HDR signal.
+- **0:37** The reviewer bookmarks a frame and saves a note in the browser.
+  “Check the highlights around the sailboat.”
+- **0:43** The video closes with the Frame Compare documentation address
+  (`tjzine.github.io/frame-compare/`) and footage credits.
+
+[Footage](https://dvb.org/specifications/verification-validation/hevc-test-content/)
+© EBU, shot by Frans de Jong (EBU), PQ10 conversion by Andrew Cotton
+(BBC), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The video uses tonemapped, cropped and edited footage.
+
+</details>
+
+[Open MP4](showcase/trailer.mp4)
+
+</div>
+
+<div class="fc-demo__copy" markdown>
+
+Open the [six-frame demo report](showcase/report.html) to magnify the sailboat,
+check each clip’s HDR signal, or bookmark a frame.
+
+[Run your first comparison](getting-started/first-comparison.md)
+
+</div>
+
+</section>
 
 ## Report views
 
@@ -135,8 +191,7 @@ the media libraries.
 
 - [Windows portable](getting-started/windows-portable.md)
 
-    Complete runtime, VSView alignment panel, installer, and signed code-only
-    updates. Use this on Windows 10 or 11.
+    Complete runtime, VSView alignment panel, and a ZIP installer. Use this on Windows 10 or 11.
 
 - [Docker](getting-started/docker.md)
 
@@ -152,10 +207,15 @@ the media libraries.
 
 ## Your first comparison
 
-Run these commands in order. The dry run shows the sources, the reference, and the
-frames you asked for, without opening the videos.
+Before running the wizard, put at least two supported videos in the input folder
+you’ll select. These examples use the default folder, `comparison_videos/`.
+Check the sources, reference, and requested frames in the dry run before
+running the final command.
 
 === "Windows portable"
+
+    Use `comparison_videos/` inside the active portable bundle. Open a new
+    PowerShell window after installation.
 
     ```powershell
     frame-compare wizard           # set the input folder, reference, and frames
@@ -166,10 +226,18 @@ frames you asked for, without opening the videos.
 
 === "Docker"
 
+    From the root of the cloned repository, prepare the host folders.
+
     ```bash
     export FRAME_COMPARE_HOST_UID="$(id -u)"
     export FRAME_COMPARE_HOST_GID="$(id -g)"
     mkdir -p config comparison_videos generated
+    ```
+
+    Copy the videos into `comparison_videos/` on the host. Run these commands
+    in the same terminal.
+
+    ```bash
     docker compose build frame-compare-run
     docker compose run --rm frame-compare-wizard
     docker compose run --rm frame-compare-run doctor
@@ -178,6 +246,9 @@ frames you asked for, without opening the videos.
     ```
 
 === "Native with uv"
+
+    Use `comparison_videos/` in the cloned repository. Run these commands
+    from the repository root.
 
     ```bash
     uv run --no-sync frame-compare wizard

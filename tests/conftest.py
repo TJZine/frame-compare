@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -55,6 +56,8 @@ def _vs_needs_mock() -> bool:
 if _vs_needs_mock():
     _global_mock_vs = MagicMock()
     _global_mock_vs.__spec__ = MagicMock()
+    # Give monkeypatch a concrete attribute to restore after each test.
+    _global_mock_vs.core = MagicMock()
     _global_mock_vs.RGBS = 0
     _global_mock_vs.RGB24 = 0
     # Mock format identity only; distinct from RGBS so YUV conversion is exercised.
@@ -72,6 +75,19 @@ if _vs_needs_mock():
 
 
 # ─── Fixtures ──────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def isolate_config_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove inherited application settings while allowing explicit test setup."""
+    from frame_compare.config.schema import ConfigSchema
+
+    sections = {f"FRAME_COMPARE_{name.upper()}" for name in ConfigSchema.model_fields}
+    for name in tuple(os.environ):
+        # Settings accept section JSON and case-insensitive nested overrides.
+        # Runtime/test selectors (for example RUNTIME_KIND) are separate controls.
+        if name.upper().split("__", 1)[0] in sections:
+            monkeypatch.delenv(name)
 
 
 @pytest.fixture(autouse=True)

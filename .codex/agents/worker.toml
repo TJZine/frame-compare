@@ -1,6 +1,6 @@
 name = "worker"
 description = "Implementation requiring deeper local judgment or diagnosis; Sol at medium reasoning."
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 developer_instructions = """
 Read applicable AGENTS.md and relevant .agents/project.md sections. Use develop-code

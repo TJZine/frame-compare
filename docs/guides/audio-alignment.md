@@ -44,6 +44,14 @@ Each line starts with `Comparison N - `. A `+0f` result is a real zero offset, n
 missing one. `--verbose` adds the evidence counts and `--quiet` keeps only actionable
 warnings.
 
+A source with no audio track can still be aligned manually. Its missing track
+does not prevent other comparisons from using their own accepted offsets.
+
+After accepting an offset, Frame Compare uses the shared aligned range. If no
+selected frames remain or the requested generated counts no longer fit, the
+run stops before rendering. Choose frames in the overlap or reduce the counts.
+The panel also rejects offsets that leave no common frames across all sources.
+
 Frame Compare decodes the whole audio and compares it in chunks, then checks the exact
 offset with a sample of decoded frames. It requires video confirmation and a passed
 audio authority recount before applying an automatic offset. It also requires resolved
@@ -53,6 +61,40 @@ Video confirmation alone does not authorize application or writing the candidate
 the computed-offset cache.
 The exact thresholds live in the
 [contract](../current-cli-contract.md#config-only-audio-alignment-surface).
+
+## Read a four-frame offset { #video-alignment }
+
+Suppose two sources start without trims. The same sound occurs at frame 12 in
+the reference and frame 8 in the comparison. The candidate offset is
+`12 − 8 = +4` frames. These waveforms are illustrative.
+
+<div class="fc-lesson" markdown>
+
+<video class="fc-demo__video" aria-label="Read a four-frame offset" controls playsinline preload="none" width="1920" height="1080" poster="../../showcase/alignment.webp" src="../showcase/alignment.mp4"></video>
+
+<div class="fc-demo__links" markdown>
+
+<details class="fc-disclosure" markdown>
+<summary>Video transcript</summary>
+
+- **0:00** The same sound lands four frames later in the reference.
+- **0:05** Video confirms the candidate, but the audio recount fails.
+  `NOT APPLIED` leaves the trims unchanged. Review the match in VSView.
+- **0:10** In a second example, all checks pass. The run applies `+4f`,
+  skipping four reference frames so the two events line up.
+- **0:17** With two untrimmed sources, `−4f` skips four comparison frames.
+  A confirmed `+0f` means the frames already line up.
+
+</details>
+
+Silent · [0:22 MP4](../showcase/alignment.mp4)
+
+</div>
+
+</div>
+
+For more than two sources, Frame Compare finds the overlap across the whole set.
+See [VSView alignment review](vsview-review.md) to confirm matching frames by eye.
 
 ## Choose the audio streams
 

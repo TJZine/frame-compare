@@ -95,7 +95,9 @@ class AudioAlignmentError(ProcessingError):
         role: str | None = None,
         reference_sample_count: int | None = None,
         comparison_sample_count: int | None = None,
+        hint: str = "Ensure audio tracks exist and are similar",
     ) -> None:
+        self.reason = reason
         self.category = category
         self.stage = stage
         self.role = role
@@ -106,20 +108,9 @@ class AudioAlignmentError(ProcessingError):
                 code="FC-4005",
                 name="AUDIO_ALIGNMENT_ERROR",
                 message=f"Audio alignment failed: {reason}",
-                hint="Ensure audio tracks exist and are similar",
+                hint=hint,
                 details={"reason": reason},
             )
-        )
-
-
-class AlignmentSourceIdentityError(AudioAlignmentError):
-    """Fatal invalidation of the prepared source set; a fresh run is required."""
-
-    def __init__(self) -> None:
-        super().__init__(
-            "Alignment sources changed since preparation. Start a fresh run.",
-            category="source_identity_changed",
-            stage="acceptance",
         )
 
 
@@ -129,6 +120,10 @@ class AudioAlignmentCancellationError(AudioAlignmentError):
 
 class AudioAlignmentCleanupError(AudioAlignmentError):
     """Fatal failure to release an alignment child, reader, pipe, or handle."""
+
+
+class AlignmentApplicationError(AudioAlignmentError):
+    """Accepted offsets cannot be applied to the requested selection."""
 
 
 def raise_if_alignment_cancelled(cancellation: Event | None) -> None:

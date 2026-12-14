@@ -37,15 +37,12 @@ def test_load_ignores_legacy_single_cache_filename(tmp_path: Path) -> None:
 def test_delete_metrics_cache_entry_deletes_only_matching_fingerprint(tmp_path: Path) -> None:
     matching = cache_file(tmp_path, "fp")
     matching.write_text("{}", encoding="utf-8")
-    matching_sidecar = matching.with_suffix(".meta.json")
-    matching_sidecar.write_text("{}", encoding="utf-8")
     other = cache_file(tmp_path, "other")
     other.write_text("{}", encoding="utf-8")
 
     delete_metrics_cache_entry(tmp_path, "fp")
 
     assert not matching.exists()
-    assert not matching_sidecar.exists()
     assert other.exists()
 
 
@@ -53,13 +50,13 @@ def test_save_creates_directory(tmp_path: Path) -> None:
     """Non-existent dir → created."""
     sub_dir = tmp_path / "new_dir"
     metadata = metrics_metadata(
-        frame_count=0,
+        frame_count=1,
         fps=Fraction(24, 1),
         config_fingerprint="fp",
         clips=[],
         config=AnalysisConfig(),
     )
-    metrics = FrameMetrics(luminance=[], motion=[], metadata=metadata)
+    metrics = FrameMetrics(luminance=[0.0], motion=[0.0], metadata=metadata)
     save_metrics_cache(metrics, sub_dir)
     assert sub_dir.exists()
     assert (sub_dir / "analysis__fp.compframes").exists()
