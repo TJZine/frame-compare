@@ -266,6 +266,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "start_frame": metric_range.start,
                 "end_frame_exclusive": metric_range.end_exclusive,
             },
+            "frame_filter": config.analysis.frame_filter.value,
             "selection_counts": {
                 "dark": config.analysis.dark_frame_count,
                 "bright": config.analysis.bright_frame_count,
@@ -703,6 +704,7 @@ def _compare_modes(
             for category, (quality_frames, performance_frames) in categories.items()
         },
         "timing_comparison": _timing_comparison(quality, performance),
+        "quality_category_pool_basis": "raw-unfiltered-luminance-and-motion",
         "quality_category_pool_retention": _quality_category_pool_retention(
             quality_metrics=quality_metrics,
             performance_selection=performance_selection,
@@ -772,11 +774,13 @@ def _sampled_metric_fidelity(
     sampled = tuple(performance_metrics.sampled_source_frames or ())
     quality_luminance = [quality_metrics.luminance[frame - quality_start] for frame in sampled]
     quality_motion = [quality_metrics.motion[frame - quality_start] for frame in sampled]
+    quality_detail = [quality_metrics.detail[frame - quality_start] for frame in sampled]
     return {
         "scope": "performance-sampled-source-frames-only",
         "sample_count": len(sampled),
         "luminance": _series_difference(quality_luminance, performance_metrics.luminance),
         "motion": _series_difference(quality_motion, performance_metrics.motion),
+        "detail": _series_difference(quality_detail, performance_metrics.detail),
     }
 
 

@@ -15,6 +15,7 @@ from frame_compare.config.presets import (
     load_preset,
     save_preset,
 )
+from frame_compare.config.schema_enums import FrameFilter
 
 
 def test_list_presets_empty_dir(tmp_path: Path) -> None:
@@ -134,6 +135,7 @@ def test_save_preset_roundtrip(tmp_path: Path) -> None:
 
     original_config = get_default_config()
     original_config.sources.label_mode = "filename"
+    original_config.analysis.frame_filter = FrameFilter.STRICT
     original_config.slowpics.title = "Preset Title"
     original_config.slowpics.title_suffix = "[Preset]"
     original_config.slowpics.tmdb_id = 42
@@ -151,6 +153,9 @@ def test_save_preset_roundtrip(tmp_path: Path) -> None:
     color_data = loaded_data["color"]
     assert isinstance(color_data, dict)
     assert color_data["tonemap_speed"] == "quality"
+    analysis_data = loaded_data["analysis"]
+    assert isinstance(analysis_data, dict)
+    assert analysis_data["frame_filter"] == "strict"
 
 
 def test_apply_preset_merges_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -166,6 +171,7 @@ def test_apply_preset_merges_values(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         """
         [analysis]
         random_frame_count = 50
+        frame_filter = "strict"
         """,
         encoding="utf-8",
     )
@@ -174,6 +180,7 @@ def test_apply_preset_merges_values(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     new_config = apply_preset(config, "custom")
 
     assert new_config.analysis.random_frame_count == 50
+    assert new_config.analysis.frame_filter is FrameFilter.STRICT
     assert new_config.paths.input_dir == "comparison_videos"  # Unchanged
 
 

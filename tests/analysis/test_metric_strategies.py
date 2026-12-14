@@ -19,7 +19,7 @@ from frame_compare.analysis.metric_strategies import (
     calculate_metric_strategy,
     calculate_quality_planestats_metrics,
 )
-from frame_compare.analysis.types import MetricActiveRect
+from frame_compare.analysis.types import MetricActiveRect, MetricFrameRange
 from frame_compare.config.schema import AnalysisConfig
 from frame_compare.config.schema_enums import AnalysisPerformanceMode
 from frame_compare.utils.cancellation import _RunInterrupt, cancellation_checkpoint
@@ -31,8 +31,10 @@ from frame_compare.vs.types import SourceInfo
 def planestats_clip(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Provide a graph boundary for injecting property, graph and read failures."""
     clip = MagicMock(num_frames=72, width=16, height=16)
+    clip.format = SimpleNamespace(bits_per_sample=10)
     clip.__getitem__.return_value = clip
     monkeypatch.setattr(metric_strategies, "luma_plane", lambda clip: clip)
+    monkeypatch.setattr(metric_strategies, "detail_score", lambda _frame, _bits: 128)
     monkeypatch.setitem(
         sys.modules, "vapoursynth", SimpleNamespace(core=SimpleNamespace(std=MagicMock()))
     )
@@ -85,6 +87,64 @@ def test_performance_metric_identity_is_distinct_and_stable() -> None:
     assert "sampled_burst_pairs_with_per_burst_source_lookbehind" in performance
     for metric in ("luminance", "motion"):
         assert parsed_performance[metric]["spatial"] == "active_rect_aware_full_resolution_luma"
+    assert parsed_performance["detail"] == json.loads(quality)["detail"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "decoded", "sampled", "lookbehind_luminance"),
+    [
+        (AnalysisPerformanceMode.QUALITY, [1, 2, 3, 4, 5, 6, 7, 8, 9], None, {2: 0.01}),
+        (AnalysisPerformanceMode.PERFORMANCE, [2, 3, 6, 7], (3, 7), {3: 0.02, 7: 0.06}),
+    ],
+)
+def test_detail_maps_to_the_cropped_samples_without_extra_frame_reads(
+    planestats_clip: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: AnalysisPerformanceMode,
+    decoded: list[int],
+    sampled: tuple[int, ...] | None,
+    lookbehind_luminance: dict[int, float],
+) -> None:
+    observed: list[int] = []
+
+    def slice_source(window: slice) -> MagicMock:
+        clip = MagicMock(width=16, height=16, num_frames=window.stop - window.start)
+        luma = MagicMock(num_frames=clip.num_frames, format=planestats_clip.format)
+        clip.std.CropAbs.return_value = luma
+
+        def read(n: int) -> SimpleNamespace:
+            frame = SimpleNamespace(
+                source_frame=window.start + n,
+                props={"PlaneStatsAverage": (window.start + n) / 100, "PlaneStatsDiff": 0.2},
+            )
+            observed.append(frame.source_frame)
+            return frame
+
+        luma.std.PlaneStats.return_value.get_frame.side_effect = read
+        return clip
+
+    def scorer(frame: SimpleNamespace, bits: int) -> int:
+        assert bits == 10
+        return frame.source_frame
+
+    monkeypatch.setattr(metric_strategies, "detail_score", scorer)
+    planestats_clip.__getitem__.side_effect = slice_source
+    source = cast(SourceInfo, SimpleNamespace(clip=planestats_clip))
+
+    result = calculate_metric_strategy(
+        source,
+        AnalysisConfig(performance_mode=mode),
+        reporter=None,
+        metric_active_rect=MetricActiveRect(2, 4, 12, 8),
+        metric_frame_range=MetricFrameRange(72, 2, 10),
+    )
+
+    assert observed == decoded
+    assert result.sampled_source_frames == sampled
+    assert result.lookbehind_luminance == lookbehind_luminance
+    assert result.detail == list(range(2, 10) if sampled is None else sampled)
+    assert result.luminance == [frame / 100 for frame in result.detail]
+    assert result.motion == [0.2] * len(result.detail)
 
 
 def test_candidate_strategy_is_not_a_public_analysis_mode() -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import replace
 from fractions import Fraction
 from typing import TYPE_CHECKING
@@ -103,6 +104,7 @@ def _build_metrics(
 ) -> FrameMetrics:
     if (
         len(result.luminance) != len(result.motion)
+        or len(result.luminance) != len(result.detail)
         or (
             result.sampled_source_frames is None
             and len(result.luminance) != metric_frame_range.frame_count
@@ -118,6 +120,7 @@ def _build_metrics(
     return FrameMetrics(
         luminance=result.luminance,
         motion=result.motion,
+        detail=result.detail,
         metadata=MetricsMetadata(
             frame_count=len(result.luminance),
             fps=_resolved_fps(source, request),
@@ -137,6 +140,7 @@ def _build_metrics(
             active_rect_algorithm_id=request.active_rect_algorithm_id,
         ),
         sampled_source_frames=result.sampled_source_frames,
+        lookbehind_luminance=result.lookbehind_luminance,
     )
 
 
@@ -273,34 +277,26 @@ def slice_frame_metrics(
         raise MetricsCalculationError("Requested metric slice is outside cached metric range")
     source_start = metrics.metadata.metric_source_start + start_index
     source_end = source_start + frame_count
-    if metrics.sampled_source_frames is None:
-        end_index = start_index + frame_count
-        return FrameMetrics(
-            luminance=metrics.luminance[start_index:end_index],
-            motion=metrics.motion[start_index:end_index],
-            metadata=replace(
-                metrics.metadata,
-                frame_count=frame_count,
-                metric_source_start=source_start,
-                metric_source_end_exclusive=source_end,
-            ),
-        )
-
-    source_frames = tuple(metrics.source_frames())
-    retained_indices = [
-        index
-        for index, source_frame in enumerate(source_frames)
-        if source_start <= source_frame < source_end
-    ]
-    sampled_source_frames = tuple(source_frames[index] for index in retained_indices)
+    lookbehind_luminance = {
+        frame: luminance
+        for frame, luminance in metrics.lookbehind_luminance.items()
+        if source_start <= frame < source_end
+    }
+    frames = metrics.source_frames()
+    lo = bisect_left(frames, source_start)
+    hi = bisect_left(frames, source_end)
+    if 0 < lo < hi and frames[lo - 1] == frames[lo] - 1:
+        lookbehind_luminance[frames[lo]] = metrics.luminance[lo - 1]
     return FrameMetrics(
-        luminance=[metrics.luminance[index] for index in retained_indices],
-        motion=[metrics.motion[index] for index in retained_indices],
+        luminance=metrics.luminance[lo:hi],
+        motion=metrics.motion[lo:hi],
+        detail=metrics.detail[lo:hi],
         metadata=replace(
             metrics.metadata,
-            frame_count=len(retained_indices),
+            frame_count=hi - lo,
             metric_source_start=source_start,
             metric_source_end_exclusive=source_end,
         ),
-        sampled_source_frames=sampled_source_frames,
+        sampled_source_frames=None if metrics.sampled_source_frames is None else frames[lo:hi],
+        lookbehind_luminance=lookbehind_luminance,
     )

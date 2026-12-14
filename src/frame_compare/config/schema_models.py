@@ -19,6 +19,7 @@ from pydantic import (
 
 from frame_compare.config.schema_enums import (
     AnalysisPerformanceMode,
+    FrameFilter,
     LogFormat,
     LogLevel,
     OverlayMode,
@@ -79,6 +80,7 @@ class AnalysisConfig(BaseModel):
     dark_frame_count: int = Field(default=0, ge=0)
     bright_frame_count: int = Field(default=0, ge=0)
     motion_frame_count: int = Field(default=0, ge=0)
+    frame_filter: FrameFilter = FrameFilter.BALANCED
     random_seed: int = 42
     performance_mode: AnalysisPerformanceMode = AnalysisPerformanceMode.QUALITY
     ignore_lead_seconds: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)

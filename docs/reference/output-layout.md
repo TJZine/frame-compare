@@ -49,7 +49,7 @@ for example `Inception (2010) - Reference`. The collision timestamp and
 
 | Path | Owner and purpose |
 | --- | --- |
-| `cache/analysis/` | Reusable luminance and motion metrics keyed by the effective metric request and runtime identity |
+| `cache/analysis/` | Reusable luminance, motion and detail metrics keyed by the effective metric request and runtime identity |
 | `cache/alignment/` | Reusable applied source offsets |
 | `cache/tmdb.toml` | Bounded reusable TMDB search and alternative-title responses; contains no API key or final match decision |
 | `clip_probe.toml` | Shared compatible source-probe evidence |

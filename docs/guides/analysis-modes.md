@@ -17,7 +17,7 @@ search for visually distinct frames.
 | Random frames | No | Broad, reproducible coverage without metric cost |
 | Dark frames | Yes | Shadow detail, black levels, and low-light compression behavior |
 | Bright frames | Yes | Highlights, clipping, grain, and tonemapping behavior |
-| Motion frames | Yes | High frame-to-frame change such as action, camera movement, flashes, or cuts; useful for locating potentially stressful scenes |
+| Motion frames | Yes | Action and camera movement, with a preference for sustained changes by default |
 
 Frame Compare interprets frame numbers in the selected reference source before
 alignment. It limits the final render plan to the overlap every aligned source can
@@ -35,6 +35,34 @@ If the preferred gap cannot satisfy a category, the selector relaxes it by one f
 at a time down to one-frame uniqueness.
 
 User frames remain exact and take precedence over every automatic category.
+
+## Filtering blank or low-detail frames
+
+By default, Frame Compare looks for dark scenes with visible shadows, bright
+scenes with highlight detail, and movement that persists across nearby frames.
+Choose a different policy in the `[analysis]` section of `config.toml` if you
+want to compare fades, flashes or other effects.
+
+| `frame_filter` | How it chooses Dark, Bright and Motion shots |
+| --- | --- |
+| `"balanced"` (default) | Skips nearly blank and low-detail pictures. Favors detail within each brightness range and discounts sudden brightness changes and isolated cuts. |
+| `"strict"` | Requires stronger contrast across the picture. This can skip subtle shadow detail or minimalist artwork. |
+| `"basic"` | Skips near-black and near-white fields. Keeps the original brightness and frame-difference rankings. |
+| `"off"` | Uses the original rankings, including blank frames and flashes. |
+
+The filter samples the active picture of the analysis source before screenshot
+overlays. It estimates detail from local brightness differences, so a small
+subject can be missed. It does not track objects or compare all sources.
+Exact user frames and seeded random picks bypass this filter and can still be
+blank. Runs with only those picks skip metric analysis.
+
+Frame Compare tries the next eligible candidate in the same time region first.
+If the whole window has too few candidates, reduce the counts or try a less
+restrictive filter. An ordinary run can continue with a warning when usable
+user or random picks remain. A metric-only run stops before rendering.
+
+Changing the filter reuses compatible measurements. The first metric run after
+upgrading from the older cache format needs to run without `--from-cache-only`.
 
 ## Quality versus performance analysis
 
@@ -67,6 +95,7 @@ Use a mixed frame plan so the report contains both broad coverage and targeted e
 ```toml
 [analysis]
 performance_mode = "quality"
+frame_filter = "balanced"
 random_frame_count = 8
 dark_frame_count = 2
 bright_frame_count = 2
@@ -125,7 +154,7 @@ configuration. The following changes can change the result:
 - source path, byte size, modification time, trims, or effective FPS;
 - selected reference or analysis source;
 - active-picture evidence or selection window;
-- performance mode or metric algorithm identity;
+- frame filter, performance mode or metric algorithm identity;
 - relevant managed media-runtime components;
 - alignment results that reduce the shared renderable overlap.
 
@@ -141,7 +170,7 @@ selection and alignment decisions afterward.
 Use `quality` when:
 
 - the comparison is final or publication-bound;
-- short flashes, cuts, or motion peaks matter;
+- short flashes, cuts, or motion peaks matter (choose `frame_filter = "off"` to include blank flashes);
 - runtime is acceptable or metrics can be reused;
 - you want the strongest automatic selection evidence.
 

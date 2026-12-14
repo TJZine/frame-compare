@@ -13,8 +13,18 @@ from frame_compare.analysis.types import (
     SelectionBreakdown,
 )
 from frame_compare.config.schema import AnalysisConfig
+from frame_compare.config.schema_enums import FrameFilter
 
 PREFERRED_GAP_SECONDS = Fraction(1, 2)
+_MIN_FRAME_DETAIL = {
+    FrameFilter.BASIC: 1,
+    FrameFilter.BALANCED: 18,
+    FrameFilter.STRICT: 40,
+}
+# Keep the luminance quantile as the boundary. Within it, a 50-point
+# contrast advantage can compensate for six 8-bit levels of brightness.
+_MAX_LUMINANCE_DETAIL_BONUS = 0.12
+_MOTION_SPIKE_PENALTY = 0.2
 
 
 def preferred_frame_gap(fps: Fraction) -> int:
@@ -69,53 +79,56 @@ def select_frames(
     effective_selection_fps = metrics.metadata.fps if selection_fps is None else selection_fps
     preferred_gap = preferred_frame_gap(effective_selection_fps)
 
-    selected_set: set[int] = set()
     user_frames = sorted({frame for frame in config.user_frames if 0 <= frame < total_frames})
-    selected_set.update(user_frames)
+    selected_set = set(user_frames)
+    prefer_detail = config.frame_filter in (FrameFilter.BALANCED, FrameFilter.STRICT)
+    frames = metrics.source_frames()
+    start = metrics.metadata.metric_source_start
+    eligible: Sequence[int] = range(len(frames))
+    if config.frame_filter != FrameFilter.OFF:
+        minimum = _MIN_FRAME_DETAIL[config.frame_filter]
+        eligible = [i for i, detail in enumerate(metrics.detail) if detail >= minimum]
 
-    metric_source_frames = [
-        source_frame - metrics.metadata.metric_source_start
-        for source_frame in metrics.source_frames()
-    ]
-    luminance_by_frame = (
-        list(zip(metric_source_frames, metrics.luminance, strict=True))
-        if config.dark_frame_count or config.bright_frame_count
-        else []
-    )
-    motion_by_frame = (
-        list(zip(metric_source_frames, metrics.motion, strict=True))
-        if config.motion_frame_count
-        else []
-    )
+    def select_luminance(count: int, quantile: float, *, bright: bool) -> list[int]:
+        if not count:
+            return []
+        # Stable sorts preserve source order on ties. Determine quantile membership
+        # by brightness alone, then prefer detail within the eligible pool.
+        ranked = sorted(eligible, key=metrics.luminance.__getitem__, reverse=bright)
+        boundary = int(len(ranked) * quantile)
+        size = max(1, len(ranked) - boundary if bright else boundary)
+        pool = [i for i in ranked[:size] if frames[i] - start not in selected_set]
+        if prefer_detail:
+            direction = -1 if bright else 1
+            pool.sort(
+                key=lambda i: (
+                    direction * metrics.luminance[i]
+                    - _MAX_LUMINANCE_DETAIL_BONUS * metrics.detail[i] / 255,
+                    i,
+                )
+            )
+        if len(pool) < count:
+            pool.extend(ranked[size:])
+        candidates = [frames[i] - start for i in pool]
+        return _select_stratified(candidates, count, selected_set, total_frames, preferred_gap)
 
-    dark = _select_dark_frames(
-        luminance_by_frame,
-        config.dark_frame_count,
-        selected_set,
-        total_frames=total_frames,
-        preferred_gap=preferred_gap,
-        dark_quantile=config.dark_quantile,
-    )
+    dark = select_luminance(config.dark_frame_count, config.dark_quantile, bright=False)
     selected_set.update(dark)
-
-    bright = _select_bright_frames(
-        luminance_by_frame,
-        config.bright_frame_count,
-        selected_set,
-        total_frames=total_frames,
-        preferred_gap=preferred_gap,
-        bright_quantile=config.bright_quantile,
-    )
+    bright = select_luminance(config.bright_frame_count, config.bright_quantile, bright=True)
     selected_set.update(bright)
 
-    motion_frames = _select_by_motion(
-        motion_by_frame,
-        config.motion_frame_count,
-        selected_set,
-        total_frames,
-        preferred_gap,
-    )
-    selected_set.update(motion_frames)
+    motion_frames: list[int] = []
+    if config.motion_frame_count and eligible:
+        scores = _sustained_motion_scores(metrics, frames) if prefer_detail else metrics.motion
+        ranked = sorted(eligible, key=scores.__getitem__, reverse=True)
+        motion_frames = _select_stratified(
+            [frames[i] - start for i in ranked],
+            config.motion_frame_count,
+            selected_set,
+            total_frames,
+            preferred_gap,
+        )
+        selected_set.update(motion_frames)
 
     random_frames = select_random_frames(
         total_frames,
@@ -142,50 +155,6 @@ def select_frames(
         motion=tuple(motion_frames),
         random=tuple(random_frames),
     )
-
-
-def _select_dark_frames(
-    luminance: Sequence[tuple[int, float]],
-    count: int,
-    exclude: set[int],
-    *,
-    total_frames: int,
-    preferred_gap: int,
-    dark_quantile: float,
-) -> list[int]:
-    if count <= 0:
-        return []
-    indexed = sorted(luminance, key=lambda item: (item[1], item[0]))
-    n = len(indexed)
-    if n == 0:
-        return []
-    dark_cut = max(1, int(n * dark_quantile))
-    dark_pool = [idx for idx, _ in indexed[:dark_cut] if idx not in exclude]
-    if len(dark_pool) < count:
-        dark_pool = [idx for idx, _ in indexed if idx not in exclude]
-    return _select_stratified(dark_pool, count, exclude, total_frames, preferred_gap)
-
-
-def _select_bright_frames(
-    luminance: Sequence[tuple[int, float]],
-    count: int,
-    exclude: set[int],
-    *,
-    total_frames: int,
-    preferred_gap: int,
-    bright_quantile: float,
-) -> list[int]:
-    if count <= 0:
-        return []
-    indexed = sorted(luminance, key=lambda item: (-item[1], item[0]))
-    n = len(indexed)
-    if n == 0:
-        return []
-    bright_count = max(1, n - int(n * bright_quantile))
-    bright_pool = [idx for idx, _ in indexed[:bright_count] if idx not in exclude]
-    if len(bright_pool) < count:
-        bright_pool = [idx for idx, _ in indexed if idx not in exclude]
-    return _select_stratified(bright_pool, count, exclude, total_frames, preferred_gap)
 
 
 def _select_stratified(
@@ -249,16 +218,40 @@ def _select_stratified(
     return sorted(selected)
 
 
-def _select_by_motion(
-    motion: Sequence[tuple[int, float]],
-    count: int,
-    exclude: set[int],
-    total_frames: int,
-    preferred_gap: int,
-) -> list[int]:
-    """Select temporally stratified frames ranked by descending motion."""
-    candidates = [idx for idx, _ in sorted(motion, key=lambda item: (-item[1], item[0]))]
-    return _select_stratified(candidates, count, exclude, total_frames, preferred_gap)
+def _sustained_motion_scores(
+    metrics: FrameMetrics, source_frames: Sequence[int]
+) -> list[tuple[float, float]]:
+    # Each burst already decodes the predecessor for PlaneStatsDiff. At a
+    # boundary, use its mean instead of crossing a gap in the sampled timeline.
+    corrected = list(metrics.motion)
+    for i, frame in enumerate(source_frames):
+        if i and frame - source_frames[i - 1] == 1:
+            prior = metrics.luminance[i - 1]
+        else:
+            prior = metrics.lookbehind_luminance.get(frame)
+        if prior is not None:
+            brightness_change = abs(metrics.luminance[i] - prior)
+            corrected[i] = max(0.0, corrected[i] - brightness_change)
+
+    # Corroboration across adjacent transitions favors sustained activity over
+    # isolated scene cuts. A gap in sampled frames supplies no corroboration.
+    scores: list[tuple[float, float]] = []
+    for i, current in enumerate(corrected):
+        previous = (
+            corrected[i - 1] if i > 0 and source_frames[i] - source_frames[i - 1] == 1 else 0.0
+        )
+        following = (
+            corrected[i + 1]
+            if i + 1 < len(corrected) and source_frames[i + 1] - source_frames[i] == 1
+            else 0.0
+        )
+        corroborated = min(current, max(previous, following))
+        # A cut surrounded by steady action should rank below that action.
+        # Retain the corrected change as a tie-break for isolated samples and
+        # animation with repeated frames between successive changes.
+        sustained = max(0.0, corroborated - _MOTION_SPIKE_PENALTY * (current - corroborated))
+        scores.append((sustained, current))
+    return scores
 
 
 def _select_random(

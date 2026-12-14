@@ -93,6 +93,7 @@ def _metrics_for_range(*, start: int, end: int, source_frame_count: int = 100) -
     return FrameMetrics(
         luminance=[index / max(1, frame_count) for index in range(frame_count)],
         motion=[float((index * 17) % max(1, frame_count)) for index in range(frame_count)],
+        detail=[128] * frame_count,
         metadata=MetricsMetadata(
             frame_count=frame_count,
             fps=Fraction(24, 1),
@@ -234,6 +235,7 @@ def test_run_analyze_phase_offers_recovery_only_for_larger_shared_window(
     metrics = FrameMetrics(
         luminance=[0.1] * len(sampled_frames),
         motion=[0.0] * len(sampled_frames),
+        detail=[128] * len(sampled_frames),
         metadata=replace(
             dense.metadata, frame_count=len(sampled_frames), performance_mode="performance"
         ),
@@ -394,6 +396,7 @@ def test_run_analyze_phase_full_window_retry_failure_does_not_prompt_twice(
     sparse_full_metrics = FrameMetrics(
         luminance=dense_full_metrics.luminance[:99],
         motion=dense_full_metrics.motion[:99],
+        detail=dense_full_metrics.detail[:99],
         metadata=replace(
             dense_full_metrics.metadata,
             frame_count=99,
@@ -644,6 +647,8 @@ def test_run_analyze_phase_cache_only_invalid_cache_does_not_recompute(
             "fingerprint": "fp",
             "luminance": [10**400],
             "motion": [0.0],
+            "detail": [128],
+            "lookbehind_luminance": {},
             "sampled_source_frames": None,
             "metadata": valid_cache_metadata_payload(ctx.config.analysis, frame_count=1),
         }
@@ -712,6 +717,7 @@ def test_run_analyze_phase_cache_only_metadata_mismatch_does_not_recompute(
             FrameMetrics(
                 luminance=[float(frame) for frame in range(10, 15)],
                 motion=[float(frame) / 10.0 for frame in range(10, 15)],
+                detail=[128] * 5,
                 metadata=MetricsMetadata(
                     frame_count=5,
                     fps=Fraction(24, 1),
@@ -732,6 +738,7 @@ def test_run_analyze_phase_cache_only_metadata_mismatch_does_not_recompute(
             FrameMetrics(
                 luminance=[float(frame) for frame in range(25, 35)],
                 motion=[float(frame) / 10.0 for frame in range(25, 35)],
+                detail=[128] * 10,
                 metadata=MetricsMetadata(
                     frame_count=10,
                     fps=Fraction(60, 1),
@@ -752,6 +759,7 @@ def test_run_analyze_phase_cache_only_metadata_mismatch_does_not_recompute(
             FrameMetrics(
                 luminance=[0.1, 0.9],
                 motion=[0.2, 0.8],
+                detail=[128, 128],
                 metadata=MetricsMetadata(
                     frame_count=2,
                     fps=Fraction(24),
@@ -774,6 +782,7 @@ def test_run_analyze_phase_cache_only_metadata_mismatch_does_not_recompute(
             FrameMetrics(
                 luminance=[float(frame) for frame in range(5)],
                 motion=[float(frame) / 10.0 for frame in range(5)],
+                detail=[128] * 5,
                 metadata=MetricsMetadata(
                     frame_count=5, fps=Fraction(48, 1), config_fingerprint="fingerprint", clips=[]
                 ),
@@ -788,6 +797,7 @@ def test_run_analyze_phase_cache_only_metadata_mismatch_does_not_recompute(
             FrameMetrics(
                 luminance=[float(frame) for frame in range(24, 72)],
                 motion=[float(frame) / 10.0 for frame in range(24, 72)],
+                detail=[128] * 48,
                 metadata=MetricsMetadata(
                     frame_count=48,
                     fps=Fraction(24, 1),
@@ -1175,6 +1185,7 @@ def test_run_analyze_phase_reports_actual_acquisition_after_cache_changes(
         return MetricComputationResult(
             luminance=[0.1, 0.9],
             motion=[0.0, 0.8],
+            detail=[128, 128],
             performance_mode="quality",
             algorithm_id=metric_algorithm_id(ctx.config.analysis),
             metric_backend=metric_backend(ctx.config.analysis),

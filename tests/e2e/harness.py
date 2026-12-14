@@ -265,7 +265,8 @@ def generate_media(cache_dir: Path) -> dict[str, Path]:
             "-i",
             "nullsrc=size=128x72:rate=4:duration=3",
             "-vf",
-            "geq=lum='16+18*N':cb=128:cr=128",
+            # Blank bookends surround ten increasingly bright, textured frames.
+            "geq=lum='if(eq(N,0),16,if(eq(N,11),235,16+18*N+12*mod(floor(X/8),2)))':cb=128:cr=128",
             "-c:v",
             "ffv1",
             "-pix_fmt",

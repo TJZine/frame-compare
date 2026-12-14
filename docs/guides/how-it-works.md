@@ -43,15 +43,16 @@ Optional content sampling and a full-frame fallback follow according to configur
 
 ## 3. Frame planning and analysis
 
-Frame Compare chooses exact user frames and deterministic random frames without dense
-luminance or motion metrics. It uses those metrics for dark, bright, and motion requests.
+Frame Compare chooses exact user frames and deterministic random frames without
+metric analysis. Dark, bright and motion requests use luminance, frame differences
+and spatial detail from the selected analysis source.
 
 - `quality` analyzes every eligible frame in the prepared metric window.
 - `performance` analyzes a deterministic sampled subset and may choose different
   automatic frames.
 
 Frame Compare keys metric caches by the source and runtime facts that can change the
-metric arrays. It applies selection counts and quantile choices after metrics are
+metric arrays. It applies the frame filter, counts and quantile choices after metrics are
 available.
 
 ## 4. Alignment
@@ -100,7 +101,7 @@ rendering. Both are optional for a local comparison.
 
 | Artifact | Purpose |
 | --- | --- |
-| Analysis cache | Reuse luminance and motion metrics when the relevant source, window, active picture, algorithm, and runtime identity still match |
+| Analysis cache | Reuse luminance, motion and detail metrics when the relevant source, window, active picture, algorithm, and runtime identity still match |
 | Probe cache | Reuse validated source properties for compatible sources and runtime identity |
 | Alignment reuse cache | Reuse accepted computed or confirmed offsets while sources and settings match |
 | `alignment_diagnostics/` | Record each comparison's alignment evidence for review; never changes trims |

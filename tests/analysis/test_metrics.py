@@ -37,6 +37,7 @@ def test_slice_sparse_metrics_filters_map_by_source_overlap() -> None:
     metrics = FrameMetrics(
         luminance=[0.1, 0.2, 0.3, 0.4],
         motion=[0.1, 0.2, 0.3, 0.4],
+        detail=[0, 17, 255, 1],
         metadata=MetricsMetadata(
             frame_count=4,
             fps=Fraction(24),
@@ -47,16 +48,46 @@ def test_slice_sparse_metrics_filters_map_by_source_overlap() -> None:
             metric_source_end_exclusive=140,
             performance_mode="performance",
         ),
-        sampled_source_frames=(101, 110, 125, 138),
+        sampled_source_frames=(109, 110, 125, 138),
+        lookbehind_luminance={109: 0.05, 125: 0.7, 138: 0.9},
     )
 
-    sliced = slice_frame_metrics(metrics, start_index=8, frame_count=20)
+    sliced = slice_frame_metrics(metrics, start_index=10, frame_count=18)
 
-    assert sliced.metadata.metric_source_start == 108
+    assert sliced.metadata.metric_source_start == 110
     assert sliced.metadata.metric_source_end_exclusive == 128
     assert sliced.metadata.frame_count == 2
     assert sliced.sampled_source_frames == (110, 125)
     assert sliced.luminance == [0.2, 0.3]
+    assert sliced.detail == [17, 255]
+    assert sliced.lookbehind_luminance == {110: 0.1, 125: 0.7}
+
+
+def test_slice_dense_metrics_keeps_detail_in_source_order() -> None:
+    metrics = FrameMetrics(
+        luminance=[0.1, 0.2, 0.3, 0.4],
+        motion=[0.1, 0.2, 0.3, 0.4],
+        detail=[0, 17, 255, 1],
+        metadata=MetricsMetadata(
+            frame_count=4,
+            fps=Fraction(24),
+            config_fingerprint="fp",
+            clips=[],
+            source_frame_count=200,
+            metric_source_start=100,
+            metric_source_end_exclusive=104,
+        ),
+        lookbehind_luminance={100: 0.75},
+    )
+
+    sliced = slice_frame_metrics(metrics, start_index=1, frame_count=2)
+
+    assert list(sliced.source_frames()) == [101, 102]
+    assert sliced.detail == [17, 255]
+    assert sliced.lookbehind_luminance == {101: 0.1}
+    assert slice_frame_metrics(metrics, start_index=0, frame_count=2).lookbehind_luminance == {
+        100: 0.75
+    }
 
 
 @pytest.fixture
@@ -71,6 +102,7 @@ def metric_loader(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         return_value=MetricComputationResult(
             luminance=[0.1, 0.3],
             motion=[0.0, 0.2],
+            detail=[0, 255],
             performance_mode=config.performance_mode.value,
             algorithm_id=metric_algorithm_id(config),
             metric_backend=metric_backend(config),
@@ -87,6 +119,7 @@ def metric_loader(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         pytest.param("luminance", 1, 10**400, "corrupted", id="oversized-luminance"),
         pytest.param("luminance", 1, 1.1, "corrupted", id="luminance-above-one"),
         pytest.param("motion", 1, -0.1, "corrupted", id="motion-below-zero"),
+        pytest.param("detail", 1, 256, "corrupted", id="detail-above-255"),
         pytest.param(
             "metadata",
             "active_rect_source",
@@ -216,6 +249,7 @@ def test_calculate_metrics_cache_save_is_best_effort(
     assert result.disposition == "computed"
     assert result.metrics.luminance == [0.1, 0.3]
     assert result.metrics.motion == [0.0, 0.2]
+    assert result.metrics.detail == [0, 255]
     assert recorder.cache_write_state == "failed"
     assert "cache_write" in recorder.as_dict()
     on_cache_written.assert_not_called()

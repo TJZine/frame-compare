@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 
 CacheLoadReason = Literal["not_found", "corrupted", "mismatched_inputs"]
@@ -137,20 +137,26 @@ class FrameMetrics:
     Fields:
         luminance: Luminance values (0.0-1.0) for stored samples
         motion: Plane-difference values (0.0-1.0) for stored samples
+        detail: Visual detail scores (0-255) for stored samples
         metadata: Source metadata
         sampled_source_frames: Absolute source frame for each sparse sample;
             ``None`` means the arrays densely cover the entire eligible range
+        lookbehind_luminance: Luminance of the preceding source frame at each
+            nonzero window or burst start, keyed by the absolute start frame
     """
 
     luminance: Sequence[float]
     motion: Sequence[float]
+    detail: Sequence[int]
     metadata: MetricsMetadata
     sampled_source_frames: Sequence[int] | None = None
+    lookbehind_luminance: Mapping[int, float] = field(default_factory=dict[int, float])
 
     def __post_init__(self) -> None:
         if (
             len(self.luminance) != self.metadata.frame_count
             or len(self.motion) != self.metadata.frame_count
+            or len(self.detail) != self.metadata.frame_count
         ):
             raise ValueError("Metric arrays must match the stored metric frame count")
         if self.metadata.performance_mode not in {"quality", "performance"}:
