@@ -703,7 +703,7 @@
       "source_url": "https://download.qt.io/online/qtsdkrepository/all_os/extensions/qtwebengine/6121/61400/src_doc_examples/extensions.qtwebengine.6121.61400.src/6.12.1-0-202611261246qtwebengine-everywhere-src-6.140.0.tar.xz",
       "sha256": "dcaf1b9e65457ae04d36964676db928e191de4023e56b9001aa1cd0b18c65e69",
       "bytes": 586308852,
-      "notes": "Exact source archive paired with Qt installer build 6.12.1-0-202611261246. Its Windows Qt PDF SDK SBOM identifies commit 3a2e0225bb1a65795dcbd4b150279085d19d956a (the upstream 6.140.0 branch head), not a final public source tag. The Qt6Pdf, Qt6PdfQuick, and Qt6PdfWidgets DLL images match the PySide6 Pdf 6.12.1.140 wheel byte-for-byte outside Authenticode certificates and signing fields. PDF runtime and its third-party code remain included; WebEngine runtime is excluded. Third-party notices and distributor-controlled corresponding-source offer remain release obligations."
+      "notes": "Exact source archive paired with Qt installer build 6.12.1-0-202611261246. Its Windows Qt PDF SDK SBOM identifies commit 3a2e0225bb1a65795dcbd4b150279085d19d956a (the upstream 6.140.0 branch head), not a final public source tag. The Qt6Pdf, Qt6PdfQuick, and Qt6PdfWidgets DLL images match the PySide6 Pdf 6.12.1.140 wheel byte-for-byte outside Authenticode certificates and signing fields. PDF runtime and its third-party code remain included; WebEngine runtime is excluded. Provide third-party notices and link to the project-controlled corresponding source."
     },
     {
       "name": "Qt for Python",

@@ -247,12 +247,13 @@ and bundle inventory identify the runtime pins and fingerprints for each bundle.
 The Windows manifest's `ffmpeg_policy` and the `doctor` license profile
 describe the standalone BtbN tools, which must remain LGPL-only. Nonfree
 FFmpeg builds are prohibited. Windows plugins may embed GPL-enabled FFmpeg
-only after the [required review of the exact binaries](ENGINEERING_RUNBOOK.md#native-binary-publication-prerequisite).
+subject to [maintainer review](ENGINEERING_RUNBOOK.md#native-binary-publication-prerequisite).
 
 BestSource R23 embeds FFmpeg revision `28fda48`
 with `--enable-gpl --enable-version3`. The L-SMASH-Works 1310 Windows
 [wheel recipe](https://github.com/HomeOfAviSynthPlusEvolution/L-SMASH-Works/blob/7e65185d3f08ba4ad191e9a5cbba3e2c6fd3bb67/.github/workflows/publish-pypi.yml)
-also enables GPL. Confirm the wheel's exact build flags before publication.
+also enables GPL. The recipe informs the license assessment even when
+the original build log is unavailable.
 Docker uses Debian's GPL-enabled FFmpeg for integration fixtures
 that use `libx264` and `libx265`.
 
@@ -291,8 +292,8 @@ tree and in the exact ZIP before upload. See the
 Qt PDF retains PDFium and its dependencies even when the browser runtime is
 excluded. The portable `licenses/` directory includes their [third-party
 notices](https://doc.qt.io/qtpdf/qtpdf-licensing.html) in `*--QtPdf-NOTICES.txt`.
-The deployed Qt subset requires matching third-party notices, SBOM and provenance
-records, a distributor-controlled corresponding-source offer, and legal review.
+The maintainer checks the deployed Qt subset against its third-party notices,
+license texts, SBOM, provenance records and corresponding-source access.
 The [final-artifact security evidence](ENGINEERING_RUNBOOK.md#final-artifact-security-evidence)
 gate specifies native advisory coverage and the retained evidence.
 

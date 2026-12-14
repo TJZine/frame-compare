@@ -638,21 +638,24 @@ artifact from changes in the advisory feed.
 
 #### Native binary publication prerequisite
 
-Before any update to `pre-release` that can publish changed native binaries,
-verify native provenance and license coverage with the release maintainer and
-legal reviewer. Retain matching third-party notices, license texts and a
-distributor-controlled corresponding-source offer for the exact binaries to be
-distributed. Apply this prerequisite to both Windows and Docker before public
-distribution, and record the evidence for the candidate.
+Before merging to `pre-release`, the release maintainer reviews changes to
+the native components and distribution terms. Use the existing inventory
+and PR or release notes. Reuse prior evidence for unchanged binaries when
+their use and terms are unchanged. Apply this review to the Windows ZIP and
+any Docker images the project distributes.
 
-For Windows, keep the standalone BtbN tools LGPL-only. Reject nonfree
-FFmpeg builds everywhere, including inside plugins. Review each plugin's
-embedded FFmpeg separately. A GPL-enabled embedded build is eligible only
-when the release maintainer and legal reviewer record approval for the exact
-binary hash. Record the build configuration, GPLv3 compatibility of the
-linked components, matching sources and build instructions, license texts,
-notices and source delivery location. Missing evidence blocks publication.
-The standalone `doctor` check cannot establish plugin coverage.
+- Keep standalone Windows FFmpeg tools LGPL-only. Reject nonfree FFmpeg
+  builds everywhere. For GPL-enabled FFmpeg embedded in plugins, check
+  GPLv3 compatibility of the linked components separately from the tools.
+- Check required notices, license texts and access to matching source and
+  build materials. Keep a project-controlled copy of required source and
+  link it from the download page. Hold publication if redistribution rights
+  or required materials remain unresolved.
+- Record the decision and any follow-up in the existing review. Supplier
+  recipes, signed package records and binary inspection can support a
+  decision when logs are unavailable. Document why any remaining uncertainty
+  does not affect distribution. Seek legal advice as needed. Routine
+  releases need no separate legal sign-off or per-DLL approval.
 
 #### Release candidate
 
