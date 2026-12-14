@@ -1470,9 +1470,15 @@ Review JSON exports order records by frame and include an export timestamp.
 A valid import replaces the full record set after confirmation if there are
 saved notes. An invalid or cancelled import leaves the records intact.
 
-Each save writes the full record set synchronously to the report's localStorage
-entry, `frame-compare:report-review:v1:<report_id>`. Across tabs for the same
-report, the last save wins. If storage is unavailable or a read or write fails,
+Review data uses one localStorage entry, `frame-compare:report-review:v1:<report_id>`.
+The controller captures the frame ordinal at input time. Where Web Locks are
+available it serializes edits, export and confirmed replacement under that key.
+An ordinary edit reads the latest valid document, applies only the changed
+fields and saves the sorted records. The last edit to the same field wins.
+Storage events refresh idle editors. Without Web Locks, the viewer still
+rereads before writing, but simultaneous writes can race.
+
+If storage or lock access is denied, or a storage read or write fails,
 the viewer keeps edits in memory for the session, shows a warning, and allows
 export. The Review tab's status line normally shows the saved record count or
 a storage warning. Review storage is separate from viewport preferences and

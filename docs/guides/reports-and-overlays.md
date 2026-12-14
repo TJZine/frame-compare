@@ -167,8 +167,12 @@ Use **Export review JSON** to keep a copy and **Import review JSON** to load it.
 Import checks that the file matches this report and asks before replacing saved
 notes.
 
-If two tabs edit the same report, the last save wins. If browser storage is
-unavailable or fails, changes last for the current session. Export the notes
+Tabs that share browser storage can edit different frames or different fields
+on the same frame. If both tabs edit the same note, the last save wins.
+Wait for the saved count before closing the tab. In browsers without Web Locks,
+edit in one tab at a time to avoid overlapping saves.
+
+If the viewer says changes will last only for this session, export the notes
 before closing the report to keep a copy.
 
 For each report, this browser also remembers the current frame, view mode, left,

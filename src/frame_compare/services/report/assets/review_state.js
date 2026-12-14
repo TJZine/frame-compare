@@ -148,27 +148,38 @@ const ReviewState = (() => {
             return [...records.values()].sort((left, right) => left.frame_ordinal - right.frame_ordinal);
         }
 
+        function keepInMemory() {
+            memoryOnly = true;
+            warning = PERSISTENCE_WARNING;
+        }
+
         function readStoredRecords() {
-            if (!storage) return [];
+            if (memoryOnly) return null;
             let stored;
             try {
                 stored = storage.getItem(storageKey);
             } catch {
-                memoryOnly = true;
-                warning = PERSISTENCE_WARNING;
-                return [];
+                keepInMemory();
+                return null;
             }
             if (stored === null) return [];
             try {
                 return validateDocument(JSON.parse(stored), context);
             } catch {
                 warning = 'Stored review data is corrupt or unsupported; it was ignored and left untouched.';
-                if (memoryOnly) warning += ` ${PERSISTENCE_WARNING}`;
-                return [];
+                return null;
             }
         }
 
-        records = mapFrom(readStoredRecords());
+        function refresh() {
+            const latest = readStoredRecords();
+            if (latest) {
+                records = mapFrom(latest);
+                warning = '';
+            }
+        }
+
+        refresh();
 
         function save() {
             if (memoryOnly) return false;
@@ -177,8 +188,7 @@ const ReviewState = (() => {
                 warning = '';
                 return true;
             } catch {
-                memoryOnly = true;
-                warning = PERSISTENCE_WARNING;
+                keepInMemory();
                 return false;
             }
         }
@@ -190,6 +200,8 @@ const ReviewState = (() => {
             if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
                 throw new ReviewStateError('Review mutation must be an object.');
             }
+            // Apply only this field edit to the latest snapshot, including deletions.
+            refresh();
             const next = { ...(records.get(frameOrdinal) || defaultRecord(frameOrdinal)), ...patch, frame_ordinal: frameOrdinal };
             const validated = validateRecord(next, context, true);
             if (isDefault(validated)) records.delete(frameOrdinal);
@@ -198,6 +210,7 @@ const ReviewState = (() => {
         }
 
         function exportText(now = new Date()) {
+            refresh();
             return serialize({
                 ...storedDocument(context, sortedRecords()),
                 exported_at: now.toISOString(),
@@ -222,13 +235,15 @@ const ReviewState = (() => {
 
         return {
             storageKey,
+            refresh,
+            keepInMemory,
             get: ordinal => canonicalRecord(records.get(ordinal) || defaultRecord(ordinal)),
             all: () => sortedRecords().map(canonicalRecord),
             mutate,
             exportText,
             parseImport,
             replaceAll,
-            replacementCount: () => Math.max(records.size, readStoredRecords().length),
+            replacementCount: () => Math.max(records.size, readStoredRecords()?.length ?? 0),
             status: () => ({ memoryOnly, warning, count: records.size }),
         };
     }
@@ -242,6 +257,15 @@ const ReviewState = (() => {
             storage: viewer.localStorage(),
         });
         let importGeneration = 0;
+        const pendingEdits = [];
+        let operations = Promise.resolve();
+        let locks;
+        try {
+            locks = window.navigator?.locks;
+        } catch {
+            model.keepInMemory();
+        }
+
         // At most one record per frame. Each scalar needs at most six JSON bytes
         // (a control-character escape), with room for record and document metadata.
         const maxImportBytes = Math.max(
@@ -251,10 +275,33 @@ const ReviewState = (() => {
         let renderedFrameOrdinal = null;
         let initialWarningPending = Boolean(model.status().warning);
 
+        // Keep local edits and exports ordered even if a write hits quota.
+        // The exclusive lock covers the whole read/modify/write across tabs.
+        function withReviewLock(action) {
+            if (!locks) return action();
+            async function run() {
+                if (model.status().memoryOnly) return action();
+                let started = false;
+                try {
+                    return await locks.request(model.storageKey, () => {
+                        started = true;
+                        return action();
+                    });
+                } catch (error) {
+                    if (started) throw error;
+                    model.keepInMemory();
+                    return action();
+                }
+            }
+            operations = operations.then(run, run);
+            return operations;
+        }
+
         function showStatus({ action = '', error = false, announce = true } = {}) {
             const { warning, count } = model.status();
-            const message = [action, warning].filter(Boolean).join(' ')
+            const status = [action, warning, pendingEdits.length ? 'Saving review…' : ''].filter(Boolean).join(' ')
                 || `${count} review record${count === 1 ? '' : 's'} saved in this browser.`;
+            const message = !locks && !warning ? `${status} Edit in one tab at a time.` : status;
             viewer.setText(viewer.dom.reviewStatus, message);
             viewer.dom.reviewStatus.dataset.tone = error || warning ? 'warning' : 'saved';
             if (announce) viewer.announce(message);
@@ -263,6 +310,9 @@ const ReviewState = (() => {
         function render(options = {}) {
             if (!options.force && renderedFrameOrdinal === viewer.state.currentFrameIdx) return;
             const record = model.get(viewer.state.currentFrameIdx);
+            for (const edit of pendingEdits) {
+                if (edit.ordinal === record.frame_ordinal) Object.assign(record, edit.patch);
+            }
             renderedFrameOrdinal = viewer.state.currentFrameIdx;
             viewer.setText(
                 viewer.dom.reviewFrame,
@@ -270,7 +320,7 @@ const ReviewState = (() => {
             );
             viewer.dom.reviewBookmark.checked = record.bookmark;
             viewer.dom.reviewTag.value = record.tag || '';
-            viewer.dom.reviewNote.value = record.note;
+            if (viewer.dom.reviewNote.value !== record.note) viewer.dom.reviewNote.value = record.note;
             viewer.setText(viewer.dom.reviewNoteCount, `${scalarLength(record.note)} / ${MAX_NOTE_SCALARS}`);
             viewer.dom.reviewPreferred.value = record.preferred_clip_id || '';
             showStatus({ announce: initialWarningPending });
@@ -290,13 +340,19 @@ const ReviewState = (() => {
                 render({ force: true });
                 return;
             }
-            try {
-                const saved = model.mutate(viewer.state.currentFrameIdx, patch);
-                showStatus({ announce: !saved });
-            } catch (error) {
-                render({ force: true });
-                showStatus({ action: error.message, error: true });
-            }
+            pendingEdits.push({ ordinal: viewer.state.currentFrameIdx, patch });
+            showStatus({ announce: false });
+            return withReviewLock(() => {
+                const edit = pendingEdits.shift();
+                try {
+                    const saved = model.mutate(edit.ordinal, edit.patch);
+                    if (!pendingEdits.length) render({ force: true });
+                    if (!saved) showStatus();
+                } catch (error) {
+                    render({ force: true });
+                    showStatus({ action: error.message, error: true });
+                }
+            });
         }
 
         function exportReview() {
@@ -334,20 +390,23 @@ const ReviewState = (() => {
                     throw new ReviewStateError('Import must be strict UTF-8.');
                 }
                 const imported = model.parseImport(text);
-                const count = model.replacementCount();
-                if (count > 0) {
-                    const savedLabel = count === 1 ? 'record' : 'records';
-                    const importedLabel = imported.length === 1 ? 'record' : 'records';
-                    if (!window.confirm(
-                        `Replace ${count} saved review ${savedLabel} with ${imported.length} imported ${importedLabel}?`,
-                    )) {
-                        showStatus({ action: 'Import cancelled. No changes were made.' });
-                        return;
+                await withReviewLock(() => {
+                    if (generation !== importGeneration) return;
+                    const count = model.replacementCount();
+                    if (count > 0) {
+                        const savedLabel = count === 1 ? 'record' : 'records';
+                        const importedLabel = imported.length === 1 ? 'record' : 'records';
+                        if (!window.confirm(
+                            `Replace ${count} saved review ${savedLabel} with ${imported.length} imported ${importedLabel}?`,
+                        )) {
+                            showStatus({ action: 'Import cancelled. No changes were made.' });
+                            return;
+                        }
                     }
-                }
-                model.replaceAll(imported);
-                render({ force: true });
-                showStatus({ action: 'Review import applied.' });
+                    model.replaceAll(imported);
+                    render({ force: true });
+                    showStatus({ action: 'Review import applied.' });
+                });
             } catch (error) {
                 if (generation !== importGeneration) return;
                 const message = error.message || String(error);
@@ -359,6 +418,12 @@ const ReviewState = (() => {
         }
 
         function bind() {
+            window.addEventListener?.('storage', event => {
+                if (event.key !== model.storageKey && event.key !== null) return;
+                if (pendingEdits.length || model.status().memoryOnly) return;
+                model.refresh();
+                render({ force: true });
+            });
             viewer.dom.reviewBookmark.addEventListener(
                 'change',
                 event => mutate({ bookmark: event.target.checked }),
@@ -373,17 +438,17 @@ const ReviewState = (() => {
                 if (scalars.length > MAX_NOTE_SCALARS) {
                     event.target.value = scalars.slice(0, MAX_NOTE_SCALARS).join('');
                 }
-                mutate({ note: event.target.value });
                 viewer.setText(
                     viewer.dom.reviewNoteCount,
                     `${[...event.target.value].length} / ${MAX_NOTE_SCALARS}`,
                 );
+                return mutate({ note: event.target.value });
             });
             viewer.dom.reviewPreferred.addEventListener(
                 'change',
                 event => mutate({ preferred_clip_id: event.target.value || null }),
             );
-            viewer.dom.reviewExport.addEventListener('click', exportReview);
+            viewer.dom.reviewExport.addEventListener('click', () => withReviewLock(exportReview));
             viewer.dom.reviewImportTrigger.addEventListener(
                 'click',
                 () => viewer.dom.reviewImport.click(),

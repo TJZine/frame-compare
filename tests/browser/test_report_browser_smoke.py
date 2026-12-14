@@ -844,6 +844,9 @@ document.addEventListener('DOMContentLoaded', () => {
         );
         let reviewTabUsable = false;
         try {
+            // Exercise the synchronous fallback here. The two-tab test drives
+            // real Web Locks with CDP, outside dump-dom's virtual clock.
+            Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
             ReportViewer.inspector.setTab('review', { save: false });
             const bookmark = document.querySelector('[data-review-bookmark]');
             const note = document.querySelector('[data-review-note]');
@@ -857,10 +860,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 && note.value === 'Browser integration proof'
                 && ReportViewer.reviewController.model.get(0).note === note.value
                 && document.querySelector('[data-review-status]')?.textContent
-                    === '1 review record saved in this browser.'
+                    === '1 review record saved in this browser. Edit in one tab at a time.'
             );
         } catch (error) {
             document.documentElement.dataset.reviewTabError = String(error);
+        } finally {
+            delete navigator.locks;
         }
         document.documentElement.dataset.reviewTabUsable = String(reviewTabUsable);
         ReportViewer.inspector.setTab('clips', { save: false });
@@ -1562,6 +1567,7 @@ def test_diff_review_waits_for_current_pair_through_navigation_and_retry(tmp_pat
         await waitFor('pairVisible(3) && editors.every(control => !control.disabled)',
             'retry did not unlock review on the correct Diff pair');
         await evaluate('ReportViewer.dom.reviewBookmark.click()');
+        await waitFor('ReportViewer.reviewController.model.get(3).bookmark', 'bookmark not saved');
         const saved = JSON.parse(await evaluate('ReportViewer.reviewController.model.exportText()'));
         assert.deepEqual(saved.reviews.map(row => [row.frame_ordinal, row.bookmark]), [[3, true]]);
 """.replace("HELD_IMAGE", json.dumps(str(missing_image.with_suffix(".held")))).replace(
@@ -1600,6 +1606,7 @@ def test_review_note_native_insertion_uses_unicode_scalar_limit(tmp_path: Path) 
             assert.equal(await evaluate('note.value'), expected);
             assert.equal(await evaluate("document.querySelector('[data-review-note-count]').textContent"), '1000 / 1000');
             assert.equal(await evaluate('note.selectionStart === note.value.length && note.selectionEnd === note.value.length'), true);
+            await waitFor('ReportViewer.reviewController.model.get(0).note === note.value', 'note not saved');
             const exported = JSON.parse(await evaluate('ReportViewer.reviewController.model.exportText()'));
             assert.equal(exported.reviews[0].note, expected);
             // An edit inside the note must keep its selection while below the bound.
@@ -1612,6 +1619,7 @@ def test_review_note_native_insertion_uses_unicode_scalar_limit(tmp_path: Path) 
             assert.equal(await evaluate('document.activeElement === note'), true);
         }
         assert.equal(await evaluate('trustedInputs'), 12);
+        await waitFor('ReportViewer.reviewController.model.get(0).note === note.value', 'last edit not saved');
         assert.equal(await evaluate('JSON.parse(localStorage.getItem(ReportViewer.reviewController.model.storageKey)).reviews[0].note'), 'leftéright');
         assert.match(await evaluate("document.querySelector('[data-review-status]').textContent"), /saved in this browser/);
         console.log('Native BMP, supplementary, mixed, bounds, selection, focus and export passed');
@@ -1706,6 +1714,7 @@ def test_review_notes_persist_and_import_replaces(tmp_path: Path) -> None:
         await evaluate(`${note}.focus()`);
         await command('Input.insertText', { text: 'Saved review 😀' });
         assert.equal(await evaluate(`${note}.value`), 'Saved review 😀');
+        await waitFor(`${model}.get(0).note === ${note}.value`, 'note not saved before reload');
 
         await command('Page.enable');
         const beforeReload = await evaluate('performance.timeOrigin');
@@ -1802,6 +1811,7 @@ def test_review_import_keeps_session_warning_after_storage_quota(tmp_path: Path)
         await waitFor(`!${note}.disabled`, 'initial Diff pair did not load');
         await evaluate(`${note}.focus()`);
         await command('Input.insertText', { text: 'On disk' });
+        await waitFor('ReportViewer.reviewController.model.get(0).note === "On disk"', 'initial note not saved');
         const savedNote = "Object.entries(localStorage).find(([key]) => key.startsWith('frame-compare:report-review:'))[1]";
         const savedBytes = await evaluate(savedNote);
         assert.equal(JSON.parse(savedBytes).reviews[0].note, 'On disk');
@@ -1819,6 +1829,7 @@ def test_review_import_keeps_session_warning_after_storage_quota(tmp_path: Path)
         })()`);
         await evaluate(`${note}.select()`);
         await command('Input.insertText', { text: 'Only in this session' });
+        await waitFor('ReportViewer.reviewController.model.status().memoryOnly', 'quota failure not observed');
         assert.equal(await evaluate(`${status}.textContent`), warning);
 
         const { root } = await command('DOM.getDocument');
@@ -1870,6 +1881,57 @@ def test_review_import_keeps_session_warning_after_storage_quota(tmp_path: Path)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.integration
+def test_two_tabs_preserve_concurrent_review_edits(tmp_path: Path) -> None:
+    browser = _browser_executable()
+    if browser is None:
+        pytest.skip("Chrome/Chromium is unavailable")
+    report_path = _generated_report(tmp_path, frames=(10, 11))
+    script = _viewer_input_script(
+        r"""
+        const { targetId } = await command('Target.createTarget', { url: report });
+        const { sessionId } = await command('Target.attachToTarget', { targetId, flatten: true });
+        // A background tab can suspend Diff's animation-frame callback.
+        const open = `ReportViewer.setMode('slider');
+            ReportViewer.inspector.setOpen(true, { save: false });
+            ReportViewer.inspector.setTab('review', { save: false }); true`;
+        await waitFor("typeof ReportViewer !== 'undefined' && Boolean(ReportViewer.inspector)",
+            'second tab did not initialize', sessionId);
+        await evaluate(open);
+        await evaluate(open, sessionId);
+        await evaluate('ReportViewer.setFrame(1)', sessionId);
+        for (const tab of [undefined, sessionId]) {
+            await waitFor('!ReportViewer.dom.reviewNote.disabled', 'pair did not load', tab);
+        }
+
+        // Hold the report lock until both tabs have queued edits from an empty snapshot.
+        const model = 'ReportViewer.reviewController.model';
+        await evaluate(`navigator.locks.request(${model}.storageKey,
+            () => new Promise(resolve => { window.releaseLock = resolve; })); true`);
+        await waitFor('Boolean(window.releaseLock)', 'unable to hold review lock');
+        await evaluate('ReportViewer.dom.reviewBookmark.click()');
+        await evaluate(`ReportViewer.dom.reviewNote.value = 'Second';
+            ReportViewer.dom.reviewNote.dispatchEvent(new Event('input'))`, sessionId);
+        await evaluate('ReportViewer.setFrame(0); ReportViewer.setFrame(1)', sessionId);
+        assert.equal(await evaluate('ReportViewer.dom.reviewNote.value', sessionId), 'Second');
+        await evaluate(`ReportViewer.dom.reviewNote.value += ' frame';
+            ReportViewer.dom.reviewNote.dispatchEvent(new Event('input'))`, sessionId);
+        await evaluate('ReportViewer.setFrame(1)');
+        assert.equal(await evaluate(`localStorage.getItem(${model}.storageKey)`), null);
+        await evaluate('window.releaseLock()');
+        for (const tab of [undefined, sessionId]) {
+            await waitFor(`${model}.get(0).bookmark && ReportViewer.dom.reviewNote.value === 'Second frame'
+                && ${model}.get(1).note === 'Second frame'`, 'tabs did not converge', tab);
+        }
+        const saved = await evaluate(`JSON.parse(localStorage.getItem(${model}.storageKey)).reviews`);
+        assert.deepEqual(saved.map(r => [r.frame_ordinal, r.bookmark, r.note]),
+            [[0, true, ''], [1, false, 'Second frame']]);
+"""
+    )
+    result = _run_browser_input(browser, report_path, tmp_path / "chrome-review-tabs", script)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def _viewer_input_script(actions: str) -> str:
     """Use the trusted-input CDP driver for loaded-viewer assertions."""
     return (
@@ -1882,7 +1944,7 @@ let socket;
 let nextId = 0;
 const pending = new Map();
 const pause = () => new Promise(resolve => setTimeout(resolve, 100));
-async function command(method, params = {}) {
+async function command(method, params = {}, sessionId) {
     const id = ++nextId;
     return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -1890,11 +1952,11 @@ async function command(method, params = {}) {
             reject(new Error(`CDP ${method} timed out`));
         }, 5000);
         pending.set(id, { resolve, reject, timer });
-        socket.send(JSON.stringify({ id, method, params }));
+        socket.send(JSON.stringify({ id, method, params, sessionId }));
     });
 }
-async function evaluate(expression) {
-    const result = await command('Runtime.evaluate', { expression, returnByValue: true });
+async function evaluate(expression, sessionId) {
+    const result = await command('Runtime.evaluate', { expression, returnByValue: true }, sessionId);
     assert.equal(result.exceptionDetails, undefined, JSON.stringify(result.exceptionDetails));
     return result.result.value;
 }
@@ -1928,9 +1990,9 @@ async function evaluate(expression) {
             if (message.error) request.reject(new Error(JSON.stringify(message.error)));
             else request.resolve(message.result);
         });
-        async function waitFor(expression, message) {
+        async function waitFor(expression, message, sessionId) {
             for (let attempt = 0; attempt < 100; attempt += 1) {
-                if (await evaluate(expression)) return;
+                if (await evaluate(expression, sessionId)) return;
                 await pause();
             }
             assert.fail(message);
