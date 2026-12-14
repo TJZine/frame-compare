@@ -14,6 +14,14 @@ Put at least two versions of the same video in `comparison_videos/` in your
 workspace. For Windows portable, use the folder inside the active bundle.
 For Docker or a native source install, use the folder in the repository.
 
+Your folder might look like this. You can keep your own filenames.
+
+```text
+comparison_videos/
+├── pq10-reference.ts
+└── hlg10-comparison.ts
+```
+
 Supported extensions are `.mkv`, `.mp4`, `.avi`, `.m2ts`, and `.ts`, matched
 case-insensitively.
 
