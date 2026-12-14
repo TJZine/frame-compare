@@ -360,6 +360,10 @@ function loadViewer({ clipCount, savedState = null }) {
         inspectorAlignPreset: makeElement(),
         inspectorAlignX: makeElement(),
         inspectorAlignY: makeElement(),
+        reviewBookmark: makeElement(),
+        reviewPreferred: makeElement(),
+        reviewNote: makeElement(),
+        reviewTag: makeElement(),
         btnInspectorResetCurrentAlign: makeElement(),
         btnInspectorResetAllAlign: makeElement(),
         modal: makeElement(),
@@ -539,9 +543,11 @@ async function assertDeferredDiffCannotCommitAfterGridNavigation() {
     viewer.state.mode = 'diff';
     viewer.updateImages();
     assert.equal(deferredImages.length, 2);
+    assert.equal(viewer.dom.reviewNote.disabled, true);
     const oldFrameSources = deferredImages.map(image => image.src);
 
     viewer.setMode('grid');
+    assert.equal(viewer.dom.reviewNote.disabled, false);
     viewer.setFrame(1);
     assert.equal(gridEvents.active, true);
     assert.equal(gridEvents.renders, 2);
@@ -639,6 +645,12 @@ async function assertMainImageUnavailableState() {
         window.timeoutQueue.splice(0).forEach(callback => callback?.());
         assert.equal(failedImage.getAttribute('src'), viewer.state.mainImageRequests[failedSide].src);
         failedImage.dispatch('load');
+        if (mode === 'diff') {
+            assert.equal(viewer.dom.reviewNote.disabled, true);
+            assert.match(renderedText(viewer.dom.emptyState), /Loading Diff/);
+            viewer.dom.leftImg.dispatch('load');
+            assert.equal(viewer.dom.reviewNote.disabled, false);
+        }
         assert.equal(viewer.dom.emptyState.hidden, true);
         assert.equal(viewer.dom.status.hidden, true);
         assert.equal(failedImage.hidden, false);
@@ -727,7 +739,8 @@ async function assertMainImageUnavailableState() {
         viewer.updateImages();
         assert.equal(deferredImages.length, 2);
         staleError();
-        assert.equal(viewer.dom.emptyState.hidden, true);
+        assert.equal(viewer.dom.emptyState.hidden, false);
+        assert.match(renderedText(viewer.dom.emptyState), /Loading Diff/);
         assert.equal(viewer.dom.status.hidden, true);
 
         viewer.state.mode = 'grid';

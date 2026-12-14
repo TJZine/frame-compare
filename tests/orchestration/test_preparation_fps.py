@@ -6,7 +6,7 @@ import asyncio
 import json
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import pytest
 
@@ -17,10 +17,10 @@ from frame_compare.orchestration.errors import (
 )
 from frame_compare.orchestration.execution_types import ExecutionState
 from frame_compare.orchestration.types import RunDependencies
-from frame_compare.vs.types import SourceInfo
 from tests.orchestration.preparation_test_support import (
     METRIC_CONFIG,
     MINIMAL_CONFIG,
+    FakeVSLoader,
     source_override_config,
 )
 from tests.orchestration.preparation_test_support import (
@@ -30,50 +30,6 @@ from tests.orchestration.preparation_test_support import (
     create_video_files as _create_video_files,
 )
 from tests.run_request_support import make_run_request
-
-if TYPE_CHECKING:
-    import vapoursynth as vs
-
-
-class FakeVSLoader:
-    def __init__(
-        self,
-        *,
-        fps_by_name: dict[str, Fraction] | None = None,
-        frame_counts_by_name: dict[str, int] | None = None,
-        dimensions_by_name: dict[str, tuple[int, int]] | None = None,
-        frame_props_by_name: dict[str, dict[str, object]] | None = None,
-    ) -> None:
-        self.loaded: list[Path] = []
-        self._frame_counts_by_name = frame_counts_by_name or {}
-        self._fps_by_name = fps_by_name or {}
-        self._dimensions_by_name = dimensions_by_name or {}
-        self._frame_props_by_name = frame_props_by_name or {}
-
-    def load(self, path: Path) -> SourceInfo:
-        self.loaded.append(path)
-        width, height = self._dimensions_by_name.get(path.name, (1920, 1080))
-        return SourceInfo(
-            clip=cast(Any, object()),
-            width=width,
-            height=height,
-            num_frames=self._frame_counts_by_name.get(path.name, 100),
-            fps=self._fps_by_name.get(path.name, Fraction(24000, 1001)),
-            format=cast(Any, object()),
-            frame_props=self._frame_props_by_name.get(
-                path.name,
-                {
-                    "_Transfer": 16,
-                    "DolbyVisionRPU": b"opaque-rpu",
-                    "Ignored": {"not": "toml-safe"},
-                },
-            ),
-            is_hdr=False,
-            hdr_metadata=None,
-        )
-
-    def ensure_core(self) -> vs.Core:
-        raise AssertionError("Preparation probing should not request the VS core directly")
 
 
 @pytest.mark.parametrize(

@@ -673,6 +673,33 @@ body {
   max-width: 30rem;
 }
 
+/* Short videos share the homepage player's controls and transcript styling. */
+.fc-lesson {
+  max-width: var(--fc-measure);
+  margin-block: 1.2em 1.8em;
+}
+
+/* Keep the native playback bar below instructional text on small screens. */
+@supports (height: 1cqi) {
+  .fc-lesson {
+    container-type: inline-size;
+  }
+
+  .fc-lesson video:not(:fullscreen) {
+    height: calc(56.25cqi + clamp(44px, 80px - 4cqi, 70px));
+    object-position: top;
+  }
+}
+
+.fc-lesson .fc-demo__links {
+  margin-top: 0.25rem;
+}
+
+.md-typeset .fc-lesson .fc-demo__links > p {
+  color: var(--fc-ink-2);
+  font: 500 0.7rem var(--fc-mono);
+}
+
 /* ── Pipeline strip (How Frame Compare works) ───────────── */
 .md-typeset .fc-pipeline > ol {
   display: grid;
@@ -733,7 +760,8 @@ body {
   padding: 3.2rem 1.2rem 3.6rem;
 }
 
-.fc-hero__kicker {
+.fc-hero__kicker,
+.md-typeset .fc-demo__eyebrow {
   margin: 0 0 0.6rem;
   color: var(--fc-brass-bright);
   font: 600 0.6rem/1.4 var(--fc-mono);
@@ -751,10 +779,12 @@ body {
 }
 
 .fc-hero__lead {
+  max-width: 28em;
   margin: 1rem 0 0;
   color: var(--fc-stage-muted);
   font-size: 0.95rem;
   line-height: 1.6;
+  text-wrap: pretty;
 }
 
 .fc-hero__actions {
@@ -766,10 +796,11 @@ body {
 
 .fc-button {
   display: inline-flex;
+  gap: 0.4rem;
   align-items: center;
   justify-content: center;
   min-height: 44px;
-  padding: 0 1.1rem;
+  padding: 0 1rem;
   border-radius: var(--fc-radius);
   font-size: 0.76rem;
   font-weight: 600;
@@ -788,13 +819,23 @@ body {
 }
 
 .fc-button--ghost {
-  border: 1px solid var(--fc-stage-line);
+  border: 1px solid #67655f;
   color: var(--fc-stage-text);
 }
 
 .fc-button--ghost:is(:hover, :focus-visible) {
   border-color: var(--fc-stage-muted);
   color: var(--fc-stage-text);
+}
+
+.fc-button--play {
+  padding: 0 0.4rem;
+  color: var(--fc-stage-text);
+}
+
+.fc-button--play svg,
+.fc-button--play:is(:hover, :focus-visible) {
+  color: var(--fc-brass-bright);
 }
 
 .fc-hero :focus-visible {
@@ -907,14 +948,28 @@ body {
   color: var(--fc-stage-text);
 }
 
+.fc-compare__hint {
+  margin: 0.7rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+
+.fc-compare__hint strong {
+  color: var(--fc-brass-bright);
+}
+
 .fc-compare__credit {
-  margin-top: 0.6rem;
+  margin: 0.4rem 0 0;
   color: var(--fc-stage-muted);
-  font-size: 0.56rem;
+  font-size: 0.6rem;
+  text-wrap: pretty;
 }
 
 .fc-compare__credit a {
   color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
 }
 
 .md-content__inner:has(.fc-home) {
@@ -932,6 +987,113 @@ body {
 
 .md-typeset .fc-home > h2 {
   margin-top: 2.4em;
+}
+
+.md-typeset .fc-demo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+  grid-template-areas: "video heading" "video copy" "links .";
+  gap: 0.6rem clamp(1.5rem, 4vw, 3rem);
+  align-items: center;
+  padding: 1.6rem 0 2.2rem;
+  border-bottom: 1px solid var(--fc-rule);
+  scroll-margin-top: 5rem;
+}
+
+.fc-demo__video {
+  grid-area: video;
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--fc-radius-lg);
+  background-color: var(--fc-stage);
+}
+
+.fc-demo__heading {
+  grid-area: heading;
+  align-self: end;
+}
+
+.md-typeset .fc-demo__eyebrow {
+  color: var(--fc-brass);
+}
+
+.md-typeset .fc-demo h2 {
+  margin: 0;
+  font-size: clamp(1.8em, 2.5vw, 2.3em);
+  line-height: 1.1;
+}
+
+.fc-demo__copy {
+  grid-area: copy;
+  align-self: start;
+}
+
+.md-typeset .fc-demo__copy > p {
+  margin: 0;
+}
+
+.md-typeset .fc-demo__copy > p:last-child {
+  margin-top: 1em;
+  font-weight: 600;
+}
+
+.fc-demo__links {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: links;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.md-typeset .fc-demo__links > p {
+  flex: none;
+  margin: 0;
+  font-size: 0.88em;
+}
+
+.md-typeset .fc-demo__links details.fc-disclosure {
+  margin: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.md-typeset .fc-demo__links summary {
+  width: fit-content;
+  margin: 0;
+  padding: 0.4rem 1.4rem 0.4rem 0;
+}
+
+.md-typeset .fc-demo__links summary::before {
+  display: none;
+}
+
+.md-typeset .fc-demo__links details[class] > summary::after {
+  top: 0.6rem;
+  right: 0;
+}
+
+.md-typeset .fc-demo__links details ul {
+  margin-left: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.md-typeset .fc-demo__links details ul > li {
+  margin-left: 0;
+}
+
+.fc-demo__links strong {
+  margin-right: 0.4em;
+  color: var(--fc-brass);
+  font: 600 0.9em var(--fc-mono);
+}
+
+.md-typeset .fc-demo__links code {
+  overflow-wrap: anywhere;
 }
 
 .md-typeset .fc-home .tabbed-set {
@@ -1079,6 +1241,20 @@ html .md-footer-meta.md-typeset .fc-footer a:not(:focus, :hover) {
 
 /* ── Responsive ─────────────────────────────────────────── */
 @media screen and (max-width: 76.234375em) {
+  .fc-hero__actions {
+    gap: 0.4rem;
+  }
+
+  .fc-hero__actions .fc-button {
+    gap: 0.25rem;
+    padding: 0 0.5rem;
+    font-size: 0.72rem;
+  }
+
+  .md-typeset .fc-demo {
+    scroll-margin-top: 2.6rem;
+  }
+
   .md-typeset .fc-pipeline > ol {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -1094,6 +1270,11 @@ html .md-footer-meta.md-typeset .fc-footer a:not(:focus, :hover) {
   .md-typeset .fc-features {
     grid-template-columns: 1fr;
   }
+
+  .md-typeset .fc-demo {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "heading" "video" "links" "copy";
+  }
 }
 
 @media screen and (max-width: 44.984375em) {
@@ -1101,17 +1282,27 @@ html .md-footer-meta.md-typeset .fc-footer a:not(:focus, :hover) {
     font-size: 2em;
   }
 
+  .fc-hero__title {
+    font-size: min(10.8vw, 2.2rem);
+  }
+
+  .fc-hero__lead {
+    font-size: 0.86rem;
+  }
+
   .fc-hero__actions .fc-button {
-    flex: 1 1 100%;
+    flex: auto;
+    padding: 0 0.25rem;
+  }
+
+  /* Keep the handle below the sailboat as the divider crosses it. */
+  .fc-compare__knob {
+    top: 60%;
   }
 
   .fc-compare__label {
     top: 0.5rem;
     font-size: 0.5rem;
-  }
-
-  .fc-compare__source {
-    display: none;
   }
 
   .fc-compare__label--ref {
@@ -1132,6 +1323,25 @@ html .md-footer-meta.md-typeset .fc-footer a:not(:focus, :hover) {
 
   .md-typeset table:not([class]) td code {
     white-space: normal;
+  }
+
+  .md-typeset :is(p, li) > code {
+    overflow-wrap: anywhere;
+  }
+}
+
+@media screen and (max-width: 22em) {
+  .fc-button--primary svg {
+    display: none;
+  }
+
+  .fc-lesson .fc-demo__links {
+    gap: 0.15rem;
+    font-size: 0.9em;
+  }
+
+  .md-typeset .fc-lesson .fc-demo__links > p {
+    font-size: 0.61rem;
   }
 }
 

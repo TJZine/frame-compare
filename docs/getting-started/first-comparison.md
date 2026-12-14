@@ -10,16 +10,17 @@ the same configuration and resolves paths consistently.
 
 ## Before you begin
 
-Create or select a workspace with at least two supported files in its input directory.
-For a two-source example, use files such as:
+Put at least two versions of the same video in `comparison_videos/` in your
+workspace. For Windows portable, use the folder inside the active bundle.
+For Docker or a native source install, use the folder in the repository.
+
+Your folder might look like this. You can keep your own filenames.
 
 ```text
 comparison_videos/
 ├── pq10-reference.ts
 └── hlg10-comparison.ts
 ```
-
-The terminal samples below use three releases of the same TV episode.
 
 Supported extensions are `.mkv`, `.mp4`, `.avi`, `.m2ts`, and `.ts`, matched
 case-insensitively.
@@ -102,7 +103,7 @@ Check:
 - frame counts and analysis mode match your intent;
 - publishing remains disabled unless deliberately enabled.
 
-Check the sources, the Reference line, and the frame counts in this output.
+This example compares three releases of the same TV episode.
 
 ``` { .text .fc-output title="Output · frame-compare run --dry-run" }
 No side effects: this dry run validates configuration and input filenames only; it does not write, render, upload, or
@@ -181,7 +182,8 @@ Use the report and screenshot paths in the completed-run summary.
 ## Repeat comparisons
 
 Once configuration and the runtime are established, most later comparisons only need
-the preview and execute stages.
+the preview and execute stages. If you specified `--root`, `--config` or
+other options such as `--no-upload`, keep those options on both commands.
 
 === "Windows portable"
 
@@ -242,13 +244,13 @@ See [Output layout](../reference/output-layout.md) for what each item holds.
 `alignment_diagnostics/` exists only when audio alignment ran.
 
 Open `report.html` while keeping the run folder together. Relative screenshot links
-continue to work when the entire folder is moved or archived. Docker users should use
-the host-open helper or translate `/workspace/generated/` to the host `generated/`
-directory.
+continue to work when the entire folder is moved or archived. With Docker, open `generated/<run-name>/report.html`
+on the host or use the [host helper](docker.md#open-results-on-the-host).
 
 ## Check the result before you share it
 
-Before sharing a result:
+[Open the demo report](../showcase/report.html) to see how these views work,
+or use the report from your own run.
 
 1. Review several frames in **Slider** and **Diff** views.
 2. Check source labels, resolution, HDR/SDR identity, and frame numbers.

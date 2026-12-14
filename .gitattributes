@@ -15,3 +15,6 @@ uv.lock text eol=lf
 tools/windows_portable/portable_archive.py text eol=lf
 tools/windows_portable/portable_runtime.py text eol=lf
 tools/windows_portable/manifest.windows-x64.json text eol=lf
+
+# Regenerate the sample viewer with tools/showcase/sample/prepare.py.
+docs/showcase/report.html text eol=lf linguist-generated=true

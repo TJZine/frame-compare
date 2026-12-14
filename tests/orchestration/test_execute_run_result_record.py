@@ -23,7 +23,7 @@ from .execute_run_helpers import (
     install_fake_frame_render,
 )
 from .preparation_test_support import MINIMAL_CONFIG, create_config
-from .test_preparation_fps import FakeVSLoader as FpsLoader
+from .preparation_test_support import FakeVSLoader as FpsLoader
 
 
 class FailingVSLoader:

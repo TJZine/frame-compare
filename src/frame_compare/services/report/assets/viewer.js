@@ -101,6 +101,7 @@ const ReportViewer = {
         categoryFilterKeys: new Map(),
         imageLoadPromises: new Map(),
         imageRequestToken: 0,
+        diffPending: false,
         mainImageRequests: {
             left: null,
             right: null,
@@ -1901,6 +1902,9 @@ const ReportViewer = {
             return;
         }
 
+        // The inspector already targets the new frame. Cover the previous pair
+        // until both main images for this request are ready, even after a retry.
+        this.refreshMainImageAvailability();
         Promise.all([
             this.ensureImageReady(imageState.leftSrc),
             this.ensureImageReady(imageState.rightSrc),
@@ -2000,6 +2004,7 @@ const ReportViewer = {
 
         if (this.state.mode === 'grid') {
             this.invalidatePendingImageState();
+            this.setDiffPending(false);
             this.hideStageMessage();
             this.clearStatus();
             this.gridView.render();
@@ -2077,6 +2082,7 @@ const ReportViewer = {
 
     clearFrameImages() {
         this.invalidatePendingImageState();
+        this.setDiffPending(this.state.mode === 'diff');
         ['left', 'right'].forEach(side => {
             const request = this.state.mainImageRequests[side];
             this.detachMainImageRequest(request);
@@ -2289,16 +2295,29 @@ const ReportViewer = {
         if (succeeded) this.lens?.sync?.();
     },
 
+    setDiffPending(pending) {
+        if (this.state.diffPending === pending) return;
+        this.state.diffPending = pending;
+        const { reviewBookmark, reviewPreferred, reviewNote, reviewTag } = this.dom;
+        for (const control of [reviewBookmark, reviewPreferred, reviewNote, reviewTag]) {
+            control.disabled = pending;
+        }
+    },
+
     refreshMainImageAvailability() {
-        const unavailable = ['left', 'right']
+        const required = ['left', 'right']
             .map(side => this.state.mainImageRequests[side])
-            .filter(request => (
-                request?.token === this.state.imageRequestToken
-                && request.required
-                && request.status === 'error'
-            ));
+            .filter(request => request?.token === this.state.imageRequestToken && request.required);
+        const unavailable = required.filter(request => request.status === 'error');
+        const pending = this.state.mode === 'diff'
+            && (required.length < 2 || required.some(request => request.status !== 'ready'));
+        this.setDiffPending(pending);
         if (unavailable.length === 0) {
-            this.hideStageMessage();
+            if (pending) {
+                this.showStageMessage(`Loading Diff for frame ${this.currentFrame().number}\u2026`);
+            } else {
+                this.hideStageMessage();
+            }
             this.clearStatus();
             return;
         }

@@ -105,6 +105,31 @@ function reviewStateContracts() {
     assert.deepEqual(state.get(2), record(2));
     assert.deepEqual(JSON.parse(storage.value), document([first]));
 
+    // Stale snapshots only contribute the edited fields, never resurrecting
+    // other deletions or undoing a deliberate replacement in another tab.
+    const shared = new Storage();
+    const a = create(shared);
+    const b = create(shared);
+    a.mutate(0, { bookmark: true });
+    b.mutate(2, { note: 'other frame' });
+    assert.deepEqual(JSON.parse(shared.value).reviews, [
+        { ...record(0), bookmark: true }, record(2, 'other frame'),
+    ]);
+    a.mutate(2, { tag: 'detail' });
+    b.mutate(2, { note: 'revised' });
+    assert.deepEqual(b.get(2), { ...record(2, 'revised'), tag: 'detail' });
+    a.mutate(0, { bookmark: false });
+    b.mutate(2, { tag: null });
+    assert.deepEqual(JSON.parse(a.exportText()).reviews, [record(2, 'revised')]);
+    a.replaceAll([first]);
+    b.mutate(3, { note: 'after import' });
+    assert.deepEqual(JSON.parse(shared.value).reviews, [first, record(3, 'after import')]);
+    shared.getItem = () => { throw new Error('storage unavailable'); };
+    assert.equal(b.mutate(4, { bookmark: true }), false);
+    assert.deepEqual(JSON.parse(b.exportText()).reviews, [
+        first, record(3, 'after import'), { ...record(4), bookmark: true },
+    ]);
+
     // The limit is measured after normalization and accepts supplementary scalars.
     const limit = '😀'.repeat(1000);
     assert.equal(state.mutate(2, { note: limit }), true);

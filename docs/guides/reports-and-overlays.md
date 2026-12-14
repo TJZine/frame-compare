@@ -5,7 +5,14 @@ description: Open the report, switch views, inspect frames, keep review notes, a
 # Reports and overlays
 
 The report is a static HTML page for comparing every rendered frame across your
-sources; it opens in any current browser without a server.
+sources. It opens in any current browser without a server.
+
+[Try the demo report](../showcase/report.html) with six frames from two HDR sources.
+Drag the divider across the sailboat to the right of the sun. On a desktop,
+press <kbd>G</kbd> to compare both images side by side. The demo pairs frames by
+number with audio alignment off. The boat appears in only one shot, a reminder
+to check timing before judging image quality. The demo uses 1920 × 1080 images
+compressed for the web.
 
 <figure class="fc-figure">
   <img src="../images/report-overview.webp" alt="Frame Compare report in Slider mode comparing the EBU DVB PQ10 reference with the HLG10 comparison at frame 1000." width="1600" height="1000" loading="lazy">
@@ -153,12 +160,19 @@ Review notes stay in this browser for this report. The **Review** tab lets you
 bookmark a frame, choose a tag or preferred clip, and write a note of up to
 1000 Unicode scalars.
 
+In **Diff**, wait for both images to load before editing a frame. If one
+fails to load, choose **Retry** or select another frame.
+
 Use **Export review JSON** to keep a copy and **Import review JSON** to load it.
 Import checks that the file matches this report and asks before replacing saved
 notes.
 
-If two tabs edit the same report, the last save wins. If browser storage is
-unavailable or fails, changes last for the current session. Export the notes
+Tabs that share browser storage can edit different frames or different fields
+on the same frame. If both tabs edit the same note, the last save wins.
+Wait for the saved count before closing the tab. In browsers without Web Locks,
+edit in one tab at a time to avoid overlapping saves.
+
+If the viewer says changes will last only for this session, export the notes
 before closing the report to keep a copy.
 
 For each report, this browser also remembers the current frame, view mode, left,

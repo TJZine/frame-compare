@@ -36,6 +36,45 @@ you to `doctor`, while forced review fails.
 3. Pause playback and allow any seek to finish, then choose **Confirm matching frames**.
    This saves the complete set once. Close VSView to resume Frame Compare.
 
+In this example, the first sunset frame is 48 in the reference and 44 in the
+comparison. Watch how to match the cut and confirm the four-frame offset.
+
+<div class="fc-lesson" markdown>
+
+<video class="fc-demo__video" aria-label="Match a scene cut in VSView" controls playsinline preload="none" width="1920" height="1080" poster="../../showcase/vsview.webp" src="../showcase/vsview.mp4"></video>
+
+<div class="fc-demo__links" markdown>
+
+<details class="fc-disclosure" markdown>
+<summary>Video transcript</summary>
+
+- **0:00** At frame 44, Master shows daylight and Encode shows sunset.
+  Find the first sunset frame in each source.
+- **0:04** In Reference, step forward from frame 47. The **Original frame**
+  label shows 48 at the cut.
+- **0:10** In Comparison 1, step forward from frame 43. Encode cuts to
+  sunset at 44. The unlinked reference stays at 48.
+- **0:16** Open **Tool Panel** at the top right and choose **Frame Compare
+  Alignment Review**. Pause and wait for “2/2 frames ready”.
+- **0:23** Check both original frames, Master 48 and Encode 44.
+- **0:27** Choose **Confirm matching frames** once to save the whole set.
+- **0:31** The offset is reference minus comparison, `48 − 44 = +4` frames.
+- **0:35** When “Alignment choices saved” appears, close VSView to resume
+  Frame Compare.
+- **0:38** The sunsets match. The summary reads `Encode +4f · confirmed in VSView`.
+
+[EBU/DVB footage](https://dvb.org/specifications/verification-validation/hevc-test-content/)
+© EBU, shot by Frans de Jong (EBU), PQ10 conversion by Andrew Cotton (BBC),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Tonemapped and edited for this guide.
+
+</details>
+
+Silent · [0:42 MP4](../showcase/vsview.mp4)
+
+</div>
+
+</div>
+
 Browsing and editing never save alignment. The confirmation expresses your intent
 that the listed original frames match; it does not certify which pixels finished
 presenting. Confirmation is disabled while the workspace is playing, seeking,

@@ -72,6 +72,7 @@ async function reviewControllerContracts() {
         },
         document: documentObject,
         window: {
+            navigator: { locks: { request: (_key, action) => action() } },
             setTimeout(callback) { timers.push(callback); },
             confirm(message) {
                 confirmations.push(message);
@@ -223,24 +224,24 @@ async function reviewControllerContracts() {
 
     const savedRecord = () => JSON.parse(storage.value).reviews[0];
     dom.reviewBookmark.checked = false;
-    dom.reviewBookmark.fire('change');
+    await dom.reviewBookmark.fire('change');
     assert.equal(savedRecord().bookmark, false);
     dom.reviewTag.value = 'detail';
-    dom.reviewTag.fire('change');
+    await dom.reviewTag.fire('change');
     assert.equal(savedRecord().tag, 'detail');
     dom.reviewPreferred.value = 'clip:1';
-    dom.reviewPreferred.fire('change');
+    await dom.reviewPreferred.fire('change');
     assert.equal(savedRecord().preferred_clip_id, 'clip:1');
     const note = '😀'.repeat(1000);
     dom.reviewNote.value = note + 'x';
-    dom.reviewNote.fire('input');
+    await dom.reviewNote.fire('input');
     assert.equal(dom.reviewNote.value, note);
     assert.equal(savedRecord().note, note);
     assert.equal(dom.reviewNoteCount.textContent, '1000 / 1000');
 
     const literalNote = '<img src=x onerror=alert(1)>';
     dom.reviewNote.value = literalNote;
-    dom.reviewNote.fire('input');
+    await dom.reviewNote.fire('input');
     assert.equal(savedRecord().note, literalNote);
     viewer.announce('Lens on.');
     controller.render();
@@ -248,7 +249,7 @@ async function reviewControllerContracts() {
     assert.equal(dom.reviewPreferred.replaceCount, 1);
     assert.equal(announcements.at(-1), 'Lens on.');
 
-    dom.reviewExport.click();
+    await dom.reviewExport.click();
     const download = downloads.at(-1);
     assert.equal(download.download, `${reportId}-review.json`);
     const downloadedBlob = objectUrls.get(download.href);
@@ -360,11 +361,11 @@ async function reviewControllerContracts() {
     assert.equal(dom.reviewNote.value, initial.note);
     assert.equal(storage.value, replacedBytes);
     dom.reviewBookmark.checked = false;
-    dom.reviewBookmark.fire('change');
+    await dom.reviewBookmark.fire('change');
     assert.equal(model.get(1).bookmark, false);
     assert.equal(status(), warning);
     assert.equal(announcements.at(-1), warning);
-    dom.reviewExport.click();
+    await dom.reviewExport.click();
     assert.equal(status(), `Review JSON exported. ${warning}`);
 
     for (const [unavailableStorage, expected] of [
@@ -387,7 +388,7 @@ async function reviewControllerContracts() {
     corruptTarget.bind();
     corruptTarget.render();
     dom.reviewBookmark.checked = true;
-    dom.reviewBookmark.fire('change');
+    await dom.reviewBookmark.fire('change');
     assert.equal(corruptTarget.model.status().memoryOnly, true);
     assert.equal(status(), warning);
     confirmed = true;
@@ -414,6 +415,38 @@ async function reviewControllerContracts() {
     assert.equal(status(), 'Review import applied.');
     assert.equal(largeTarget.model.status().count, frameCount);
     assert.equal(largeTarget.model.get(frameCount - 1).note, escapedNote);
+
+    // Once quota fails, new input and export must still follow already queued edits.
+    storage = Object.assign(new Storage(), { failWrite: true });
+    const quota = ReviewState.createController(viewer);
+    quota.bind();
+    quota.render();
+    dom.reviewNote.value = 'first';
+    const firstSave = dom.reviewNote.fire('input');
+    dom.reviewNote.value = 'second';
+    const secondSave = dom.reviewNote.fire('input');
+    await firstSave;
+    assert.equal(quota.model.status().memoryOnly, true);
+    dom.reviewNote.value = 'latest';
+    const lastSave = dom.reviewNote.fire('input');
+    await dom.reviewExport.click();
+    const downloadAfterQuota = objectUrls.get(downloads.at(-1).href);
+    assert.equal(JSON.parse(downloadAfterQuota.parts[0]).reviews[0].note, 'latest');
+    await Promise.all([secondSave, lastSave]);
+    assert.equal(quota.model.get(viewer.state.currentFrameIdx).note, 'latest');
+    assert.equal(storage.writes, 1);
+
+    // A refused lock cannot safely fall back to writing without coordination.
+    storage = new Storage();
+    context.window.navigator.locks.request = () => Promise.reject(new Error('denied'));
+    const denied = ReviewState.createController(viewer);
+    denied.bind();
+    denied.render();
+    dom.reviewBookmark.checked = true;
+    await dom.reviewBookmark.fire('change');
+    assert.equal(status(), warning);
+    assert.equal(storage.writes, 0);
+    assert.equal(JSON.parse(denied.model.exportText()).reviews[0].bookmark, true);
 }
 
 module.exports = { reviewControllerContracts };
