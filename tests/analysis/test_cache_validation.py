@@ -34,6 +34,8 @@ def test_required_cache_load_rejects_misfiled_algorithm(tmp_path: Path) -> None:
         "fingerprint": fingerprint,
         "luminance": [0.5],
         "motion": [0.0],
+        "detail": [128],
+        "lookbehind_luminance": {"1": 0.25},
         "sampled_source_frames": [1],
         "metadata": metadata,
     }
@@ -60,4 +62,48 @@ def test_required_cache_load_rejects_misfiled_algorithm(tmp_path: Path) -> None:
 def test_decode_limits_are_corrupted(tmp_path: Path, content: str) -> None:
     path = cache_file(tmp_path, "fp")
     path.write_text(content, encoding="utf-8")
+    assert load_cached_metrics(tmp_path, "fp").reason == "corrupted"
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid"),
+    [
+        ("detail", None),
+        ("detail", []),
+        ("detail", [0, 255]),
+        ("detail", [-1]),
+        ("detail", [1.0]),
+        ("detail", [True]),
+        ("lookbehind_luminance", None),
+        ("lookbehind_luminance", {}),
+        ("lookbehind_luminance", {"2": 0.0}),
+        ("lookbehind_luminance", {"01": 0.0}),
+        ("lookbehind_luminance", {"1": 0.0, "2": 0.0}),
+        ("lookbehind_luminance", {"1": 1.1}),
+        ("lookbehind_luminance", {"1": "0.5"}),
+    ],
+)
+def test_cache_rejects_invalid_selection_evidence(
+    tmp_path: Path, field: str, invalid: object
+) -> None:
+    metadata = valid_cache_metadata_payload(AnalysisConfig(), frame_count=1)
+    metadata.update(source_frame_count=2, metric_source_start=1, metric_source_end_exclusive=2)
+    payload: dict[str, object] = {
+        "version": CACHE_VERSION,
+        "fingerprint": "fp",
+        "luminance": [0.5],
+        "motion": [0.2],
+        "detail": [128],
+        "lookbehind_luminance": {"1": 0.0},
+        "sampled_source_frames": None,
+        "metadata": metadata,
+    }
+    path = cache_file(tmp_path, "fp")
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert load_cached_metrics(tmp_path, "fp").success
+    if invalid is None:
+        del payload[field]
+    else:
+        payload[field] = invalid
+    path.write_text(json.dumps(payload), encoding="utf-8")
     assert load_cached_metrics(tmp_path, "fp").reason == "corrupted"

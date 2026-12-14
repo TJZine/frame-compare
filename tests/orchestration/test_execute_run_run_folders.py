@@ -461,6 +461,7 @@ enable = false
     ) -> MetricsAcquisition:
         resolved_analysis_source_path = request.analysis_source_path or video_paths[0]
         metric_frame_range = request.metric_frame_range
+        metric_start = metric_frame_range.start if metric_frame_range else 0
         metric_active_rect = request.metric_active_rect
         cache_fingerprint = cache_io.compute_cache_key(
             video_paths,
@@ -472,6 +473,7 @@ enable = false
         metrics = FrameMetrics(
             luminance=[0.1] * (metric_frame_range.frame_count if metric_frame_range else 100),
             motion=[0.0] * (metric_frame_range.frame_count if metric_frame_range else 100),
+            detail=[128] * (metric_frame_range.frame_count if metric_frame_range else 100),
             metadata=MetricsMetadata(
                 frame_count=metric_frame_range.frame_count if metric_frame_range else 100,
                 fps=Fraction(24, 1),
@@ -487,7 +489,7 @@ enable = false
                 source_frame_count=(
                     metric_frame_range.source_frame_count if metric_frame_range else 100
                 ),
-                metric_source_start=metric_frame_range.start if metric_frame_range else 0,
+                metric_source_start=metric_start,
                 metric_source_end_exclusive=(
                     metric_frame_range.end_exclusive if metric_frame_range else 100
                 ),
@@ -498,6 +500,7 @@ enable = false
                 algorithm_identity_json=stable_metric_algorithm_identity_json(config),
                 metric_active_rect=metric_active_rect,
             ),
+            lookbehind_luminance={metric_start: 0.1} if metric_start else {},
         )
         cache_io.save_metrics_cache(metrics, cache_dir)
         return MetricsAcquisition(metrics=metrics, disposition="computed")

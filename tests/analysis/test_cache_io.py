@@ -56,7 +56,7 @@ def test_save_creates_directory(tmp_path: Path) -> None:
         clips=[],
         config=AnalysisConfig(),
     )
-    metrics = FrameMetrics(luminance=[0.0], motion=[0.0], metadata=metadata)
+    metrics = FrameMetrics(luminance=[0.0], motion=[0.0], detail=[0], metadata=metadata)
     save_metrics_cache(metrics, sub_dir)
     assert sub_dir.exists()
     assert (sub_dir / "analysis__fp.compframes").exists()
@@ -71,7 +71,9 @@ def test_save_metrics_cache_uses_atomic_text_write(
         config_fingerprint="fp",
         clips=[],
     )
-    metrics = FrameMetrics(luminance=[0.5] * 10, motion=[0.0] * 10, metadata=metadata)
+    metrics = FrameMetrics(
+        luminance=[0.5] * 10, motion=[0.0] * 10, detail=[128] * 10, metadata=metadata
+    )
     calls: list[tuple[Path, str, str]] = []
 
     def _fake_write(
@@ -101,7 +103,7 @@ def test_pending_interrupt_prevents_atomic_publication(
     from frame_compare.utils.cancellation import _RunInterrupt, cancellation_checkpoint
 
     metadata = MetricsMetadata(frame_count=1, fps=Fraction(24), config_fingerprint="fp", clips=[])
-    metrics = FrameMetrics(luminance=[0.5], motion=[0.0], metadata=metadata)
+    metrics = FrameMetrics(luminance=[0.5], motion=[0.0], detail=[128], metadata=metadata)
     target = tmp_path / "analysis__fp.compframes"
     real_fsync = os.fsync
 

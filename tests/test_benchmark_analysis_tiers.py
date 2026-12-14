@@ -559,6 +559,7 @@ def test_sampled_fidelity_compares_only_mapped_frames() -> None:
     assert result["sample_count"] == 2
     assert result["luminance"]["max_absolute_error"] == pytest.approx(0.0)
     assert result["motion"]["max_absolute_error"] == pytest.approx(0.0)
+    assert result["detail"]["max_absolute_error"] == pytest.approx(0.0)
 
 
 def test_compute_pipeline_excludes_cache_persistence_only() -> None:
@@ -1068,6 +1069,7 @@ def test_main_writes_expected_production_report(
     assert cast(dict[str, object], captured["probe_window"])["window_end_exclusive"] == 29
     report = json.loads(output.read_text(encoding="utf-8"))
     assert report["schema_version"] == 2
+    assert report["config"]["frame_filter"] == "balanced"
     assert report["config"]["selection_window"] == {
         "start_frame": 9,
         "end_frame_exclusive": 29,
@@ -1087,6 +1089,7 @@ def test_main_writes_expected_production_report(
     assert comparison["comparisons"]["dark"]["overlap_count"] == 0
     assert comparison["exact_selected_equality"]["dark"] is False
     assert "quality_category_pool_retention" in comparison
+    assert comparison["quality_category_pool_basis"] == "raw-unfiltered-luminance-and-motion"
     assert comparison["timing_comparison"]["speedup"] == pytest.approx(2.0)
     assert capsys.readouterr().out.strip() == output.as_posix()
 
@@ -1155,6 +1158,7 @@ def _metrics(
     return FrameMetrics(
         luminance=values,
         motion=motion_values,
+        detail=[frame % 256 for frame in frames],
         metadata=MetricsMetadata(
             frame_count=len(frames),
             fps=Fraction(24),

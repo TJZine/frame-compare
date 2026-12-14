@@ -30,6 +30,7 @@ def test_calculate_metrics_uses_custom_vs_loader(mock_key, mock_load, tmp_path):
     strategy_result = MetricComputationResult(
         luminance=[0.1] * 5,
         motion=[0.0] * 5,
+        detail=[128] * 5,
         performance_mode="quality",
         algorithm_id="algorithm-id",
         metric_backend="vapoursynth_planestats",

@@ -41,6 +41,7 @@ random_frame_count = 20
 dark_frame_count = 10
 bright_frame_count = 10
 motion_frame_count = 10
+frame_filter = "off"
 dark_quantile = 0.20
 bright_quantile = 0.80
 ```
@@ -48,6 +49,10 @@ bright_quantile = 0.80
 Use it when comparing a new result with the retained 4K HDR film and 1080p
 animation evidence. Its wider 20%/80% category pools are deliberate research
 settings, not shipped defaults.
+The profile pins the historical ranking policy. Set `frame_filter = "balanced"`
+in a local copy to exercise the default filter. The report records this setting.
+Category-pool retention and sampled ranking compare raw, unfiltered measurements.
+Use the selected frames and their category comparisons to evaluate the filter.
 
 ### Shipped-default quantile control
 

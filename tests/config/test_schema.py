@@ -14,6 +14,7 @@ from frame_compare.config.schema import (
     AnalysisConfig,
     ColorConfig,
     ConfigSchema,
+    FrameFilter,
     ReportConfig,
     RuntimeConfig,
 )
@@ -230,6 +231,7 @@ def test_schema_model_section_defaults_are_representative() -> None:
     assert analysis.dark_frame_count == 0
     assert analysis.bright_frame_count == 0
     assert analysis.motion_frame_count == 0
+    assert analysis.frame_filter is FrameFilter.BALANCED
     assert analysis.performance_mode == AnalysisPerformanceMode.QUALITY
     assert analysis.ignore_lead_seconds == 0.0
     assert analysis.ignore_trail_seconds == 0.0
@@ -439,6 +441,7 @@ def test_sources_config_effective_fps_serializes_num_den_for_toml_round_trip() -
 
 
 def test_schema_model_enums_accept_config_strings_and_reject_unknown_values() -> None:
+    analysis = AnalysisConfig.model_validate({"frame_filter": "strict"})
     screenshots = ScreenshotsConfig.model_validate(
         {
             "geometry_mode": "aligned",
@@ -452,6 +455,7 @@ def test_schema_model_enums_accept_config_strings_and_reject_unknown_values() ->
     logging = LoggingConfig.model_validate({"level": "DEBUG", "format": "json"})
 
     assert screenshots.geometry_mode == ScreenshotGeometryMode.ALIGNED
+    assert analysis.frame_filter is FrameFilter.STRICT
     assert screenshots.active_rect_detection == ScreenshotActiveRectDetection.DIMENSION
     assert screenshots.aligned_scale_policy == ScreenshotAlignedScalePolicy.SMALLEST_ACTIVE
     assert screenshots.overlay_mode == OverlayMode.MINIMAL
@@ -480,6 +484,9 @@ def test_schema_model_enums_accept_config_strings_and_reject_unknown_values() ->
 
     with pytest.raises(ValidationError):
         LoggingConfig.model_validate({"level": "debug"})
+
+    with pytest.raises(ValidationError):
+        AnalysisConfig.model_validate({"frame_filter": "aggressive"})
 
 
 @pytest.mark.parametrize(

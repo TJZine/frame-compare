@@ -11,6 +11,7 @@ from pydantic_settings import (
 
 from frame_compare.config.schema_enums import (
     AnalysisPerformanceMode,
+    FrameFilter,
     LogFormat,
     LogLevel,
     OverlayMode,
@@ -93,6 +94,7 @@ __all__ = [
     "AudioAlignmentConfig",
     "ColorConfig",
     "ConfigSchema",
+    "FrameFilter",
     "LogFormat",
     "LogLevel",
     "LoggingConfig",

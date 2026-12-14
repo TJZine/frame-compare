@@ -66,6 +66,7 @@ def test_request_aware_cache_load_rejects_mismatched_provenance(tmp_path: Path) 
     metrics = FrameMetrics(
         luminance=[0.5],
         motion=[0.0],
+        detail=[128],
         metadata=MetricsMetadata(
             frame_count=1,
             fps=Fraction(24, 1),
@@ -109,6 +110,8 @@ def test_request_aware_cache_load_rejects_mismatched_algorithm_metadata(
         "fingerprint": "fp",
         "luminance": [0.5],
         "motion": [0.0],
+        "detail": [128],
+        "lookbehind_luminance": {},
         "metadata": metadata,
         "sampled_source_frames": None,
     }
@@ -158,7 +161,13 @@ def test_windowed_cache_request_rejects_different_range(tmp_path: Path) -> None:
         algorithm_identity_json=stable_metric_algorithm_identity_json(config),
     )
     save_metrics_cache(
-        FrameMetrics(luminance=[0.1, 0.2, 0.3], motion=[0.4, 0.5, 0.6], metadata=metadata),
+        FrameMetrics(
+            luminance=[0.1, 0.2, 0.3],
+            motion=[0.4, 0.5, 0.6],
+            detail=[1, 2, 3],
+            metadata=metadata,
+            lookbehind_luminance={20: 0.1},
+        ),
         tmp_path,
     )
     mismatched_request = MetricCacheRequest(
@@ -191,6 +200,8 @@ def test_load_cache_retains_content_derived_active_rect_identity(tmp_path: Path)
                 "fingerprint": "fp",
                 "luminance": [0.1],
                 "motion": [0.0],
+                "detail": [128],
+                "lookbehind_luminance": {},
                 "sampled_source_frames": None,
                 "metadata": metadata,
             }
@@ -224,7 +235,7 @@ def test_cache_roundtrip_accepts_long_canonical_fps_ratio(tmp_path: Path) -> Non
     )
 
     save_metrics_cache(
-        FrameMetrics(luminance=[0.5], motion=[0.0], metadata=metadata),
+        FrameMetrics(luminance=[0.5], motion=[0.0], detail=[128], metadata=metadata),
         tmp_path,
     )
     payload = json.loads((tmp_path / "analysis__long-fps.compframes").read_text())
@@ -305,8 +316,20 @@ def test_metrics_cache_roundtrip_cases(tmp_path: Path, case: str) -> None:
         "window": [0.4, 0.5, 0.6],
         "sparse": [0.1, 0.2, 0.3, 0.4, 0.5],
     }[case]
+    lookbehind_luminance = (
+        {frame: frame / 100 for frame in sampled_frames}
+        if sampled_frames is not None
+        else {20: 0.17}
+        if case == "window"
+        else {}
+    )
     metrics = FrameMetrics(
-        luminance=luminance, motion=motion, metadata=metadata, sampled_source_frames=sampled_frames
+        luminance=luminance,
+        motion=motion,
+        detail=[0, 255, 1, 21, 3][: metadata.frame_count],
+        metadata=metadata,
+        sampled_source_frames=sampled_frames,
+        lookbehind_luminance=lookbehind_luminance,
     )
     save_metrics_cache(metrics, tmp_path)
     result = (
@@ -316,6 +339,8 @@ def test_metrics_cache_roundtrip_cases(tmp_path: Path, case: str) -> None:
     )
     assert result.success is True
     assert result.metrics is not None
+    assert result.metrics.detail == metrics.detail
+    assert result.metrics.lookbehind_luminance == lookbehind_luminance
     if case == "basic":
         assert (tmp_path / f"v1__{fingerprint}.compframes").exists()
         assert result.metrics.luminance == [0.1, 0.2, 0.3]

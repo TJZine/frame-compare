@@ -313,6 +313,7 @@ def _select_frames_for_selection_domain(
         or metrics.metadata.metric_source_end_exclusive != expected_metric_start + frame_count
         or len(metrics.luminance) != metrics.metadata.frame_count
         or len(metrics.motion) != metrics.metadata.frame_count
+        or len(metrics.detail) != metrics.metadata.frame_count
     ):
         raise MetricsCalculationError(
             "Analysis metrics do not match the requested selection window"

@@ -19,7 +19,7 @@ from frame_compare.analysis.metric_identity import (
     metric_backend,
     stable_metric_algorithm_identity_json,
 )
-from frame_compare.analysis.sampling import plan_performance_bursts
+from frame_compare.analysis.sampling import PERFORMANCE_BURST_COUNT, plan_performance_bursts
 from frame_compare.analysis.types import (
     ActiveRectAlgorithmId,
     ActiveRectDetectionMode,
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 CACHE_FILE_EXTENSION: str = ".compframes"
 CACHE_LABEL_MAX_LENGTH: int = 80
-CACHE_VERSION: int = 9
+CACHE_VERSION: int = 10
 _SAFE_LABEL_CHARS = re.compile(r"[^a-z0-9._-]+")
 _MULTI_SEPARATOR = re.compile(r"[-_.]{2,}")
 
@@ -49,6 +49,7 @@ type _FrameIndex = Annotated[StrictInt, Field(ge=0, le=2**31 - 1)]
 type _PositiveFrameCount = Annotated[StrictInt, Field(ge=1, le=2**31 - 1)]
 type _FiniteFloat = Annotated[StrictFloat, Field(allow_inf_nan=False)]
 type _MetricScore = Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)]
+type _DetailScore = Annotated[StrictInt, Field(ge=0, le=255)]
 
 
 class _CachedClipIdentity(BaseModel):
@@ -123,6 +124,10 @@ class _MetricsCacheFile(BaseModel):
     fingerprint: StrictStr
     luminance: list[_MetricScore]
     motion: list[_MetricScore]
+    detail: list[_DetailScore]
+    lookbehind_luminance: Annotated[
+        dict[StrictStr, _MetricScore], Field(max_length=PERFORMANCE_BURST_COUNT)
+    ]
     sampled_source_frames: list[_FrameIndex] | None
     metadata: _CachedMetricsMetadata
 
@@ -310,9 +315,11 @@ def load_cached_metrics(
         if data.fingerprint != fingerprint:
             return CacheLoadResult(success=False, reason="mismatched_inputs")
         samples = data.sampled_source_frames
+        window_start = data.metadata.metric_source_start
+        lookbehind_frames: set[int] = {window_start} if window_start else set()
         if data.metadata.performance_mode == "performance" and samples is not None:
             bursts = plan_performance_bursts(
-                window_start=data.metadata.metric_source_start,
+                window_start=window_start,
                 window_end_exclusive=data.metadata.metric_source_end_exclusive,
             )
             expected = (
@@ -320,11 +327,19 @@ def load_cached_metrics(
             )
             if any(stored != planned for stored, planned in zip_longest(samples, expected)):
                 return CacheLoadResult(success=False, reason="corrupted")
+            lookbehind_frames = {burst.start for burst in bursts if burst.start > 0}
+        expected_keys = {str(frame) for frame in lookbehind_frames}
+        if data.lookbehind_luminance.keys() != expected_keys:
+            return CacheLoadResult(success=False, reason="corrupted")
         metrics = FrameMetrics(
             luminance=data.luminance,
             motion=data.motion,
+            detail=data.detail,
             metadata=data.metadata.to_metadata(data.fingerprint),
             sampled_source_frames=None if samples is None else tuple(samples),
+            lookbehind_luminance={
+                frame: data.lookbehind_luminance[str(frame)] for frame in sorted(lookbehind_frames)
+            },
         )
     except (OSError, ValueError, TypeError, ZeroDivisionError, OverflowError, RecursionError):
         return CacheLoadResult(success=False, reason="corrupted")
@@ -393,6 +408,11 @@ def save_metrics_cache(metrics: FrameMetrics, cache_dir: Path) -> None:
         "fingerprint": metrics.metadata.config_fingerprint,
         "luminance": list(metrics.luminance),
         "motion": list(metrics.motion),
+        "detail": list(metrics.detail),
+        "lookbehind_luminance": {
+            str(frame): luminance
+            for frame, luminance in sorted(metrics.lookbehind_luminance.items())
+        },
         "sampled_source_frames": (
             None if metrics.sampled_source_frames is None else list(metrics.sampled_source_frames)
         ),

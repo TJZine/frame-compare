@@ -495,19 +495,20 @@ def test_execute_run_no_cache_recomputes_warm_full_window_retry(
     ) -> MetricComputationResult:
         start, end = metric_frame_range.start, metric_frame_range.end_exclusive
         computed_ranges.append((start, end))
+        bursts = plan_performance_bursts(window_start=start, window_end_exclusive=end)
         frames = tuple(
-            frame
-            for burst in plan_performance_bursts(window_start=start, window_end_exclusive=end)
-            for frame in range(burst.start, burst.end_exclusive)
+            frame for burst in bursts for frame in range(burst.start, burst.end_exclusive)
         )
         return MetricComputationResult(
             luminance=[0.1] * len(frames),
             motion=[0.0] * len(frames),
+            detail=[128] * len(frames),
             performance_mode=analysis.performance_mode.value,
             algorithm_id=metric_algorithm_id(analysis),
             metric_backend=metric_backend(analysis),
             algorithm_identity_json=stable_metric_algorithm_identity_json(analysis),
             sampled_source_frames=frames,
+            lookbehind_luminance={burst.start: 0.1 for burst in bursts if burst.start},
         )
 
     # Keep actual metric cache admission, selection and writes. Supply the native
@@ -770,6 +771,8 @@ def test_execute_run_refuses_invalid_performance_cache_and_repairs_in_normal_mod
         )
         payload["luminance"] = [0.1] * 4
         payload["motion"] = [0.2] * 4
+        payload["detail"] = [128] * 4
+        payload["lookbehind_luminance"] = {str(payload["metadata"]["metric_source_start"]): 0.1}
         payload["sampled_source_frames"] = None
     cache_path.write_text(json.dumps(payload), encoding="utf-8")
     rendered = install_fake_frame_render(monkeypatch)
@@ -798,11 +801,13 @@ def test_execute_run_refuses_invalid_performance_cache_and_repairs_in_normal_mod
         lambda *args, **kwargs: MetricComputationResult(
             luminance=[0.1],
             motion=[0.2],
+            detail=[128],
             performance_mode="performance",
             algorithm_id=metric_algorithm_id(config.analysis),
             metric_backend=metric_backend(config.analysis),
             algorithm_identity_json=stable_metric_algorithm_identity_json(config.analysis),
             sampled_source_frames=(49,),
+            lookbehind_luminance={49: 0.1},
         ),
     )
     result = asyncio.run(
