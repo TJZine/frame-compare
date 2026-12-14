@@ -527,10 +527,12 @@
       "version": "1.16.0",
       "selection_kind": "tag",
       "source_ref": "v1.16.0",
+      "source_commit": "1024874c5919305883187e2953de8fcb4c3d7fa6",
       "license": "BSD-3-Clause",
-      "source_url": "https://chromium.googlesource.com/webm/libvpx/+archive/refs/tags/v1.16.0.tar.gz",
-      "sha256": "3530f4132c98c80cce7f788c0acacab4129c3caafeca8318d8569130c191f6fa",
-      "bytes": 5683826
+      "source_url": "https://codeload.github.com/webmproject/libvpx/tar.gz/1024874c5919305883187e2953de8fcb4c3d7fa6",
+      "sha256": "274c00c0b21f03a9152e324b1989f73b74268aa8545b39ef5faccc50fdb56393",
+      "bytes": 5637178,
+      "notes": "The WebM mirror and Chromium upstream resolve v1.16.0 to the same commit. The Gitiles archive embeds request-time timestamps."
     },
     {
       "name": "libxml2",
