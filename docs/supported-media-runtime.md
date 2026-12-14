@@ -244,15 +244,20 @@ and bundle inventory identify the runtime pins and fingerprints for each bundle.
 
 ## Licensing and corresponding source
 
-The Windows portable runtime remains free of GPL/nonfree FFmpeg artifacts. The
-Docker runtime instead uses Debian's GPL-enabled FFmpeg package because its required
-integration fixtures use `libx264` and `libx265`. Neither runtime selects nonfree
-FFmpeg components.
+The standalone BtbN tools on Windows use the LGPL build. Plugin DLLs can
+embed separate builds of FFmpeg. BestSource R23 embeds revision `28fda48`
+with `--enable-gpl --enable-version3`. The L-SMASH-Works 1310 Windows
+[wheel recipe](https://github.com/HomeOfAviSynthPlusEvolution/L-SMASH-Works/blob/7e65185d3f08ba4ad191e9a5cbba3e2c6fd3bb67/.github/workflows/publish-pypi.yml)
+also enables GPL. Confirm the wheel's exact build flags before publication.
+The current Windows bundle therefore fails the GPL-free FFmpeg acceptance
+criterion. Docker uses Debian's GPL-enabled FFmpeg for integration fixtures
+that use `libx264` and `libx265`.
 
 | Component | License profile |
 | --- | --- |
 | VapourSynth | LGPL-2.1-or-later |
-| L-SMASH-Works source | ISC; distributed plugin binary also carries linked-library obligations |
+| L-SMASH-Works | ISC source, with GPL-2.0-or-later FFmpeg in the Windows wheel recipe |
+| BestSource | MIT source, with GPL-3.0-or-later FFmpeg in the Windows DLL |
 | L-SMASH | ISC |
 | OBUParse | ISC |
 | FFMS2 | MIT |
@@ -261,11 +266,12 @@ FFmpeg components.
 | libdovi | MIT |
 | VSView | EUPL-1.2 plus the bundled MIT/Apache-2.0/ISC/OFL-1.1 components declared by its distribution metadata |
 | PySide6 family | LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only, as advertised by the distribution metadata |
+| Qt libraries | Terms vary by module. The open-source licenses for [Charts](https://doc.qt.io/qt-6/qtcharts-index.html) and [Graphs](https://doc.qt.io/qt-6/qtgraphs-index.html) require GPLv3. |
 | Windows BtbN FFmpeg | LGPL-only |
 | Docker Debian FFmpeg | GPL-2.0-or-later |
 
-The Windows manifest vendors exact notices for the selected binaries and records the
-corresponding source of statically bundled L-SMASH-Works dependencies. Build scripts
+The Windows manifest identifies the vendored notices and records source
+archives for the listed dependencies. Build scripts
 verify every artifact's exact byte size and SHA-256 and stop on mismatch. The bundle
 inventory records installed distributions, native artifacts, source URLs, license
 paths, and hashes. The Docker image also retains Debian FFmpeg's package copyright
@@ -279,6 +285,9 @@ BtbN FFmpeg executable is unchanged. These exclusions are checked in the assembl
 tree and in the exact ZIP before upload. See the
 [packed ZIP proof in the engineering runbook](ENGINEERING_RUNBOOK.md#windows-portable-release-path-verification).
 
+Qt PDF retains PDFium and its dependencies even when the browser runtime is
+excluded. The portable `licenses/` directory includes their [third-party
+notices](https://doc.qt.io/qtpdf/qtpdf-licensing.html) in `*--QtPdf-NOTICES.txt`.
 The deployed Qt subset requires matching third-party notices, SBOM and provenance
 records, a distributor-controlled corresponding-source offer, and legal review.
 The [final-artifact security evidence](ENGINEERING_RUNBOOK.md#final-artifact-security-evidence)

@@ -29,6 +29,23 @@
       "license": {
         "spdx": "LGPL-3.0-or-later",
         "url": "https://ffmpeg.org/legal.html",
+        "files": [
+          {
+            "path": "licenses/ffmpeg/Opus-COPYING.txt",
+            "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+            "source_url": "https://raw.githubusercontent.com/xiph/opus/f1afc4222aff7c5456d27581ec618ae64158fbe1/COPYING"
+          },
+          {
+            "path": "licenses/lsmash-works/dependencies/libvpx-LICENSE.txt",
+            "sha256": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615",
+            "source_url": "https://raw.githubusercontent.com/webmproject/libvpx/7e000a41a7727d5b9477dbbe5727431560d6a16c/LICENSE"
+          },
+          {
+            "path": "licenses/lsmash-works/dependencies/libvpx-PATENTS.txt",
+            "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+            "source_url": "https://raw.githubusercontent.com/webmproject/libvpx/7e000a41a7727d5b9477dbbe5727431560d6a16c/PATENTS"
+          }
+        ],
         "notes": "The archive includes a LICENSE.txt file; distribute it with the bundle."
       },
       "install": {
@@ -110,9 +127,14 @@
       "sha256": "8197e2c901ff7b9ac651a66819986bfd993767a0b656a8d11c8f5b53829d2f6b",
       "bytes": 11530241,
       "license": {
-        "spdx": "ISC AND LGPL-2.1-or-later AND Zlib AND BSD-2-Clause AND MIT AND BSD-3-Clause",
+        "spdx": "ISC AND GPL-2.0-or-later AND Zlib AND BSD-2-Clause AND MIT AND BSD-3-Clause",
         "url": "https://raw.githubusercontent.com/HomeOfAviSynthPlusEvolution/L-SMASH-Works/7e65185d3f08ba4ad191e9a5cbba3e2c6fd3bb67/VapourSynth/LICENSE",
         "files": [
+          {
+            "path": "licenses/lsmash-works/dependencies/FFmpeg-COPYING.GPLv2.txt",
+            "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+            "source_url": "https://raw.githubusercontent.com/HomeOfAviSynthPlusEvolution/FFmpeg/39c24f36247f370864ce86ebdf2aa936151f4bfc/COPYING.GPLv2"
+          },
           {
             "path": "licenses/lsmash-works/VapourSynth-LICENSE.txt",
             "sha256": "2e1252454a8fcc24144ce94173d6cf90cc7a10954007efd4a2a0f58eec4c73cb",
@@ -179,7 +201,7 @@
             "source_url": "https://raw.githubusercontent.com/webmproject/libvpx/v1.16.0/PATENTS"
           }
         ],
-        "notes": "The upstream 1310 Windows wheel DLL statically incorporates the release-declared media libraries below. The bundle preserves each corresponding source and license notice; PE import validation permits only Windows/UCRT system DLL dependencies."
+        "notes": "The Windows wheel build recipe enables GPL in its static FFmpeg build. Verify the configuration of the distributed DLL before publication."
       },
       "install": {
         "type": "python_wheel"
@@ -381,6 +403,11 @@
             "path": "licenses/common/LGPL-3.0.txt",
             "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
             "source_url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz"
+          },
+          {
+            "path": "licenses/qt/QtPdf-NOTICES.txt",
+            "sha256": "81908f55c9c39173c0faee34402362f0041fd08a9d2353574a9e7c1057199bcf",
+            "source_url": "https://download.qt.io/online/qtsdkrepository/all_os/extensions/qtwebengine/6121/61400/src_doc_examples/extensions.qtwebengine.6121.61400.src/6.12.1-0-202611261246qtwebengine-everywhere-src-6.140.0.tar.xz"
           }
         ]
       },
@@ -430,8 +457,9 @@
       "sha256": "b9fe5a88aa0e6501e45320049f9cf8d2d6978e77d8e75ee84ea6090e9ecca2fa",
       "bytes": 16086999,
       "license": {
-        "spdx": "MIT",
-        "url": "https://github.com/vapoursynth/bestsource/blob/R23/LICENSE"
+        "spdx": "MIT AND GPL-3.0-or-later",
+        "url": "https://github.com/vapoursynth/bestsource/blob/R23/LICENSE",
+        "notes": "BestSource is MIT. Its Windows DLL includes FFmpeg built with --enable-gpl and --enable-version3. The GPLv3 text is in licenses/frame-compare-LICENSE.txt."
       },
       "install": { "type": "python_wheel" },
       "source_kind": "release",
@@ -472,16 +500,28 @@
       "bytes": 1713950
     },
     {
+      "name": "FFmpeg (BestSource R23 Windows wheel)",
+      "version": "commit 28fda48e0bf6d9b47d450250f769a58998f0491f",
+      "selection_kind": "commit",
+      "source_ref": "28fda48e0bf6d9b47d450250f769a58998f0491f",
+      "source_commit": "28fda48e0bf6d9b47d450250f769a58998f0491f",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/28fda48e0bf6d9b47d450250f769a58998f0491f",
+      "sha256": "8639e4aa8b41fa5af786ba8a8ff438c59fb35c186a86b8bcd677b3c230118856",
+      "bytes": 18049451,
+      "notes": "libbestsource.dll identifies git-2026-10-28-28fda48. This archive covers FFmpeg itself. Its external libraries require separate verification."
+    },
+    {
       "name": "FFmpeg (L-SMASH-Works 1310 build)",
       "version": "commit 39c24f36247f370864ce86ebdf2aa936151f4bfc",
       "selection_kind": "commit",
       "source_ref": "39c24f36247f370864ce86ebdf2aa936151f4bfc",
-      "license": "LGPL-2.1-or-later",
+      "license": "GPL-2.0-or-later",
       "source_url": "https://codeload.github.com/HomeOfAviSynthPlusEvolution/FFmpeg/tar.gz/39c24f36247f370864ce86ebdf2aa936151f4bfc",
       "sha256": "e3298a272e0adc1bde78f703a1f7916e7cb25d05b6239931af95db1b4cbcf4d1",
       "bytes": 17385590,
       "source_commit": "39c24f36247f370864ce86ebdf2aa936151f4bfc",
-      "notes": "Exact FFmpeg fork revision declared by the upstream L-SMASH-Works 1310 Windows release; distinct from Frame Compare\u2019s standalone BtbN FFmpeg artifact."
+      "notes": "The 1310 release identifies this fork revision. The PyPI source distribution enables --enable-gpl in .github/workflows/publish-pypi.yml. The license profile reflects that recipe pending wheel-specific verification."
     },
     {
       "name": "L-SMASH",
@@ -535,6 +575,18 @@
       "notes": "The WebM mirror and Chromium upstream resolve v1.16.0 to the same commit. The Gitiles archive embeds request-time timestamps."
     },
     {
+      "name": "libvpx (BtbN FFmpeg)",
+      "version": "commit 7e000a41a7727d5b9477dbbe5727431560d6a16c",
+      "selection_kind": "commit",
+      "source_ref": "7e000a41a7727d5b9477dbbe5727431560d6a16c",
+      "source_commit": "7e000a41a7727d5b9477dbbe5727431560d6a16c",
+      "license": "BSD-3-Clause",
+      "source_url": "https://codeload.github.com/webmproject/libvpx/tar.gz/7e000a41a7727d5b9477dbbe5727431560d6a16c",
+      "sha256": "a70d5a4bbbd0e08761b177ecd0b012a67e130002e100533a8173f1213c6432db",
+      "bytes": 5731483,
+      "notes": "Pinned in scripts.d/50-libvpx.sh of the selected BtbN build recipe. The license and patent notices match those for L-SMASH-Works."
+    },
+    {
       "name": "libxml2",
       "version": "2.15.3",
       "selection_kind": "tag",
@@ -578,15 +630,27 @@
       "source_commit": "a67fcab9cd9d56c866a7a860f8c4aeb91b8817e8"
     },
     {
+      "name": "Opus (BtbN FFmpeg)",
+      "version": "commit f1afc4222aff7c5456d27581ec618ae64158fbe1",
+      "selection_kind": "commit",
+      "source_ref": "f1afc4222aff7c5456d27581ec618ae64158fbe1",
+      "source_commit": "f1afc4222aff7c5456d27581ec618ae64158fbe1",
+      "license": "BSD-3-Clause",
+      "source_url": "https://codeload.github.com/xiph/opus/tar.gz/f1afc4222aff7c5456d27581ec618ae64158fbe1",
+      "sha256": "4d905fc26579de9a034bd6179422a7b87bdb5c0c8b579f45b8e83095ced7ce6d",
+      "bytes": 4965386,
+      "notes": "Pinned in scripts.d/50-libopus.sh of the selected BtbN build recipe."
+    },
+    {
       "name": "Qt",
       "version": "6.12.1",
       "selection_kind": "release",
       "source_ref": "6.12.1",
-      "license": "LGPL-3.0-only",
+      "license": "LGPL-3.0-only AND GPL-3.0-only",
       "source_url": "https://download.qt.io/official_releases/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz",
       "sha256": "cedb7a6dd4aec5d1c9d03df46028a523c9a274869528a6f3041667f47d14966f",
       "bytes": 444372928,
-      "notes": "Corresponding source for the Qt 6.12.1 libraries bundled in the PySide6 wheels. The separately versioned Qt PDF 6.140.0 source is inventoried independently."
+      "notes": "Terms vary by module. Qt Charts and Qt Graphs use GPLv3 under the open-source option. PySide6 wheel metadata describes the bindings. The separately versioned Qt PDF 6.140.0 source is inventoried independently."
     },
     {
       "name": "Qt PDF (Qt WebEngine source tree)",

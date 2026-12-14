@@ -1647,6 +1647,12 @@ def test_windows_portable_bundle_inventory_is_sorted_exact_and_path_safe(
     assert "Inter 4.1: https://github.com/rsms/inter/releases/tag/v4.1" in source_urls
     notices = (bundle / "licenses" / "THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8")
     assert "Inter 4.1 (OFL-1.1)" in notices
+    assert "FFmpeg (BestSource R23 Windows wheel)" in notices
+    assert "Qt 6.12.1 (LGPL-3.0-only AND GPL-3.0-only)" in notices
+    pdf_notice = next((bundle / "licenses").glob("*--QtPdf-NOTICES.txt"))
+    assert "Copyright 2014 The PDFium Authors" in pdf_notice.read_text(encoding="utf-8")
+    opus_notice = next((bundle / "licenses").glob("*--Opus-COPYING.txt"))
+    assert "Xiph.Org" in opus_notice.read_text(encoding="utf-8")
     for text in (source_urls, notices, json.dumps(inventory)):
         assert "System233" not in text
         assert "qt-multimedia-ffmpeg-" not in text

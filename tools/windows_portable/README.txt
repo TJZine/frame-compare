@@ -125,13 +125,14 @@ THIRD-PARTY LICENSES / SOURCE AVAILABILITY:
       tools\windows_portable\licenses\
     The build SHA256-verifies those vendored license texts before copying them
     into the bundle.
-  - PySide6/Qt LGPL-3.0 notices are copied from manifest-declared, SHA256-verified
-    repository files. Wheel-specific notices under *.dist-info\licenses are
-    copied as well.
+  - Qt terms vary by module. Qt Charts and Qt Graphs use GPLv3. See
+    licenses\*--QtPdf-NOTICES.txt for PDFium and related notices.
+    Wheel-specific notices under *.dist-info\licenses are copied as well.
   - VSView plays audio through Qt Multimedia's native Windows backend. The
     portable deployment excludes Qt's FFmpeg plugin and DLLs and the unused Qt
-    WebEngine/Chromium runtime files. It includes the standalone BtbN FFmpeg
-    executable.
+    WebEngine browser runtime. The standalone BtbN FFmpeg tools use the LGPL
+    build. BestSource includes its own GPL-enabled FFmpeg. The L-SMASH-Works
+    Windows wheel recipe also enables GPL.
   - Deterministic component versions, declared license metadata, copied
     license/notice hashes, requirements-lock fingerprint, exact Frame Compare
     source commit/archive, and build/install script inventory are shipped in:
