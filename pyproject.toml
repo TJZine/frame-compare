@@ -57,7 +57,7 @@ requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.sdist]
-exclude = [".claude/", ".codex/", ".handoff/"]
+exclude = [".claude/", ".codex/", ".handoff/", "/docs/plans/", "/docs/showcase/"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/frame_compare"]
