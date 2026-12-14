@@ -2958,6 +2958,8 @@ def test_fullscreen_help_and_inspector_are_reachable_with_trusted_input(tmp_path
         await command('Emulation.setDeviceMetricsOverride', {
             width: 1366, height: 1000, deviceScaleFactor: 1, mobile: false,
         });
+        // The initial Diff loading message blocks pointer input to the palette.
+        await until(hit('#btn-fullscreen'));
         await click('#btn-fullscreen');
         await until('Boolean(document.fullscreenElement)');
         assert.equal(await evaluate("getComputedStyle(document.querySelector('.rv-controls')).display"), 'none');
