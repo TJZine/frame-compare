@@ -408,8 +408,9 @@ def test_stable_refuses_rc_without_complete_equal_tree(defect: str) -> None:
     assert not github.mutations
 
 
-def test_stable_plans_publication_from_equal_tree_at_different_commit() -> None:
+def test_stable_accepts_squashed_rc_with_equal_tree_and_no_shared_tip() -> None:
     github, history = GitHub(), History()
+    history.ancestry.clear()
     legacy = github.add_release("v0.6.1")
     legacy["assets"].clear()
     stale = github.add_release(STABLE, draft=True, workflow_owned=True)

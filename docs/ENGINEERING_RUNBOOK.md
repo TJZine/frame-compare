@@ -687,8 +687,11 @@ any Docker images the project distributes.
 
 #### Stable promotion
 
-1. After accepting the RC, open a PR from `pre-release` to `main` and merge it
-   with a merge commit. Keep the accepted source tree intact.
+1. After accepting the RC, keep `pre-release` frozen through synchronization.
+   Open a PR from `pre-release` to `main`. Verify that `main` is still an
+   ancestor of the accepted RC and that the PR head is that RC. Choose
+   **Squash and merge** with the title `chore(release): X.Y.Z` and a short summary.
+   Keep `pre-release`. The new single-parent commit must have the RC's tree.
 2. On the push, the stable workflow reads the live `main` head. Before a new
    publication, it requires a complete published RC of the same version with
    a tree identical to that head. If the tree differs, return to RC acceptance.
@@ -717,12 +720,21 @@ can still repair the Release Please label.
 
 #### Start the next release cycle
 
-1. Resolve the published stable tag via `refs/tags/vX.Y.Z` and start the next
-   version branch at its exact commit. Before merging the branch into
-   `pre-release`, apply the [native binary publication prerequisite](#native-binary-publication-prerequisite)
-   when applicable. Use a merge commit to bring the stable commit into
-   `pre-release` history before the next preparation cycle while preserving the
-   promotion's ancestry.
+1. After stable publication, fetch both branches and the stable tag. Verify
+   that `refs/tags/vX.Y.Z^{commit}` resolves to `origin/main` and that
+   `git diff --exit-code origin/pre-release origin/main` shows no changes.
+   The squash created a new commit that `pre-release` does not yet contain.
+   From `origin/pre-release`, create a temporary branch and run
+   `git merge --no-ff origin/main -m "chore: sync vX.Y.Z release history"`.
+   Verify the merge tree still matches the tag. If the trees differ, stop
+   and reconcile the unexpected changes before proceeding.
+   Push the temporary branch and open a PR targeting `pre-release`. Use
+   **Create a merge commit** after checks pass. This keeps the PR current
+   with the protected base even though the diff is empty. Fetch again and
+   verify `git merge-base --is-ancestor origin/main origin/pre-release` and
+   the empty diff. Start the next version branch from this synchronized
+   `origin/pre-release` head. Apply the [native binary publication prerequisite](#native-binary-publication-prerequisite)
+   when applicable before integrating changes.
 2. Release Please observes pushes to `pre-release` and prepares version and
    changelog PRs there. Its guard waits for a published stable release of the
    manifest version and for the stable tag's commit to be in the branch history.
@@ -754,8 +766,8 @@ can still repair the Release Please label.
    first integration merge.
 
    - Enable merge commits and keep squash merges available for feature PRs.
-   - Remove linear-history requirements on `main` and `pre-release` so both
-     can accept merge commits. Keep both branches protected against direct
+   - Require linear history and squash-only PRs on `main`. Require merge
+     commits on `pre-release`. Keep both branches protected against direct
      unauthorized writes, force pushes, and deletion. Keep `pre-release`
      protected from automatic deletion after promotion.
    - Replace required checks for the old unsigned verifier, signer, and
@@ -778,8 +790,9 @@ can still repair the Release Please label.
    issued ZIP and accept the RC. Expect `v0.7.0-rc.1` when there are no prior tags.
    As part of acceptance, run the issued ZIP's `install.cmd` over an active v0.6.1
    test installation and check comparisons, run history, and config after carry-over.
-5. Promote `pre-release` into `main` with a merge commit. Check that `v0.7.0`
-   is published with two assets and the 0.7.0 notes. The label job accepts
+5. Squash `pre-release` into `main` per [stable promotion](#stable-promotion).
+   Check that `v0.7.0` is published with two assets and the 0.7.0 notes.
+   The label job accepts
    the absence of a Release Please PR for this manually prepared version.
 6. After promotion, Dependabot reads the default branch configuration that
    targets `pre-release`. Retarget or close open PRs against `staging` and review
@@ -790,8 +803,8 @@ can still repair the Release Please label.
    the `BRANCH_MAINTENANCE_CLIENT_ID` variable, the
    `BRANCH_MAINTENANCE_PRIVATE_KEY` secret, and the branch-maintenance App
    bypass. Keep historical release and archive tags.
-7. [Start the next release cycle](#start-the-next-release-cycle) from
-   `refs/tags/v0.7.0`. Check the first Release Please PR and its eventual stable label.
+7. [Synchronize the stable tag and start the next release cycle](#start-the-next-release-cycle).
+   Check the first Release Please PR and its eventual stable label.
 
 Local workflow checks:
 

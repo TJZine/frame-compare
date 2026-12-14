@@ -50,8 +50,8 @@ tracked `.codanna/settings.toml.in` template; never commit the rendered
 ## Branch and pull request workflow
 
 ```text
-feature branch --squash--> vX.Y.Z --merge commit--> pre-release --merge commit--> main
-                                                   release candidate             stable
+feature branch --squash--> vX.Y.Z --merge commit--> pre-release --squash--> main
+                                                   release candidate       stable
 ```
 
 1. Start from the base branch named in the issue, handoff, or maintainer request.
@@ -69,14 +69,17 @@ feature branch --squash--> vX.Y.Z --merge commit--> pre-release --merge commit--
 5. Run applicable verification from the repository profile and specialist runbook.
 6. Open a pull request against the intended integration branch.
 
-Squash feature PRs and delete their branches after merging. Use merge commits for
-version branch integration and stable promotion. Follow the
+Squash feature PRs and delete their branches after merging. Use merge commits
+into `pre-release` to retain the full integration history. Squash each accepted
+release into one commit on `main`. After publication, merge that stable commit
+back into `pre-release` without changing the files. Follow the
 [release branch procedure](docs/ENGINEERING_RUNBOOK.md#pre-release-and-stable-publication)
 for RC testing and promotion.
 
 ## Pull request titles
 
-Use Conventional Commit format. Feature PR titles become squash commit messages.
+Use Conventional Commit format. Use `chore(release): X.Y.Z` for the stable
+promotion title and squash commit.
 
 | Type | Use |
 | --- | --- |

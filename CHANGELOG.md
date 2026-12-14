@@ -24,7 +24,8 @@ notes used by the release workflows.
   releases from `main` after promotion of an accepted RC tree. Both packages
   report the base version. The RC tag, ZIP name, and recorded source commit
   identify the candidate. Release Please prepares version and changelog changes.
-  Version integration and stable promotion use merge commits.
+  The full integration history stays on `pre-release`. Each stable release
+  adds one commit to `main`.
 - Use manifest v3 for the shipped Windows runtime. Bundle official CPython 3.15.3
   with the unused SQLite extension and DLL omitted. Qt Multimedia uses Qt's native
   Windows backend, and the bundle excludes Qt's FFmpeg plugin and DLLs. The
