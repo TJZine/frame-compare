@@ -244,13 +244,16 @@ and bundle inventory identify the runtime pins and fingerprints for each bundle.
 
 ## Licensing and corresponding source
 
-The standalone BtbN tools on Windows use the LGPL build. Plugin DLLs can
-embed separate builds of FFmpeg. BestSource R23 embeds revision `28fda48`
+The Windows manifest's `ffmpeg_policy` and the `doctor` license profile
+describe the standalone BtbN tools, which must remain LGPL-only. Nonfree
+FFmpeg builds are prohibited. Windows plugins may embed GPL-enabled FFmpeg
+only after the [required review of the exact binaries](ENGINEERING_RUNBOOK.md#native-binary-publication-prerequisite).
+
+BestSource R23 embeds FFmpeg revision `28fda48`
 with `--enable-gpl --enable-version3`. The L-SMASH-Works 1310 Windows
 [wheel recipe](https://github.com/HomeOfAviSynthPlusEvolution/L-SMASH-Works/blob/7e65185d3f08ba4ad191e9a5cbba3e2c6fd3bb67/.github/workflows/publish-pypi.yml)
 also enables GPL. Confirm the wheel's exact build flags before publication.
-The current Windows bundle therefore fails the GPL-free FFmpeg acceptance
-criterion. Docker uses Debian's GPL-enabled FFmpeg for integration fixtures
+Docker uses Debian's GPL-enabled FFmpeg for integration fixtures
 that use `libx264` and `libx265`.
 
 | Component | License profile |

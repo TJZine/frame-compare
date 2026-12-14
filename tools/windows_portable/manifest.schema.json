@@ -43,6 +43,7 @@
           "type": "string"
         },
         "ffmpeg_policy": {
+          "description": "License policy for standalone FFmpeg tools. Embedded FFmpeg builds require separate release review.",
           "type": "string",
           "enum": [
             "lgpl-only"

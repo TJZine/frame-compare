@@ -484,7 +484,7 @@ Canonical verification path:
 4. Run the extracted bundle's `--help`, `version`, and `doctor --json` smoke checks;
    verify R82/API R4.3, L-SMASH-Works 1310, vs-placebo 2.0.5, VSView 0.16.2,
    PySide6 6.12.1, BestSource, vspackrgb, and the selected LGPL-only
-   FFmpeg artifact. FFMS2 must remain absent from the Windows baseline. In one
+   standalone FFmpeg tools. FFMS2 must remain absent from the Windows baseline. In one
    required bundled Python process, preload the managed VapourSynth runtime before
    importing PySide6 or VSView, then recheck the plugin environment, open the generated
    media through L-SMASH, and invoke the application tonemap path.
@@ -644,6 +644,15 @@ legal reviewer. Retain matching third-party notices, license texts and a
 distributor-controlled corresponding-source offer for the exact binaries to be
 distributed. Apply this prerequisite to both Windows and Docker before public
 distribution, and record the evidence for the candidate.
+
+For Windows, keep the standalone BtbN tools LGPL-only. Reject nonfree
+FFmpeg builds everywhere, including inside plugins. Review each plugin's
+embedded FFmpeg separately. A GPL-enabled embedded build is eligible only
+when the release maintainer and legal reviewer record approval for the exact
+binary hash. Record the build configuration, GPLv3 compatibility of the
+linked components, matching sources and build instructions, license texts,
+notices and source delivery location. Missing evidence blocks publication.
+The standalone `doctor` check cannot establish plugin coverage.
 
 #### Release candidate
 

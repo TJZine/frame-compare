@@ -7,7 +7,7 @@
     "python_version": "3.15.3",
     "ffmpeg_policy": "lgpl-only",
     "plugin_layout": "R74+ site-packages/vapoursynth/plugins only",
-    "notes": "Deterministic Windows media runtime contract. VapourSynth plugins are installed only in the canonical site-packages/vapoursynth/plugins directory. BtbN FFmpeg remains an immutable retained end-of-month LGPL-only release-branch artifact.",
+    "notes": "VapourSynth plugins install only in site-packages/vapoursynth/plugins. ffmpeg_policy applies to the standalone BtbN tools. Embedded FFmpeg builds require separate release review. Nonfree FFmpeg builds are prohibited.",
     "runtime_fingerprints": {
       "analysis": "b9c8c9d3c7937e1e3219d6b3c22d323b89e8ecd277606be26fe94e3fcfffda28",
       "probe": "df53317a462d06097916b498a283acef1da4c745b841c62b88c4e08b141dd420",

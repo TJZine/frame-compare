@@ -203,9 +203,10 @@ Required evidence:
   in stderr. Other probe failures fail the build. Record a successful direct
   frame on the physical Windows GPU.
 - The bundle runtime fingerprint equals the expected value above.
-- Verify the standalone BtbN tools and each plugin's embedded FFmpeg build.
-  A GPL or nonfree build fails this check. BestSource R23 currently fails it.
-  See [licensing and corresponding source](supported-media-runtime.md#licensing-and-corresponding-source).
+- Verify the standalone BtbN tools are LGPL-only. For each plugin that embeds
+  FFmpeg, match its DLL hash to the review record required by the
+  [native binary publication prerequisite](ENGINEERING_RUNBOOK.md#native-binary-publication-prerequisite).
+  Reject nonfree builds and any GPL-enabled build without that approval.
 - FFMS2 is not present in the Windows bundle or plugin manifests.
 - PySide6 Addons and Qt Multimedia remain present, while Qt WebEngine/Chromium runtime
   files are absent. Record the build runtime proof and verify the absence in the ZIP.
