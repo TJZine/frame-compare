@@ -56,12 +56,15 @@ only user service with write access to configuration.
 
 ## Open results on the host
 
-Screenshots and the report are grouped beneath `/workspace/generated/<run>/`.
-Use the exact report path printed by the run or pass an HTTPS slow.pics comparison
-URL to the host helper. Run these commands from the repository on the host.
+Open `generated/<run>/report.html` from the repository on the host. Replace
+`<run>` with the folder name in the completed-run summary.
+
+The host helper accepts an absolute container path or a slow.pics comparison
+URL. If the summary shows a relative path starting with `generated/`, prefix
+it with `/workspace/`. Run the helper from the repository on the host.
 
 ```bash
-python tools/open_docker_host_target.py "<report_path_from_run_output>"
+python tools/open_docker_host_target.py "/workspace/generated/<run>/report.html"
 python tools/open_docker_host_target.py https://slow.pics/c/example
 ```
 
@@ -69,7 +72,7 @@ To print the translated path or the accepted URL without opening it, add
 `--print-only`.
 
 ```bash
-python tools/open_docker_host_target.py --print-only "<report_path_from_run_output>"
+python tools/open_docker_host_target.py --print-only "/workspace/generated/<run>/report.html"
 ```
 
 For file paths, the helper maps only the default Compose output mount,

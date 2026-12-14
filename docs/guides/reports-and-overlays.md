@@ -5,7 +5,14 @@ description: Open the report, switch views, inspect frames, keep review notes, a
 # Reports and overlays
 
 The report is a static HTML page for comparing every rendered frame across your
-sources; it opens in any current browser without a server.
+sources. It opens in any current browser without a server.
+
+[Try the demo report](../showcase/report.html) with six frames from two HDR sources.
+Drag the divider across the sailboat to the right of the sun. On a desktop,
+press <kbd>G</kbd> to compare both images side by side. The demo pairs frames by
+number with audio alignment off. The boat appears in only one shot, a reminder
+to check timing before judging image quality. The demo uses 1920 × 1080 images
+compressed for the web.
 
 <figure class="fc-figure">
   <img src="../images/report-overview.webp" alt="Frame Compare report in Slider mode comparing the EBU DVB PQ10 reference with the HLG10 comparison at frame 1000." width="1600" height="1000" loading="lazy">

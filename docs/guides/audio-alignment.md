@@ -62,6 +62,40 @@ the computed-offset cache.
 The exact thresholds live in the
 [contract](../current-cli-contract.md#config-only-audio-alignment-surface).
 
+## Read a four-frame offset { #video-alignment }
+
+Suppose two sources start without trims. The same sound occurs at frame 12 in
+the reference and frame 8 in the comparison. The candidate offset is
+`12 − 8 = +4` frames. These waveforms are illustrative.
+
+<div class="fc-lesson" markdown>
+
+<video class="fc-demo__video" aria-label="Read a four-frame offset" controls playsinline preload="none" width="1920" height="1080" poster="../../showcase/alignment.webp" src="../showcase/alignment.mp4"></video>
+
+<div class="fc-demo__links" markdown>
+
+<details class="fc-disclosure" markdown>
+<summary>Video transcript</summary>
+
+- **0:00** The same sound lands four frames later in the reference.
+- **0:05** Video confirms the candidate, but the audio recount fails.
+  `NOT APPLIED` leaves the trims unchanged. Review the match in VSView.
+- **0:10** In a second example, all checks pass. The run applies `+4f`,
+  skipping four reference frames so the two events line up.
+- **0:17** With two untrimmed sources, `−4f` skips four comparison frames.
+  A confirmed `+0f` means the frames already line up.
+
+</details>
+
+Silent · [0:22 MP4](../showcase/alignment.mp4)
+
+</div>
+
+</div>
+
+For more than two sources, Frame Compare finds the overlap across the whole set.
+See [VSView alignment review](vsview-review.md) to confirm matching frames by eye.
+
 ## Choose the audio streams
 
 Frame Compare uses the audio streams selected in your configuration. Confirm that the

@@ -57,7 +57,8 @@ retaining the required native renderer dependencies. BestSource is owned by VSVi
 UI workspace; generated Frame Compare sessions continue to load sources through
 L-SMASH-Works and its Frame Compare-owned index paths.
 
-Use the managed entry point for every command:
+Put at least two versions of the same video in `comparison_videos/` in the
+repository. Use the managed entry point for every command:
 
 ```bash
 uv run --no-sync frame-compare wizard
