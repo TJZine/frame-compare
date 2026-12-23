@@ -935,13 +935,13 @@ recovery requirement.
   `analysis_source_path`, `reference_path`, source identities, source trims,
   effective FPS values, the configured analysis ignore-window settings,
   active-rect resolver policy, each clip's resolved active rectangle, and the final
-  shared selectable window. Cache schema v9 stores
+  shared selectable window. Cache schema v10 stores
   `analysis_source_path`, `performance_mode`, `algorithm_id`, `metric_backend`,
   stable `algorithm_identity_json`, `metric_active_rect`, active-rect source,
   detection mode, and active-rect resolver algorithm ID, original source frame count,
   and the exact selectable metric source range in `MetricsMetadata`. Performance
   payloads also store an explicit `sampled_source_frames` map aligned one-to-one
-  with the compact luminance and motion arrays. Quality uses the implicit
+  with the compact luminance, motion and detail arrays. Quality uses the implicit
   contiguous range; performance records its deterministic sparse samples.
   Different selected references, selected analysis sources, selection domains,
   performance modes, metric algorithm identities, scoped media-runtime analysis
@@ -957,7 +957,7 @@ recovery requirement.
   effective FPS versus source-FPS semantics, metric rectangle, and active-rect
   provenance, exact source frame count, and metric range, and cache loading validates
   that request before accepting a hit. Metric-array cache identity excludes
-  `user_frames`, random seed, frame-selection counts,
+  `frame_filter`, `user_frames`, random seed, frame-selection counts,
   `dark_quantile`, and `bright_quantile` because those values affect frame
   choice rather than metric computation.
 - When `screenshots.active_rect_detection = "auto"` and analysis metrics are
@@ -1432,6 +1432,7 @@ The default `[analysis]` frame-selection and metric surface is:
 - `dark_frame_count = 0`
 - `bright_frame_count = 0`
 - `motion_frame_count = 0`
+- `frame_filter = "balanced"`
 - `random_seed = 42`
 - `performance_mode = "quality"`
 
@@ -1449,14 +1450,30 @@ These remaining `[analysis]` fields are config-only public surface; there are no
 dedicated `run` flags for them:
 
 - `performance_mode = "quality" | "performance"`
+- `frame_filter = "off" | "basic" | "balanced"`
 - `ignore_lead_seconds = 0.0`
 - `ignore_trail_seconds = 0.0`
 - `min_window_seconds = 5.0`
 - `dark_quantile = 0.05`
 - `bright_quantile = 0.95`
 
+`frame_filter` applies only to dark, bright and motion selection. `off` keeps
+the original luminance and adjacent-frame difference rankings. `basic` prefers
+frames outside the near-black and SDR near-white ranges. HDR white fades can
+pass that check. `balanced` gives low-contrast frames lower priority, favors
+spatial detail within luminance quantiles, and favors sustained motion over
+flashes and isolated cuts. Each category draws from passing frames first and
+then fills any remaining slots from lower-priority frames. The filter uses the
+active picture of the analysis source. User and random frames keep their full
+window. Insufficient candidates follow the existing selection failure and
+recovery rules (`FC-4012`).
+
+The filter is applied after metric acquisition, so changing it alone can reuse
+the same cache. Earlier caches lack detail measurements. Rebuild them with a
+normal run before using `--from-cache-only`.
+
 `performance_mode` selects the analysis metric algorithm identity used for
-luminance and motion arrays. `quality` is the default full-resolution VapourSynth
+luminance, motion and detail arrays. `quality` is the default full-resolution VapourSynth
 PlaneStats metric mode and analyzes every eligible frame. `performance` uses the
 same full-resolution luma PlaneStats metrics on exactly
 `ceil(eligible_frame_count * 0.25)` frames distributed across up to eight
@@ -1470,7 +1487,7 @@ still span the whole eligible window.
 Both modes apply the prepared active picture rectangle for the selected analysis
 source before metric calculation and use active-rect-specific cache identity.
 Both stay inside the prepared shared selectable window, and `performance` is
-cache-isolated from `quality` through its mode and algorithm identity. Cache schema v9 records
+cache-isolated from `quality` through its mode and algorithm identity. Cache schema v10 records
 that window and, for performance, the explicit source-frame map for every stored
 metric value. The prepared rectangle can come from an explicit
 `sources.overrides.<selector>.active_rect`, configured dimension/aspect-ratio

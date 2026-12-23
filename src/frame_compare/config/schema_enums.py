@@ -54,6 +54,14 @@ class AnalysisPerformanceMode(StrEnum):
     PERFORMANCE = "performance"
 
 
+class FrameFilter(StrEnum):
+    """Automatic frame-selection filtering and ranking policy."""
+
+    OFF = "off"
+    BASIC = "basic"
+    BALANCED = "balanced"
+
+
 class VsScreenshotWriter(StrEnum):
     """VapourSynth screenshot writer selection."""
 
@@ -121,6 +129,7 @@ class LogFormat(StrEnum):
 
 __all__ = [
     "AnalysisPerformanceMode",
+    "FrameFilter",
     "LogFormat",
     "LogLevel",
     "OverlayMode",

@@ -105,7 +105,7 @@ Values
 Default
 :   `"reference"`
 
-Source used for luminance and motion metrics.
+Source used for luminance, motion and detail metrics.
 
 #### `sources.match_fps` { #sources.match_fps .fc-key }
 
@@ -243,7 +243,7 @@ Values
 Default
 :   `0`
 
-Darkest frames; needs metrics.
+Frames from dark scenes, ranked by the frame filter. Requires metrics.
 
 #### `analysis.bright_frame_count` { #analysis.bright_frame_count .fc-key }
 
@@ -253,7 +253,7 @@ Values
 Default
 :   `0`
 
-Brightest frames; needs metrics.
+Frames from bright scenes, ranked by the frame filter. Requires metrics.
 
 #### `analysis.motion_frame_count` { #analysis.motion_frame_count .fc-key }
 
@@ -263,7 +263,18 @@ Values
 Default
 :   `0`
 
-Highest-motion frames; needs metrics.
+Frames with motion, ranked by the frame filter. Requires metrics.
+
+#### `analysis.frame_filter` { #analysis.frame_filter .fc-key }
+
+Values
+:   `"off"`, `"basic"`, `"balanced"`
+
+Default
+:   `"balanced"`
+
+Sets the [preference for picture detail](../guides/analysis-modes.md#filtering-blank-or-low-detail-frames)
+when choosing dark, bright, and motion frames. User and random frames bypass the filter.
 
 #### `analysis.random_seed` { #analysis.random_seed .fc-key }
 

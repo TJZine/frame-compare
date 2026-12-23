@@ -17,6 +17,8 @@ random_frame_count = 20
 dark_frame_count = 10
 bright_frame_count = 10
 motion_frame_count = 10
+# Keep benchmark comparisons on the pre-filter ranking policy.
+frame_filter = "off"
 random_seed = 20202020
 
 # Keep the historical decision profile explicit. The 0.20/0.80 quantiles are

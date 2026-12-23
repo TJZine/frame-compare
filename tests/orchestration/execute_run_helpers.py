@@ -104,18 +104,18 @@ def write_metrics_cache(
     sampled_source_frames = None
     metric_frames: tuple[int, ...] = tuple(range(metric_range.start, metric_range.end_exclusive))
     if config.analysis.performance_mode.value == "performance":
+        bursts = plan_performance_bursts(
+            window_start=metric_range.start,
+            window_end_exclusive=metric_range.end_exclusive,
+        )
         sampled_source_frames = tuple(
-            frame
-            for burst in plan_performance_bursts(
-                window_start=metric_range.start,
-                window_end_exclusive=metric_range.end_exclusive,
-            )
-            for frame in range(burst.start, burst.end_exclusive)
+            frame for burst in bursts for frame in range(burst.start, burst.end_exclusive)
         )
         metric_frames = sampled_source_frames
     metrics = FrameMetrics(
         luminance=[0.1] * len(metric_frames),
         motion=[0.0 if frame == 0 else 0.2 for frame in metric_frames],
+        detail=[128] * len(metric_frames),
         metadata=MetricsMetadata(
             frame_count=len(metric_frames),
             fps=Fraction(24, 1),

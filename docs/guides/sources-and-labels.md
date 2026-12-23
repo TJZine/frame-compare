@@ -25,7 +25,7 @@ runtime work begins.
 
 ## Choose the analysis source
 
-You can choose a source other than the reference to compute luminance and motion metrics:
+You can choose a source other than the reference to compute luminance, motion and detail metrics.
 
 ```toml
 [sources]

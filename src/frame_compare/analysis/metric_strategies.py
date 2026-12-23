@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from time import perf_counter
 from typing import TYPE_CHECKING, Protocol, cast
 
+from frame_compare.analysis.detail import detail_score
 from frame_compare.analysis.errors import MetricsCalculationError
 from frame_compare.analysis.metric_identity import (
     metric_algorithm_id,
@@ -55,6 +56,7 @@ class MetricComputationResult:
 
     luminance: list[float]
     motion: list[float]
+    detail: list[int]
     performance_mode: str
     algorithm_id: str
     metric_backend: str
@@ -89,7 +91,7 @@ def calculate_metric_strategy(
     if config.performance_mode == AnalysisPerformanceMode.QUALITY:
         decode_start = max(0, frame_range.start - 1)
         strategy_clip = source.clip[decode_start : frame_range.end_exclusive]
-        luminance, motion = calculate_quality_planestats_metrics(
+        luminance, motion, detail = calculate_quality_planestats_metrics(
             strategy_clip,
             reporter,
             active_rect,
@@ -98,33 +100,29 @@ def calculate_metric_strategy(
         if decode_start < frame_range.start:
             luminance = luminance[1:]
             motion = motion[1:]
-        return MetricComputationResult(
-            luminance=luminance,
-            motion=motion,
-            performance_mode=config.performance_mode.value,
-            algorithm_id=metric_algorithm_id(config),
-            metric_backend=metric_backend(config),
-            algorithm_identity_json=stable_metric_algorithm_identity_json(config),
-        )
-    if config.performance_mode == AnalysisPerformanceMode.PERFORMANCE:
-        luminance, motion, sampled_source_frames = calculate_performance_planestats_metrics(
+            detail = detail[1:]
+        sampled_source_frames = None
+    elif config.performance_mode == AnalysisPerformanceMode.PERFORMANCE:
+        luminance, motion, detail, sampled_source_frames = calculate_performance_planestats_metrics(
             source.clip,
             reporter,
             active_rect,
             metric_frame_range=frame_range,
             timing_recorder=timing_recorder,
         )
-        return MetricComputationResult(
-            luminance=luminance,
-            motion=motion,
-            performance_mode=config.performance_mode.value,
-            algorithm_id=metric_algorithm_id(config),
-            metric_backend=metric_backend(config),
-            algorithm_identity_json=stable_metric_algorithm_identity_json(config),
-            sampled_source_frames=sampled_source_frames,
+    else:
+        raise MetricsCalculationError(
+            f"Unsupported analysis performance mode '{config.performance_mode.value}'."
         )
-    raise MetricsCalculationError(
-        f"Unsupported analysis performance mode '{config.performance_mode.value}'."
+    return MetricComputationResult(
+        luminance=luminance,
+        motion=motion,
+        detail=detail,
+        performance_mode=config.performance_mode.value,
+        algorithm_id=metric_algorithm_id(config),
+        metric_backend=metric_backend(config),
+        algorithm_identity_json=stable_metric_algorithm_identity_json(config),
+        sampled_source_frames=sampled_source_frames,
     )
 
 
@@ -135,7 +133,7 @@ def calculate_performance_planestats_metrics(
     *,
     metric_frame_range: MetricFrameRange | None = None,
     timing_recorder: AnalysisTimingRecorder | None = None,
-) -> tuple[list[float], list[float], tuple[int, ...]]:
+) -> tuple[list[float], list[float], list[int], tuple[int, ...]]:
     """Calculate sparse full-resolution PlaneStats metrics for performance mode."""
     if clip.num_frames == 0:
         raise MetricsCalculationError("Analysis clip has 0 frames")
@@ -159,6 +157,7 @@ def calculate_performance_planestats_metrics(
     total_samples = sum(burst.frame_count for burst in bursts)
     luminance: list[float] = []
     motion: list[float] = []
+    detail: list[int] = []
     sampled_source_frames: list[int] = []
     phase_status = ProgressPhaseStatus.COMPLETED
     if reporter:
@@ -167,24 +166,29 @@ def calculate_performance_planestats_metrics(
         with perf_span("analysis.performance_metrics", frames=total_samples):
             for burst in bursts:
                 burst_clip = clip[burst.decode_start : burst.end_exclusive]
-                burst_luminance, burst_motion = _calculate_full_resolution_planestats_metrics(
-                    burst_clip,
-                    metric_active_rect=active_rect,
-                    timing_recorder=timing_recorder,
-                    timing_prefix="performance",
+                burst_luminance, burst_motion, burst_detail = (
+                    _calculate_full_resolution_planestats_metrics(
+                        burst_clip,
+                        metric_active_rect=active_rect,
+                        timing_recorder=timing_recorder,
+                        timing_prefix="performance",
+                    )
                 )
                 if burst.decode_start < burst.start:
                     burst_luminance = burst_luminance[1:]
                     burst_motion = burst_motion[1:]
+                    burst_detail = burst_detail[1:]
                 if (
                     len(burst_luminance) != burst.frame_count
                     or len(burst_motion) != burst.frame_count
+                    or len(burst_detail) != burst.frame_count
                 ):
                     raise MetricsCalculationError(
                         "Performance PlaneStats burst returned an unexpected metric count"
                     )
                 luminance.extend(burst_luminance)
                 motion.extend(burst_motion)
+                detail.extend(burst_detail)
                 sampled_source_frames.extend(range(burst.start, burst.end_exclusive))
                 if reporter:
                     reporter.advance(burst.frame_count)
@@ -194,7 +198,7 @@ def calculate_performance_planestats_metrics(
     finally:
         if reporter:
             reporter.complete_phase(phase_status)
-    return luminance, motion, tuple(sampled_source_frames)
+    return luminance, motion, detail, tuple(sampled_source_frames)
 
 
 def calculate_quality_planestats_metrics(
@@ -203,7 +207,7 @@ def calculate_quality_planestats_metrics(
     metric_active_rect: MetricActiveRect | None = None,
     *,
     timing_recorder: AnalysisTimingRecorder | None = None,
-) -> tuple[list[float], list[float]]:
+) -> tuple[list[float], list[float], list[int]]:
     """Calculate full-resolution PlaneStats metrics used by quality mode."""
     return _calculate_full_resolution_planestats_metrics(
         clip,
@@ -221,7 +225,7 @@ def _calculate_full_resolution_planestats_metrics(
     *,
     timing_recorder: AnalysisTimingRecorder | None = None,
     timing_prefix: str,
-) -> tuple[list[float], list[float]]:
+) -> tuple[list[float], list[float], list[int]]:
     """Calculate full-resolution PlaneStats with caller-owned telemetry labels."""
     if clip.num_frames == 0:
         raise MetricsCalculationError("Analysis clip has 0 frames")
@@ -283,7 +287,7 @@ def _calculate_dense_planestats_metrics(
     timing_prefix: str = "performance",
     error_label: str = "performance",
     perf_label: str = "analysis.performance_metrics",
-) -> tuple[list[float], list[float]]:
+) -> tuple[list[float], list[float], list[int]]:
     if luma.num_frames == 0:
         raise MetricsCalculationError("Empty clip")
 
@@ -293,12 +297,14 @@ def _calculate_dense_planestats_metrics(
 
         luminance: list[float] = []
         motion = [0.0] * luma.num_frames
+        detail: list[int] = []
         phase_status = ProgressPhaseStatus.COMPLETED
         failure_stage = "graph construction"
         try:
             with record_span(timing_recorder, f"{timing_prefix}_graph_build"):
                 import vapoursynth as vs
 
+                bits = luma.format.bits_per_sample
                 plane_stats = cast(_PlaneStatsFn, _dynamic_attr(luma.std, "PlaneStats"))
                 if luma.num_frames == 1:
                     stats = cast(_FrameReadable, plane_stats())
@@ -321,6 +327,7 @@ def _calculate_dense_planestats_metrics(
                 luminance.append(_frame_prop_float(frame, "PlaneStatsAverage"))
                 if n > 0:
                     motion[n] = _frame_prop_float(frame, "PlaneStatsDiff")
+                detail.append(detail_score(frame, bits))
                 if timing_recorder is not None:
                     timing_recorder.add_seconds(
                         f"{timing_prefix}_metric_read", perf_counter() - metric_started
@@ -340,7 +347,7 @@ def _calculate_dense_planestats_metrics(
             if reporter:
                 reporter.complete_phase(phase_status)
 
-    return luminance, motion
+    return luminance, motion, detail
 
 
 def _validated_active_rect(

@@ -251,6 +251,7 @@ def _frame_metrics(
     return FrameMetrics(
         luminance=luminance,
         motion=motion,
+        detail=[128] * frame_count,
         metadata=MetricsMetadata(
             frame_count=frame_count,
             fps=fps,

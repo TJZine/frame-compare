@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 CACHE_FILE_EXTENSION: str = ".compframes"
 CACHE_LABEL_MAX_LENGTH: int = 80
-CACHE_VERSION: int = 9
+CACHE_VERSION: int = 10
 _SAFE_LABEL_CHARS = re.compile(r"[^a-z0-9._-]+")
 _MULTI_SEPARATOR = re.compile(r"[-_.]{2,}")
 
@@ -49,6 +49,7 @@ type _FrameIndex = Annotated[StrictInt, Field(ge=0, le=2**31 - 1)]
 type _PositiveFrameCount = Annotated[StrictInt, Field(ge=1, le=2**31 - 1)]
 type _FiniteFloat = Annotated[StrictFloat, Field(allow_inf_nan=False)]
 type _MetricScore = Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)]
+type _DetailScore = Annotated[StrictInt, Field(ge=0, le=255)]
 
 
 class _CachedClipIdentity(BaseModel):
@@ -123,6 +124,7 @@ class _MetricsCacheFile(BaseModel):
     fingerprint: StrictStr
     luminance: list[_MetricScore]
     motion: list[_MetricScore]
+    detail: list[_DetailScore]
     sampled_source_frames: list[_FrameIndex] | None
     metadata: _CachedMetricsMetadata
 
@@ -323,6 +325,7 @@ def load_cached_metrics(
         metrics = FrameMetrics(
             luminance=data.luminance,
             motion=data.motion,
+            detail=data.detail,
             metadata=data.metadata.to_metadata(data.fingerprint),
             sampled_source_frames=None if samples is None else tuple(samples),
         )
@@ -393,6 +396,7 @@ def save_metrics_cache(metrics: FrameMetrics, cache_dir: Path) -> None:
         "fingerprint": metrics.metadata.config_fingerprint,
         "luminance": list(metrics.luminance),
         "motion": list(metrics.motion),
+        "detail": list(metrics.detail),
         "sampled_source_frames": (
             None if metrics.sampled_source_frames is None else list(metrics.sampled_source_frames)
         ),

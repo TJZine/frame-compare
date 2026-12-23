@@ -62,14 +62,14 @@ def test_media_render(
         "selected_frame_count": 2,
         "metrics_cache_status": "miss",
         "frames": [
-            [0, "quantile_dark", [["reference", 0], ["comparison", 0]]],
-            [11, "quantile_bright", [["reference", 11], ["comparison", 11]]],
+            [1, "quantile_dark", [["reference", 1], ["comparison", 1]]],
+            [10, "quantile_bright", [["reference", 10], ["comparison", 10]]],
         ],
         "screenshots": [
-            ["screenshots/0 - comparison.png", "RGB", [128, 72]],
-            ["screenshots/0 - reference.png", "RGB", [128, 72]],
-            ["screenshots/11 - comparison.png", "RGB", [128, 72]],
-            ["screenshots/11 - reference.png", "RGB", [128, 72]],
+            ["screenshots/1 - comparison.png", "RGB", [128, 72]],
+            ["screenshots/1 - reference.png", "RGB", [128, 72]],
+            ["screenshots/10 - comparison.png", "RGB", [128, 72]],
+            ["screenshots/10 - reference.png", "RGB", [128, 72]],
         ],
     }
     record(

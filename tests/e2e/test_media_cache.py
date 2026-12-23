@@ -43,12 +43,12 @@ def test_media_cache_lifecycle(
     expected_history: list[list[str | bool]] = []
     expected = {
         "runs": [
-            {"exit_code": 0, "metrics_cache_status": "miss", "frames": [0, 11]},
+            {"exit_code": 0, "metrics_cache_status": "miss", "frames": [1, 10]},
+            {"exit_code": 0, "metrics_cache_status": "hit", "frames": [1, 10]},
             {"exit_code": 0, "metrics_cache_status": "hit", "frames": [0, 11]},
-            {"exit_code": 0, "metrics_cache_status": "hit", "frames": [0, 11]},
-            {"exit_code": 0, "metrics_cache_status": "miss", "frames": [0, 11]},
-            {"exit_code": 0, "metrics_cache_status": "miss", "frames": [0, 11]},
-            {"exit_code": 0, "metrics_cache_status": "hit", "frames": [0, 11]},
+            {"exit_code": 0, "metrics_cache_status": "miss", "frames": [1, 10]},
+            {"exit_code": 0, "metrics_cache_status": "miss", "frames": [1, 10]},
+            {"exit_code": 0, "metrics_cache_status": "hit", "frames": [1, 10]},
         ],
         "corrupted": {
             "exit_code": 5,
@@ -74,7 +74,15 @@ def test_media_cache_lifecycle(
         )
         return rendered_dir
 
+    original = root.config_path.read_text(encoding="utf-8")
     for flags in ([], [], ["--from-cache-only"], ["--no-cache"]):
+        # Changing only selection policy must reuse the same raw measurements.
+        if flags == ["--from-cache-only"]:
+            root.config_path.write_text(
+                original.replace("[analysis]", '[analysis]\nframe_filter = "off"'), encoding="utf-8"
+            )
+        elif flags == ["--no-cache"]:
+            root.config_path.write_text(original, encoding="utf-8")
         arguments = [*base_arguments, *flags]
         result = run_cli(root.root, arguments, timeout=60)
         steps.append((arguments, result))

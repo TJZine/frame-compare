@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 type MetricAlgorithmIdentity = Mapping[str, object]
 
-_ALGORITHM_VERSION = "analysis_metrics_v8"
+_ALGORITHM_VERSION = "analysis_metrics_v9"
 
 
 def build_metric_algorithm_identity(config: AnalysisConfig) -> MetricAlgorithmIdentity:
@@ -67,6 +67,7 @@ def _quality_identity() -> dict[str, object]:
             "spatial": "active_rect_aware_full_resolution_luma",
             "operation": "planestats_diff",
         },
+        "detail": _detail_identity(),
     }
 
 
@@ -96,6 +97,14 @@ def _performance_identity() -> dict[str, object]:
             "spatial": "active_rect_aware_full_resolution_luma",
             "operation": "planestats_diff",
         },
+        "detail": _detail_identity(),
+    }
+
+
+def _detail_identity() -> dict[str, object]:
+    return {
+        "spatial": "active_rect_aware_luma",
+        "operation": "bounded_grid_luma_contrast_v1",
     }
 
 

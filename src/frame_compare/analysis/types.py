@@ -137,6 +137,7 @@ class FrameMetrics:
     Fields:
         luminance: Luminance values (0.0-1.0) for stored samples
         motion: Plane-difference values (0.0-1.0) for stored samples
+        detail: Visual detail scores (0-255) for stored samples
         metadata: Source metadata
         sampled_source_frames: Absolute source frame for each sparse sample;
             ``None`` means the arrays densely cover the entire eligible range
@@ -144,6 +145,7 @@ class FrameMetrics:
 
     luminance: Sequence[float]
     motion: Sequence[float]
+    detail: Sequence[int]
     metadata: MetricsMetadata
     sampled_source_frames: Sequence[int] | None = None
 
@@ -151,6 +153,7 @@ class FrameMetrics:
         if (
             len(self.luminance) != self.metadata.frame_count
             or len(self.motion) != self.metadata.frame_count
+            or len(self.detail) != self.metadata.frame_count
         ):
             raise ValueError("Metric arrays must match the stored metric frame count")
         if self.metadata.performance_mode not in {"quality", "performance"}:

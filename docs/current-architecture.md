@@ -172,7 +172,7 @@ sanitized warning summaries.
 
 Analysis metric algorithm identity is analysis-owned. `frame_compare.analysis.metric_identity`
 builds the stable cache identity for `analysis.performance_mode`; cache I/O stores that
-identity in schema v9 payload metadata, and orchestration only passes the effective
+identity in schema v10 payload metadata, and orchestration only passes the effective
 analysis config, active-rect-aware selection-domain token, and one intact
 `MetricCacheRequest` into the analysis/cache owner. Computation and metadata consume
 that same request. Keying fills an absent analysis-source path only; absent range/FPS
@@ -220,9 +220,26 @@ with an explicit source-frame map. Metric-based dark, bright, and motion selecti
 is limited to those samples.
 Configured user and random frames remain eligible across the whole selectable
 window and are not restricted to sampled metric frames.
+`analysis.detail` samples a staggered grid of at most 32 × 18 points from each
+active luma plane already read for PlaneStats. The score reserves zero for
+near-black or near-white fields and measures capped horizontal and vertical
+contrast on a scale of 1–255 otherwise. Integer samples use bit-depth-scaled
+8-bit code units, so equivalent SDR white levels share a cutoff. This adds no
+decoder requests.
+`analysis.selection` applies `analysis.frame_filter` after acquisition. Basic
+prefers nonzero detail scores. Balanced prefers scores of at least 18, ranks
+luminance quantiles with a bounded contrast bonus, and subtracts the absolute
+change in mean brightness from raw motion for contiguous samples. Corrected
+changes below `1e-6` count as zero. Motion support uses up to three contiguous
+transitions in each direction, stopping at sampling gaps. A burst or window
+start uses its raw motion. Each metric category fills from passing candidates
+first, then selects any remainder from lower-priority candidates in a separate
+stratified pass. Off keeps the original metric rankings. User and random picks
+bypass the filter.
+
 Automatic selection divides that whole window into deterministic integer-coordinate
-temporal strata. Dark, bright, and motion candidates retain their existing metric
-rankings, while random candidates retain stable seed-derived ordering; all categories
+temporal strata. Metric candidates retain their filtered rankings, while random
+candidates retain stable seed-derived ordering. All categories
 prefer a half-second separation, represented by `ceil(selection-domain effective FPS / 2)`
 frames, globally backfill empty strata, and use bounded gap relaxation that skips
 unreachable integer gaps by advancing to the next reachable occupied-frame distance,
@@ -374,7 +391,7 @@ never searches parent directories.
   `reference_path`, source identities, source trims, effective FPS values,
   configured analysis ignore windows, active-rect resolver policy, each clip's
   resolved active rectangle, and the final shared selectable window.
-  Cache schema v9 stores `analysis_source_path`, `performance_mode`,
+  Cache schema v10 stores `analysis_source_path`, `performance_mode`,
   `algorithm_id`, `metric_backend`, stable `algorithm_identity_json`, and
   the scoped media-runtime analysis fingerprint through that algorithm identity.
   For the managed Windows portable and Debian/Docker profiles, a selected decoder
@@ -385,7 +402,8 @@ never searches parent directories.
   frame count and exact inclusive/exclusive selectable metric range. Performance
   cache payloads add an explicit `sampled_source_frames` map corresponding
   one-to-one with compact metric arrays; quality uses its implicit contiguous
-  range. Metric-array cache identity includes the selected analysis performance
+  range. Each sample has a detail score. The filter setting affects selection only.
+  Metric-array cache identity includes the selected analysis performance
   mode, algorithm identity, active-rect resolver policy,
   every prepared clip's resolved active rectangle, and a typed metric request
   containing the analysis source, effective-FPS semantics, concrete metric active

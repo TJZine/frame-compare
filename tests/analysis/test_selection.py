@@ -11,12 +11,16 @@ from frame_compare.analysis.selection import (
 )
 from frame_compare.analysis.types import ClipIdentity, FrameMetrics, MetricsMetadata
 from frame_compare.config.schema import AnalysisConfig
+from frame_compare.config.schema_enums import FrameFilter
 
 
-def make_metrics(luminance: list[float], motion: list[float]) -> FrameMetrics:
+def make_metrics(
+    luminance: list[float], motion: list[float], *, detail: list[int] | None = None
+) -> FrameMetrics:
     return FrameMetrics(
         luminance=luminance,
         motion=motion,
+        detail=[100] * len(luminance) if detail is None else detail,
         metadata=MetricsMetadata(
             frame_count=len(luminance),
             fps=Fraction(24),
@@ -37,6 +41,7 @@ def make_sparse_metrics(
     return FrameMetrics(
         luminance=luminance,
         motion=motion,
+        detail=[100] * len(luminance),
         metadata=MetricsMetadata(
             frame_count=len(luminance),
             fps=Fraction(24),
@@ -117,9 +122,11 @@ def test_quantile_thresholds_affect_selection_when_pool_is_larger_than_needed() 
     assert min(result.quantile_bright) < 95
 
 
-def test_motion_count_returns_high_motion() -> None:
+def test_unfiltered_motion_preserves_raw_order_and_temporal_strata() -> None:
     metrics = make_metrics(LUMINANCE_100, MOTION_100)
-    config = AnalysisConfig(random_frame_count=0, motion_frame_count=5)
+    config = AnalysisConfig(
+        frame_filter=FrameFilter.OFF, random_frame_count=0, motion_frame_count=5
+    )
 
     result = select_frames(metrics, config)
 
@@ -458,3 +465,152 @@ def test_sparse_selection_reports_insufficient_metric_candidates() -> None:
         "requested": 3,
         "found": 2,
     }
+
+
+@pytest.mark.parametrize(
+    ("frame_filter", "expected_dark", "expected_bright"),
+    [
+        (FrameFilter.OFF, 0, 11),
+        (FrameFilter.BASIC, 1, 10),
+        (FrameFilter.BALANCED, 2, 9),
+    ],
+)
+def test_luminance_filter_prefers_detail_within_eligible_quantiles(
+    frame_filter: FrameFilter, expected_dark: int, expected_bright: int
+) -> None:
+    metrics = make_metrics(
+        [0.0, 0.1, 0.107, 0.108, 0.3, 0.4, 0.5, 0.6, 0.892, 0.893, 0.9, 1.0],
+        [0.0] * 12,
+        detail=[0, 40, 160, 255, 100, 100, 100, 100, 255, 160, 40, 0],
+    )
+
+    result = select_frames(
+        metrics,
+        AnalysisConfig(
+            frame_filter=frame_filter,
+            random_frame_count=0,
+            dark_frame_count=1,
+            bright_frame_count=1,
+            dark_quantile=0.25,
+            bright_quantile=0.8,
+        ),
+        selection_fps=Fraction(2),
+    )
+
+    assert result.quantile_dark == (expected_dark,)
+    assert result.quantile_bright == (expected_bright,)
+
+
+@pytest.mark.parametrize(
+    ("frame_filter", "low_detail"), [(FrameFilter.BASIC, 0), (FrameFilter.BALANCED, 12)]
+)
+@pytest.mark.parametrize(
+    ("count_setting", "category", "expected_backfill"),
+    [
+        ("dark_frame_count", "quantile_dark", (0, 1, 2, 3)),
+        ("bright_frame_count", "quantile_bright", (0, 1, 2, 11)),
+        ("motion_frame_count", "motion", (0, 1, 2, 10)),
+    ],
+)
+def test_metric_backfill_prefers_passing_frames_before_using_low_detail(
+    frame_filter: FrameFilter,
+    low_detail: int,
+    count_setting: str,
+    category: str,
+    expected_backfill: tuple[int, ...],
+) -> None:
+    metrics = make_metrics(
+        [i / 16 for i in range(12)],
+        [0, 0.125, 0.25, 0, 0.0625, 0.125, 0.1875, 0.25, 0.3125, 0.375, 0.4375, 0.4375],
+        detail=[50] * 3 + [low_detail] * 9,
+    )
+
+    def picks(count: int) -> tuple[int, ...]:
+        config = AnalysisConfig.model_validate(
+            {"frame_filter": frame_filter, "random_frame_count": 0, count_setting: count}
+        )
+        result = select_frames(metrics, config, selection_fps=Fraction(2))
+        return getattr(result, category)
+
+    assert picks(2) in {(0, 1), (0, 2), (1, 2)}
+    assert picks(4) == expected_backfill
+
+
+def test_explicit_and_random_picks_keep_blank_frames_and_seeded_order() -> None:
+    metrics = make_metrics([0.0] * 5, [0.0] * 5, detail=[0] * 5)
+    config = AnalysisConfig(frame_filter=FrameFilter.OFF, user_frames=[1], random_frame_count=4)
+
+    result = select_frames(
+        metrics, config.model_copy(update={"frame_filter": FrameFilter.BALANCED})
+    )
+
+    assert result == select_frames(metrics, config)
+    assert result.user == (1,)
+    assert result.random == (0, 2, 3, 4)
+
+
+@pytest.mark.parametrize(
+    ("frame_filter", "expected"),
+    [(FrameFilter.OFF, 10), (FrameFilter.BASIC, 10), (FrameFilter.BALANCED, 20)],
+)
+def test_motion_filter_prefers_sustained_action_over_flash_and_cut(
+    frame_filter: FrameFilter, expected: int
+) -> None:
+    luminance = [0.5] * 40
+    luminance[5] = 0.98
+    motion = [0.0] * 40
+    motion[5:7] = [0.48, 0.48]
+    motion[10] = 0.9
+    motion[20:23] = [0.23, 0.23, 0.23]
+    metrics = make_metrics(luminance, motion)
+
+    result = select_frames(
+        metrics,
+        AnalysisConfig(frame_filter=frame_filter, random_frame_count=0, motion_frame_count=1),
+    )
+
+    assert result.motion == (expected,)
+    assert metrics.motion[5:7] == [0.48, 0.48]
+    assert metrics.motion[10] == 0.9
+    assert metrics.motion[20:23] == [0.23, 0.23, 0.23]
+    assert metrics.luminance[4:7] == [0.5, 0.98, 0.5]
+
+
+def test_motion_filter_prefers_animation_on_twos_over_static_noise() -> None:
+    motion = [0.002] * 20 + [0.05, 0.002] * 10 + [0.002] * 20
+    metrics = make_metrics([0.5] * len(motion), motion)
+
+    result = select_frames(metrics, AnalysisConfig(random_frame_count=0, motion_frame_count=1))
+
+    assert result.motion == (20,)
+
+
+def test_motion_filter_ignores_brightness_correction_rounding_residue() -> None:
+    # The mean rises from luma codes 66 to 130 for one frame. The change
+    # expressed as PlaneStatsDiff differs from subtracting the two normalized means.
+    luminance = [66 / 255] * 8
+    luminance[1] = 130 / 255
+    motion = [0, 64 / 255, 64 / 255, 0, 0, 0, 100 / 255, 0]
+    metrics = make_metrics(luminance, motion)
+
+    result = select_frames(metrics, AnalysisConfig(random_frame_count=0, motion_frame_count=1))
+
+    assert result.motion == (6,)
+
+
+def test_sparse_motion_filter_does_not_compare_across_sampling_gaps() -> None:
+    metrics = make_sparse_metrics(
+        [0.2, 0.2, 0.8, 0.8, 0.8, 0.8],
+        [0.95, 0.95, 0.3, 0.3, 0.3, 0.9],
+        (101, 105, 112, 113, 114, 119),
+    )
+
+    result = select_frames(metrics, AnalysisConfig(random_frame_count=0, motion_frame_count=1))
+
+    assert result.motion == (12,)
+
+
+def test_motion_cut_does_not_outrank_the_surrounding_action() -> None:
+    metrics = make_metrics([0.5] * 5, [0.0, 0.08, 0.40, 0.08, 0.08])
+    result = select_frames(metrics, AnalysisConfig(random_frame_count=0, motion_frame_count=1))
+    assert result.motion[0] in {1, 3, 4}

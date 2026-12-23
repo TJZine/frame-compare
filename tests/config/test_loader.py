@@ -19,7 +19,7 @@ from frame_compare.config.loader import (
     load_config,
     load_raw_config,
 )
-from frame_compare.config.schema_enums import TonemapSpeed
+from frame_compare.config.schema_enums import FrameFilter, TonemapSpeed
 
 
 def test_load_from_toml_file(tmp_path: Path) -> None:
@@ -29,6 +29,7 @@ def test_load_from_toml_file(tmp_path: Path) -> None:
         """
         [analysis]
         random_frame_count = 20
+        frame_filter = "basic"
 
         [tmdb]
         api_key = "sentinel-tmdb-api-key"
@@ -38,6 +39,7 @@ def test_load_from_toml_file(tmp_path: Path) -> None:
 
     config = load_config(config_path=config_file)
     assert config.analysis.random_frame_count == 20
+    assert config.analysis.frame_filter is FrameFilter.BASIC
     assert config.tmdb.api_key == "sentinel-tmdb-api-key"
     # Other values remain defaults
     assert config.paths.input_dir == "comparison_videos"

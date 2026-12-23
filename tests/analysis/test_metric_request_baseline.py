@@ -1,4 +1,4 @@
-"""Frozen analysis request identity with cache keys and bytes projected to schema v9."""
+"""Frozen analysis request identity with cache keys and bytes projected to schema v10."""
 
 import json
 import os
@@ -60,6 +60,7 @@ def test_request_identity_and_persisted_bytes_match_frozen_vectors(
     strategy_result = MetricComputationResult(
         [0.1, 0.2, 0.3, 0.4],
         [0.0, 0.1, 0.2, 0.3],
+        [0, 1, 128, 255],
         "quality",
         metric_identity.metric_algorithm_id(config),
         "vapoursynth_planestats",
@@ -91,6 +92,6 @@ def test_request_identity_and_persisted_bytes_match_frozen_vectors(
 
 
 def test_sampling_constants_require_a_deliberate_algorithm_version_decision() -> None:
-    assert metric_identity._ALGORITHM_VERSION == "analysis_metrics_v8"
+    assert metric_identity._ALGORITHM_VERSION == "analysis_metrics_v9"
     assert Fraction(1, 4) == PERFORMANCE_SAMPLING_FRACTION
     assert PERFORMANCE_BURST_COUNT == 8
