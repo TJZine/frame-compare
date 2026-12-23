@@ -312,10 +312,9 @@ def load_cached_metrics(
         if data.fingerprint != fingerprint:
             return CacheLoadResult(success=False, reason="mismatched_inputs")
         samples = data.sampled_source_frames
-        window_start = data.metadata.metric_source_start
         if data.metadata.performance_mode == "performance" and samples is not None:
             bursts = plan_performance_bursts(
-                window_start=window_start,
+                window_start=data.metadata.metric_source_start,
                 window_end_exclusive=data.metadata.metric_source_end_exclusive,
             )
             expected = (
