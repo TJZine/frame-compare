@@ -37,7 +37,7 @@ The terminal shows the comparison source name alongside the offset result.
 | `+Nf · not applied` | Audio suggested an offset that did not pass all checks. Review it in VSView or keep the current alignment. |
 | `no audio match (<reason>)` | No usable audio offset was found. Check the audio streams or align manually in VSView. |
 | `+Nf · reused from last run` | A cached automatic offset is in use. The terminal also shows `no audio analysis ran this time`. |
-| `+Nf · manual offset` | An offset confirmed in VSView during this run is in use. |
+| `+Nf · confirmed in VSView` | An offset confirmed in VSView during this run is in use. The summary shows this after the review. |
 | `+Nf · previously confirmed` | An offset confirmed in VSView during an earlier run is in use. |
 
 When VSView review is pending, the result adds `· confirm in VSView`. A fresh
