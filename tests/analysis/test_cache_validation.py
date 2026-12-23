@@ -64,20 +64,8 @@ def test_decode_limits_are_corrupted(tmp_path: Path, content: str) -> None:
     assert load_cached_metrics(tmp_path, "fp").reason == "corrupted"
 
 
-@pytest.mark.parametrize(
-    ("field", "invalid"),
-    [
-        ("detail", None),
-        ("detail", []),
-        ("detail", [0, 255]),
-        ("detail", [-1]),
-        ("detail", [1.0]),
-        ("detail", [True]),
-    ],
-)
-def test_cache_rejects_invalid_selection_evidence(
-    tmp_path: Path, field: str, invalid: object
-) -> None:
+@pytest.mark.parametrize("invalid", [None, [], [0, 255], [-1], [1.0], [True]])
+def test_cache_rejects_invalid_detail(tmp_path: Path, invalid: object) -> None:
     metadata = valid_cache_metadata_payload(AnalysisConfig(), frame_count=1)
     metadata.update(source_frame_count=2, metric_source_start=1, metric_source_end_exclusive=2)
     payload: dict[str, object] = {
@@ -93,8 +81,8 @@ def test_cache_rejects_invalid_selection_evidence(
     path.write_text(json.dumps(payload), encoding="utf-8")
     assert load_cached_metrics(tmp_path, "fp").success
     if invalid is None:
-        del payload[field]
+        del payload["detail"]
     else:
-        payload[field] = invalid
+        payload["detail"] = invalid
     path.write_text(json.dumps(payload), encoding="utf-8")
     assert load_cached_metrics(tmp_path, "fp").reason == "corrupted"
