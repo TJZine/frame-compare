@@ -1077,21 +1077,41 @@ def test_cleanup_failure_is_fatal_and_attributed_per_side(
 
 
 @pytest.mark.parametrize("side", ["reference", "comparison"])
-def test_stderr_flood_stops_both_children(side: str) -> None:
+def test_stderr_flood_preserves_collection_with_bounded_diagnostics(side: str) -> None:
     accumulator = _StrictAccumulator()
     result = collect_paired_audio_chunks(
-        _child_argv(_payload([1.0] * 10), stderr_flood_bytes=70_000 if side == "reference" else 0),
-        _child_argv(_payload([2.0] * 10), stderr_flood_bytes=70_000 if side == "comparison" else 0),
+        _child_argv(
+            _payload([1.0] * 10),
+            stderr=b"reference\n",
+            stderr_flood_bytes=70_000 if side == "reference" else 0,
+        ),
+        _child_argv(
+            _payload([2.0] * 10),
+            stderr=b"comparison\n",
+            stderr_flood_bytes=70_000 if side == "comparison" else 0,
+        ),
         **_paired_kwargs(accumulator, chunks=((0, 10),), lag_samples=2),
     )
 
-    failed = _assert_failed(result, "output_exceeded", side)
-    assert "stderr" in failed.message
-    assert failed.reference_cleanup.completed and failed.comparison_cleanup.completed
-    facts = failed.reference_facts if side == "reference" else failed.comparison_facts
-    assert facts.stderr_byte_count == 65_537
-    assert len(facts.stderr_retained) < 9_000
-    assert facts.stderr_truncated
+    assert isinstance(result, PairedAudioCollection), result
+    assert result.chunks_delivered == 1
+    assert result.reference_cleanup.completed and result.comparison_cleanup.completed
+    for name, facts in (
+        ("reference", result.reference_facts),
+        ("comparison", result.comparison_facts),
+    ):
+        header = f"{name}\n".encode()
+        assert facts.returncode == 0
+        if name == side:
+            assert facts.stderr_byte_count == len(header) + 70_000
+            assert facts.stderr_retained == (
+                header + b"e" * (4096 - len(header)) + b"\n[...output truncated...]\n" + b"e" * 4096
+            )
+            assert facts.stderr_truncated
+        else:
+            assert facts.stderr_byte_count == len(header)
+            assert facts.stderr_retained == header
+            assert not facts.stderr_truncated
 
 
 def test_at_most_two_simultaneous_children(monkeypatch: pytest.MonkeyPatch) -> None:
