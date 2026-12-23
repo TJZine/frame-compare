@@ -238,6 +238,9 @@ def test_pr_title_workflow_can_publish_its_configured_status(repo_root: Path) ->
     lint_job = workflow["jobs"]["pr_title"]
     lint_step = lint_job["steps"][0]
 
+    assert workflow["on"] == {
+        "pull_request": {"types": ["opened", "edited", "reopened", "synchronize"]}
+    }
     assert workflow["permissions"] == {"pull-requests": "read"}
     assert lint_job["permissions"] == {
         "pull-requests": "read",
