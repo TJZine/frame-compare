@@ -892,6 +892,11 @@ CLI drains the executor before exit. No new TMDB request starts after the interr
   The accepted override is recorded as a run warning, including the human success
   warning surface and the existing `run_result.toml` warning metadata. A report is
   not enabled or created solely to record this recovery.
+- When audio alignment is enabled and at least one comparison clip is present,
+  the retry uses the `off` ranking for its initial metric selection. Alignment
+  retains the generated picks that survive the shared overlap and fails if any
+  generated pick is lost. The configured `frame_filter` continues to apply to
+  ordinary runs and to retries without comparison alignment.
 - The retry runs at most once. If the full-window attempt cannot satisfy selection
   or otherwise fails, the run exits through typed `FC-4012` selection failure with
   guidance to reduce selector counts, use a longer clip, or reduce exclusions. It

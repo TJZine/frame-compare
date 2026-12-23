@@ -190,6 +190,10 @@ Analyze is required for cache-only execution and for runs with an empty provisio
 frame plan. In ordinary runs with usable provisional frames, Analyze failure leaves
 the FramePlan snapshot available to Align. With `--no-cache`, each Analyze
 attempt bypasses shared metric cache reads, including an accepted full-window retry.
+For an accepted retry with enabled audio alignment and comparison clips,
+`phase_selection` uses `off` in a local copy of the selector config after acquiring
+metrics. Align requires the retry's generated picks to survive the aligned
+overlap.
 `frame_compare.analysis.metric_strategies` owns the metric implementations:
 `quality` is the default full-resolution VapourSynth PlaneStats behavior, while
 `performance` is an approximate temporal-sampling strategy over the same

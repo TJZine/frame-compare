@@ -40,6 +40,7 @@ from frame_compare.config.errors import ConfigValidationError
 from frame_compare.config.schema import ConfigSchema
 from frame_compare.config.schema_enums import (
     AnalysisPerformanceMode,
+    FrameFilter,
     ScreenshotActiveRectDetection,
 )
 from frame_compare.orchestration import phase_post_render, phase_selection
@@ -197,6 +198,60 @@ def test_run_analyze_phase_confirmed_full_window_retry_recomputes_cache_domain(
         )
     ]
     assert output.supersedes_frame_plan_warnings is True
+
+
+@pytest.mark.parametrize("frame_filter", [FrameFilter.BASIC, FrameFilter.BALANCED])
+def test_run_analyze_phase_uses_unfiltered_ranking_for_recovered_comparison_alignment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, frame_filter: FrameFilter
+) -> None:
+    comparison = _clip(tmp_path / "comparison", label="Comparison")
+    ctx = _context(tmp_path, comparisons=[comparison])
+    authored = _config_with_analysis(
+        config=ctx.config,
+        analysis={
+            "dark_frame_count": 1,
+            "random_frame_count": 0,
+            "frame_filter": frame_filter,
+            "ignore_lead_seconds": 5.0,
+            "min_window_seconds": 0.0,
+        },
+    )
+    recovered = compute_selection_window_with_recovery(
+        clips=[ctx.reference, comparison], config=authored, confirm=lambda request: "confirmed"
+    )
+    assert recovered.override is not None
+    metrics = replace(
+        _metrics_for_range(start=0, end=100),
+        luminance=[0.2] + [0.5] * 49 + [0.0] + [0.5] * 49,
+        detail=[128] + [1] * 49 + [0] + [1] * 49,
+    )
+    monkeypatch.setattr(
+        phase_selection,
+        "calculate_metrics",
+        lambda *_args, **_kwargs: MetricsAcquisition(metrics=metrics, disposition="computed"),
+    )
+    ctx.config = recovered.config.model_copy(deep=True)
+    for override, enabled, comparisons, expected_frame in (
+        (None, True, [comparison], 0),
+        (recovered.override, False, [comparison], 0),
+        (recovered.override, True, [], 0),
+        (recovered.override, True, [comparison], 50),
+    ):
+        ctx.config.audio_alignment.enable = enabled
+        ctx.comparisons = comparisons
+        ctx.selection_domain = replace(
+            ctx.selection_domain,
+            selection_window=recovered.selection_window,
+            full_window_retry_override=override,
+        )
+        output = phase_selection.run_analyze_phase(
+            ctx,
+            input_videos=[clip.path for clip in (ctx.reference, *comparisons)],
+            workspace=ctx.workspace,
+        )
+        assert output.selection.quantile_dark == (expected_frame,)
+        assert ctx.config.analysis.frame_filter is frame_filter
+    assert authored.analysis.frame_filter is frame_filter
 
 
 @pytest.mark.parametrize("narrowed", [False, True], ids=["unchanged-window", "sample-budget"])
