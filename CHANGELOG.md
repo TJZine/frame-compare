@@ -30,10 +30,11 @@ notes used by the release workflows.
   with the unused SQLite extension and DLL omitted. Qt Multimedia uses Qt's native
   Windows backend, and the bundle excludes Qt's FFmpeg plugin and DLLs. The
   standalone FFmpeg executable moves to the 9.1 branch. Docker uses Debian
-  FFmpeg 7.1.6. Local builds with historical version 2 manifests retain their
-  original runtime layout.
+  FFmpeg 7.1.6.
 - Default the BT.2390 knee to 1.0, so HDR screenshots keep more separation in
   bright areas and look slightly different from earlier versions.
+- Set `color.tonemap_speed` or `--tm-speed` to `fast` to use source metadata or a
+  static peak hint. The default `quality` measures source peaks.
 - Check video headers before native indexing. Set `sources.scan_frame_geometry`
   to `true` to also check coded and visible dimensions throughout the video.
   The full scan defaults to `false`. With scanning enabled, the first open of a
@@ -96,17 +97,16 @@ notes used by the release workflows.
 - Remove the Docker X11 GUI and NVIDIA GPU profiles. The default headless
   Compose services and software Vulkan remain available. Use a native Linux
   install with `--extra vsview` for visual alignment review.
-- Remove the `bt2390_spec`, `filmic`, and `highlight_preserve` tonemap presets.
-  Use `reference` in place of `bt2390_spec` and `highlight_preserve`, and `spline`
-  in place of `filmic`. Existing configuration using the removed names must be
-  updated before running.
+- Remove the `bt2390_spec` and `filmic` tonemap presets. Use `reference` in place
+  of `bt2390_spec` and `spline` in place of `filmic`. Update existing configuration
+  that uses those names before running.
 - Remove the FFmpeg screenshot renderer. Screenshots always render through
   VapourSynth, which every run already requires. Delete `screenshots.use_ffmpeg`
   and `screenshots.ffmpeg_timeout_seconds` from existing configuration before
   running.
 - Remove the review-import preview and its merge, replace and conflict choices.
   Importing review JSON prompts before replacing saved notes. Edits across tabs
-  use the last save.
+  merge by field. When two tabs edit the same field, the last save wins.
 
 ### Fixed
 
@@ -119,6 +119,7 @@ notes used by the release workflows.
 - Correct HDR screenshot colors by targeting BT.709 destination primaries; colors
   may change slightly compared with previous versions. VSView HDR previews
   preserve the mapped RGB colors to match screenshots.
+- Make `gamma_lift` brighten midtones after tone mapping.
 - Align audio in older Matroska files that lack per-stream duration metadata.
 - Recognize near-standard frame rates so those sources no longer require
   `sources.match_fps` to compare with their standard-rate counterparts.
@@ -135,8 +136,6 @@ notes used by the release workflows.
   cleanup failures keep their own error.
 - Show a duration just under a minute as `1m 00s` instead of `60.0 s`.
 - Render multiline warnings without turning a completed run into exit 1.
-- Keep the selected exit code when a piped stderr closes during progress or
-  warning output.
 - Print a failure summary for unsuccessful comparisons and exit with code 5.
 - Use the selected configuration for the `doctor` TMDB check and name it in
   override validation errors and in the check's failure hint if the file is unreadable.
@@ -184,8 +183,20 @@ notes used by the release workflows.
   is still active. Installers with carry-over support can move data back when
   reactivating a bundle. Reactivating an older bundle without carry-over also
   restores its updater, and moved data stays in the newer bundle.
-- Previous shared alignment entries lack crop identity. They remain on disk as
-  historical information but require fresh computation or confirmation before reuse.
+- Remove `paths.config_dir` and `tmdb.unattended` from existing configuration
+  before running 0.7.0. The 0.6.1 Windows installer wrote `config_dir` under `[paths]`
+  in `%LOCALAPPDATA%\Programs\FrameCompare\state\config.toml`. Delete that line
+  before the first run. If it is present in the loaded file, `run`, `history`, and
+  `wizard` exit with code 2. Saved presets and files written by `--write-config`
+  in 0.6.1 can contain both keys.
+- Unknown top-level tables in configuration now cause a validation error.
+- HDR screenshot tone mapping requires a working vs-placebo plugin. The built-in
+  tone-mapping fallback has been removed.
+- Sources with more than one video stream are refused. Attached cover art does
+  not count as a video stream.
+- A run fails before rendering if accepted alignment offsets leave no usable frames.
+- Previous shared alignment entries lack crop identity and require fresh
+  computation or confirmation. The first successful save replaces the old cache.
 - The report-notes correction applies to newly generated reports. Existing HTML
   reports keep their embedded viewer.
 

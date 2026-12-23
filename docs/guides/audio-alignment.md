@@ -1,5 +1,5 @@
 ---
-description: How Frame Compare measures the offset between sources from their audio, and what APPLIED and NOT APPLIED mean.
+description: How Frame Compare measures the offset between sources from their audio and reports the result.
 ---
 
 # Audio alignment
@@ -29,20 +29,21 @@ commentary tracks, or unrelated audio can make correlation ambiguous or invalid.
 
 ## What the results mean
 
-The terminal distinguishes applied offsets from candidates that still need review:
+The terminal shows the comparison source name alongside the offset result.
 
-| Terminal result | Meaning | What to do |
-| --- | --- | --- |
-| `Audio alignment accepted: +Nf - APPLIED` | All automatic authority checks pass; the trims use the offset | Check a few frames in the report |
-| `Provisional audio candidate: +Nf - NOT APPLIED` | A candidate exists, but at least one authority check fails; video may still confirm it | Review it in the VSView alignment panel, or keep the current alignment |
-| `No usable audio candidate (<reason>) - NOT APPLIED` | No offset could be established | Check the audio streams, or align manually in the panel |
-| `Accepted audio alignment reused: +Nf - APPLIED` | An offset accepted in an earlier run still matches | Nothing |
-| `Manually confirmed alignment: +Nf - APPLIED` | An offset confirmed in the panel is in use | Nothing |
-| `Manually confirmed alignment reused: +Nf - APPLIED` | An offset confirmed in the panel in an earlier run still matches | Nothing |
+| Terminal result | Meaning |
+| --- | --- |
+| `+Nf · applied` | A fresh automatic offset passed all checks and is in use. Check a few frames in the report. |
+| `+Nf · not applied` | Audio suggested an offset that did not pass all checks. Review it in VSView or keep the current alignment. |
+| `no audio match (<reason>)` | No usable audio offset was found. Check the audio streams or align manually in VSView. |
+| `+Nf · reused from last run` | A cached automatic offset is in use. The terminal also shows `no audio analysis ran this time`. |
+| `+Nf · manual offset` | An offset confirmed in VSView during this run is in use. |
+| `+Nf · previously confirmed` | An offset confirmed in VSView during an earlier run is in use. |
 
-Each line starts with `Comparison N - `. A `+0f` result is a real zero offset, not a
-missing one. `--verbose` adds the evidence counts and `--quiet` keeps only actionable
-warnings.
+When VSView review is pending, the result adds `· confirm in VSView`. A fresh
+automatic offset then appears as `+Nf · confirm in VSView`.
+A `+0f` result represents a zero-frame offset. `--verbose` adds evidence details.
+With `--quiet`, alignment output shows only results that need attention.
 
 A source with no audio track can still be aligned manually. Its missing track
 does not prevent other comparisons from using their own accepted offsets.
