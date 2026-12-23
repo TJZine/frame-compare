@@ -62,7 +62,7 @@ def _first_int(parser_result: dict[str, object], *keys: str) -> int | None:
         for value in _field_values(raw_value):
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 return value
-            if isinstance(value, str) and value.isdigit():
+            if isinstance(value, str) and value.isdecimal():
                 return int(value)
     return None
 
@@ -78,6 +78,9 @@ def _merge_parser_metadata(
     current: _ParsedFilenameFields,
     parser_result: dict[str, object],
 ) -> _ParsedFilenameFields:
+    episode_keys = (
+        ("episode",) if _has_usable_title(current.title) else ("episode_number", "episode")
+    )
     return _ParsedFilenameFields(
         title=_keep_existing(
             current.title,
@@ -90,7 +93,7 @@ def _merge_parser_metadata(
         ),
         episode=_keep_existing(
             current.episode,
-            _first_int(parser_result, "episode_number", "episode"),
+            _first_int(parser_result, *episode_keys),
         ),
         episode_title=_keep_existing(
             current.episode_title,
@@ -193,8 +196,9 @@ def parse_filename(
     1. If filename starts with '[' (bracketed group), use Anitopy first
     2. Otherwise, try GuessIt for western media
     3. In fallback mode, try the alternate parser only when the primary parser
-       returns no usable title. Merge mode preserves the historical behavior of
-       filling missing primary fields from the alternate parser.
+       returns no usable title. Merge mode fills missing primary fields from the
+       alternate parser. Anitopy's episode number is used only when no usable
+       primary title has been parsed.
 
     Fallback behavior:
     - If both parsers fail to extract a title, use the filename stem
