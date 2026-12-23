@@ -91,10 +91,10 @@ def test_performance_metric_identity_is_distinct_and_stable() -> None:
 
 
 @pytest.mark.parametrize(
-    ("mode", "decoded", "sampled", "lookbehind_luminance"),
+    ("mode", "decoded", "sampled"),
     [
-        (AnalysisPerformanceMode.QUALITY, [1, 2, 3, 4, 5, 6, 7, 8, 9], None, {2: 0.01}),
-        (AnalysisPerformanceMode.PERFORMANCE, [2, 3, 6, 7], (3, 7), {3: 0.02, 7: 0.06}),
+        (AnalysisPerformanceMode.QUALITY, [1, 2, 3, 4, 5, 6, 7, 8, 9], None),
+        (AnalysisPerformanceMode.PERFORMANCE, [2, 3, 6, 7], (3, 7)),
     ],
 )
 def test_detail_maps_to_the_cropped_samples_without_extra_frame_reads(
@@ -103,7 +103,6 @@ def test_detail_maps_to_the_cropped_samples_without_extra_frame_reads(
     mode: AnalysisPerformanceMode,
     decoded: list[int],
     sampled: tuple[int, ...] | None,
-    lookbehind_luminance: dict[int, float],
 ) -> None:
     observed: list[int] = []
 
@@ -141,7 +140,6 @@ def test_detail_maps_to_the_cropped_samples_without_extra_frame_reads(
 
     assert observed == decoded
     assert result.sampled_source_frames == sampled
-    assert result.lookbehind_luminance == lookbehind_luminance
     assert result.detail == list(range(2, 10) if sampled is None else sampled)
     assert result.luminance == [frame / 100 for frame in result.detail]
     assert result.motion == [0.2] * len(result.detail)

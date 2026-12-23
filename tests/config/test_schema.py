@@ -441,7 +441,7 @@ def test_sources_config_effective_fps_serializes_num_den_for_toml_round_trip() -
 
 
 def test_schema_model_enums_accept_config_strings_and_reject_unknown_values() -> None:
-    analysis = AnalysisConfig.model_validate({"frame_filter": "strict"})
+    analysis = AnalysisConfig.model_validate({"frame_filter": "basic"})
     screenshots = ScreenshotsConfig.model_validate(
         {
             "geometry_mode": "aligned",
@@ -455,7 +455,7 @@ def test_schema_model_enums_accept_config_strings_and_reject_unknown_values() ->
     logging = LoggingConfig.model_validate({"level": "DEBUG", "format": "json"})
 
     assert screenshots.geometry_mode == ScreenshotGeometryMode.ALIGNED
-    assert analysis.frame_filter is FrameFilter.STRICT
+    assert analysis.frame_filter is FrameFilter.BASIC
     assert screenshots.active_rect_detection == ScreenshotActiveRectDetection.DIMENSION
     assert screenshots.aligned_scale_policy == ScreenshotAlignedScalePolicy.SMALLEST_ACTIVE
     assert screenshots.overlay_mode == OverlayMode.MINIMAL

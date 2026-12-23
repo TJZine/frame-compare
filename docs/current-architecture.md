@@ -223,14 +223,19 @@ window and are not restricted to sampled metric frames.
 `analysis.detail` samples a staggered grid of at most 32 × 18 points from each
 active luma plane already read for PlaneStats. The score reserves zero for
 near-black or near-white fields and measures capped horizontal and vertical
-contrast on a scale of 1–255 otherwise. This adds no decoder requests.
+contrast on a scale of 1–255 otherwise. Integer samples use bit-depth-scaled
+8-bit code units, so equivalent SDR white levels share a cutoff. This adds no
+decoder requests.
 `analysis.selection` applies `analysis.frame_filter` after acquisition. Basic
-excludes zeros. Balanced and strict require progressively more detail, rank
-eligible luminance quantiles with a bounded contrast bonus, and subtract the
-absolute change in mean brightness from raw motion. They favor changes supported
-by an adjacent transition. Burst and window starts retain predecessor luminance
-from the existing lookbehind. Gaps never count as adjacent transitions. Off
-keeps the original metric rankings. User and random picks bypass the filter.
+prefers nonzero detail scores. Balanced prefers scores of at least 18, ranks
+luminance quantiles with a bounded contrast bonus, and subtracts the absolute
+change in mean brightness from raw motion for contiguous samples. Corrected
+changes below `1e-6` count as zero. Motion support uses up to three contiguous
+transitions in each direction, stopping at sampling gaps. A burst or window
+start uses its raw motion. Each metric category fills from passing candidates
+first, then selects any remainder from lower-priority candidates in a separate
+stratified pass. Off keeps the original metric rankings. User and random picks
+bypass the filter.
 
 Automatic selection divides that whole window into deterministic integer-coordinate
 temporal strata. Metric candidates retain their filtered rankings, while random
@@ -397,8 +402,7 @@ never searches parent directories.
   frame count and exact inclusive/exclusive selectable metric range. Performance
   cache payloads add an explicit `sampled_source_frames` map corresponding
   one-to-one with compact metric arrays; quality uses its implicit contiguous
-  range. Each sample has a detail score. The cache also records predecessor
-  luminance for nonzero run starts. The filter setting affects selection only.
+  range. Each sample has a detail score. The filter setting affects selection only.
   Metric-array cache identity includes the selected analysis performance
   mode, algorithm identity, active-rect resolver policy,
   every prepared clip's resolved active rectangle, and a typed metric request

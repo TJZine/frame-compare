@@ -66,7 +66,6 @@ def _quality_identity() -> dict[str, object]:
             "temporal": "requested_window_pairs_with_source_lookbehind",
             "spatial": "active_rect_aware_full_resolution_luma",
             "operation": "planestats_diff",
-            "lookbehind_luminance": "nonzero_window_start",
         },
         "detail": _detail_identity(),
     }
@@ -97,7 +96,6 @@ def _performance_identity() -> dict[str, object]:
             "temporal": "sampled_burst_pairs_with_per_burst_source_lookbehind",
             "spatial": "active_rect_aware_full_resolution_luma",
             "operation": "planestats_diff",
-            "lookbehind_luminance": "nonzero_burst_starts",
         },
         "detail": _detail_identity(),
     }

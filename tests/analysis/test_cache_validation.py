@@ -35,7 +35,6 @@ def test_required_cache_load_rejects_misfiled_algorithm(tmp_path: Path) -> None:
         "luminance": [0.5],
         "motion": [0.0],
         "detail": [128],
-        "lookbehind_luminance": {"1": 0.25},
         "sampled_source_frames": [1],
         "metadata": metadata,
     }
@@ -74,13 +73,6 @@ def test_decode_limits_are_corrupted(tmp_path: Path, content: str) -> None:
         ("detail", [-1]),
         ("detail", [1.0]),
         ("detail", [True]),
-        ("lookbehind_luminance", None),
-        ("lookbehind_luminance", {}),
-        ("lookbehind_luminance", {"2": 0.0}),
-        ("lookbehind_luminance", {"01": 0.0}),
-        ("lookbehind_luminance", {"1": 0.0, "2": 0.0}),
-        ("lookbehind_luminance", {"1": 1.1}),
-        ("lookbehind_luminance", {"1": "0.5"}),
     ],
 )
 def test_cache_rejects_invalid_selection_evidence(
@@ -94,7 +86,6 @@ def test_cache_rejects_invalid_selection_evidence(
         "luminance": [0.5],
         "motion": [0.2],
         "detail": [128],
-        "lookbehind_luminance": {"1": 0.0},
         "sampled_source_frames": None,
         "metadata": metadata,
     }

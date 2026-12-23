@@ -1450,7 +1450,7 @@ These remaining `[analysis]` fields are config-only public surface; there are no
 dedicated `run` flags for them:
 
 - `performance_mode = "quality" | "performance"`
-- `frame_filter = "off" | "basic" | "balanced" | "strict"`
+- `frame_filter = "off" | "basic" | "balanced"`
 - `ignore_lead_seconds = 0.0`
 - `ignore_trail_seconds = 0.0`
 - `min_window_seconds = 5.0`
@@ -1458,14 +1458,15 @@ dedicated `run` flags for them:
 - `bright_quantile = 0.95`
 
 `frame_filter` applies only to dark, bright and motion selection. `off` keeps
-the original luminance and adjacent-frame difference rankings. `basic` removes
-nearly black or white fields. `balanced` also excludes low-detail frames,
-favors spatial detail within eligible luminance quantiles and downranks flashes
-and isolated changes in motion selection. `strict` raises the minimum detail
-requirement. The filter uses the active picture of the chosen analysis source.
-User and random frames keep their full window. Rejected metric candidates stay
-excluded during backfill and gap relaxation. Insufficient candidates follow the
-existing selection failure and recovery rules (`FC-4012`).
+the original luminance and adjacent-frame difference rankings. `basic` prefers
+frames outside the near-black and SDR near-white ranges. HDR white fades can
+pass that check. `balanced` gives low-contrast frames lower priority, favors
+spatial detail within luminance quantiles, and favors sustained motion over
+flashes and isolated cuts. Each category draws from passing frames first and
+then fills any remaining slots from lower-priority frames. The filter uses the
+active picture of the analysis source. User and random frames keep their full
+window. Insufficient candidates follow the existing selection failure and
+recovery rules (`FC-4012`).
 
 The filter is applied after metric acquisition, so changing it alone can reuse
 the same cache. Earlier caches lack detail measurements. Rebuild them with a

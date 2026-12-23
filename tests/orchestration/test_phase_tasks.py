@@ -648,7 +648,6 @@ def test_run_analyze_phase_cache_only_invalid_cache_does_not_recompute(
             "luminance": [10**400],
             "motion": [0.0],
             "detail": [128],
-            "lookbehind_luminance": {},
             "sampled_source_frames": None,
             "metadata": valid_cache_metadata_payload(ctx.config.analysis, frame_count=1),
         }

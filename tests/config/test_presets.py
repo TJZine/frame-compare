@@ -135,7 +135,7 @@ def test_save_preset_roundtrip(tmp_path: Path) -> None:
 
     original_config = get_default_config()
     original_config.sources.label_mode = "filename"
-    original_config.analysis.frame_filter = FrameFilter.STRICT
+    original_config.analysis.frame_filter = FrameFilter.BASIC
     original_config.slowpics.title = "Preset Title"
     original_config.slowpics.title_suffix = "[Preset]"
     original_config.slowpics.tmdb_id = 42
@@ -155,7 +155,7 @@ def test_save_preset_roundtrip(tmp_path: Path) -> None:
     assert color_data["tonemap_speed"] == "quality"
     analysis_data = loaded_data["analysis"]
     assert isinstance(analysis_data, dict)
-    assert analysis_data["frame_filter"] == "strict"
+    assert analysis_data["frame_filter"] == "basic"
 
 
 def test_apply_preset_merges_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -171,7 +171,7 @@ def test_apply_preset_merges_values(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         """
         [analysis]
         random_frame_count = 50
-        frame_filter = "strict"
+        frame_filter = "basic"
         """,
         encoding="utf-8",
     )
@@ -180,7 +180,7 @@ def test_apply_preset_merges_values(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     new_config = apply_preset(config, "custom")
 
     assert new_config.analysis.random_frame_count == 50
-    assert new_config.analysis.frame_filter is FrameFilter.STRICT
+    assert new_config.analysis.frame_filter is FrameFilter.BASIC
     assert new_config.paths.input_dir == "comparison_videos"  # Unchanged
 
 

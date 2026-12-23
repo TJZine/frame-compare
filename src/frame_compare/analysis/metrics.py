@@ -140,7 +140,6 @@ def _build_metrics(
             active_rect_algorithm_id=request.active_rect_algorithm_id,
         ),
         sampled_source_frames=result.sampled_source_frames,
-        lookbehind_luminance=result.lookbehind_luminance,
     )
 
 
@@ -277,16 +276,9 @@ def slice_frame_metrics(
         raise MetricsCalculationError("Requested metric slice is outside cached metric range")
     source_start = metrics.metadata.metric_source_start + start_index
     source_end = source_start + frame_count
-    lookbehind_luminance = {
-        frame: luminance
-        for frame, luminance in metrics.lookbehind_luminance.items()
-        if source_start <= frame < source_end
-    }
     frames = metrics.source_frames()
     lo = bisect_left(frames, source_start)
     hi = bisect_left(frames, source_end)
-    if 0 < lo < hi and frames[lo - 1] == frames[lo] - 1:
-        lookbehind_luminance[frames[lo]] = metrics.luminance[lo - 1]
     return FrameMetrics(
         luminance=metrics.luminance[lo:hi],
         motion=metrics.motion[lo:hi],
@@ -298,5 +290,4 @@ def slice_frame_metrics(
             metric_source_end_exclusive=source_end,
         ),
         sampled_source_frames=None if metrics.sampled_source_frames is None else frames[lo:hi],
-        lookbehind_luminance=lookbehind_luminance,
     )

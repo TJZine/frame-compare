@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from frame_compare.analysis.detail import detail_score
 from frame_compare.analysis.metric_strategies import calculate_metric_strategy
 from frame_compare.analysis.metrics import calculate_metrics
 from frame_compare.analysis.timing import AnalysisTimingRecorder
@@ -206,6 +207,7 @@ def test_windowed_metrics_measure_active_picture_and_previous_source_frame(
     assert metrics.motion == pytest.approx(
         [(levels[n] + levels[n - 1]) / (2 * 255) if n else 0.0 for n in measured_frames]
     )
+    assert metrics.detail == [detail_score(interior.get_frame(n), 8) for n in measured_frames]
     assert metrics.metadata.source_frame_count == 72
     assert metrics.metadata.metric_source_start == window[0]
     assert metrics.metadata.metric_source_end_exclusive == window[1]

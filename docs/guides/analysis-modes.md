@@ -45,9 +45,8 @@ want to compare fades, flashes or other effects.
 
 | `frame_filter` | How it chooses Dark, Bright and Motion shots |
 | --- | --- |
-| `"balanced"` (default) | Skips nearly blank and low-detail pictures. Favors detail within each brightness range and discounts sudden brightness changes and isolated cuts. |
-| `"strict"` | Requires stronger contrast across the picture. This can skip subtle shadow detail or minimalist artwork. |
-| `"basic"` | Skips near-black and near-white fields. Keeps the original brightness and frame-difference rankings. |
+| `"balanced"` (default) | Prefers frames with visible detail, favors detail within each brightness range, and downranks flashes and isolated cuts. |
+| `"basic"` | Gives near-black and near-white SDR fields lower priority. Keeps the original brightness and frame-difference rankings within each group. |
 | `"off"` | Uses the original rankings, including blank frames and flashes. |
 
 The filter samples the active picture of the analysis source before screenshot
@@ -56,10 +55,12 @@ subject can be missed. It does not track objects or compare all sources.
 Exact user frames and seeded random picks bypass this filter and can still be
 blank. Runs with only those picks skip metric analysis.
 
-Frame Compare tries the next eligible candidate in the same time region first.
-If the whole window has too few candidates, reduce the counts or try a less
-restrictive filter. An ordinary run can continue with a warning when usable
-user or random picks remain. A metric-only run stops before rendering.
+Each category chooses passing frames across the timeline first and fills any
+remaining slots with lower-priority frames. HDR white fades can pass the SDR
+white check in `basic`. Their low contrast gives them lower priority in `balanced`.
+If the entire metric sample has too few distinct candidates, reduce the counts
+or widen the selection window. An ordinary run can continue with a warning when
+usable user or random picks remain. A metric-only run stops before rendering.
 
 Changing the filter reuses compatible measurements. The first metric run after
 upgrading from the older cache format needs to run without `--from-cache-only`.

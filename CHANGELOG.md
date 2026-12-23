@@ -7,6 +7,12 @@ notes used by the release workflows.
 
 ## Unreleased
 
+### Changed
+
+- Automatic dark, bright, and motion picks now favor picture detail and
+  sustained movement by default. The first metric run rebuilds the analysis
+  cache. Set `frame_filter = "off"` in `[analysis]` to restore the previous picks.
+
 ## [0.7.0]
 
 ### Changed

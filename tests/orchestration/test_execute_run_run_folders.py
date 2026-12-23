@@ -500,7 +500,6 @@ enable = false
                 algorithm_identity_json=stable_metric_algorithm_identity_json(config),
                 metric_active_rect=metric_active_rect,
             ),
-            lookbehind_luminance={metric_start: 0.1} if metric_start else {},
         )
         cache_io.save_metrics_cache(metrics, cache_dir)
         return MetricsAcquisition(metrics=metrics, disposition="computed")

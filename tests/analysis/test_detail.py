@@ -43,6 +43,16 @@ def test_blank_fields_tolerate_isolated_marks(
     assert detail_score(_GrayFrame(plane, props), bits) == 0
 
 
+@pytest.mark.parametrize("bits", [8, 10, 16])
+def test_limited_range_near_white_is_blank_at_every_integer_depth(bits: int) -> None:
+    dtype = np.uint8 if bits == 8 else np.uint16
+    codes = np.array([230, 235], dtype=dtype) << (bits - 8)
+    # One-pixel stripes on the 32 by 18 sampling grid exercise both codes.
+    plane = np.tile(codes, (18, 16))
+
+    assert detail_score(_GrayFrame(plane, {"_Range": 0}), bits) == 0
+
+
 def test_full_range_and_low_detail_are_distinct_from_blank() -> None:
     flat = np.full((72, 128), 16, dtype=np.uint8)
     assert detail_score(_GrayFrame(flat, {"_Range": 1}), 8) > 0

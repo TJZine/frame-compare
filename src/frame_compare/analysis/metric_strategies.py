@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from time import perf_counter
 from typing import TYPE_CHECKING, Protocol, cast
 
@@ -62,7 +62,6 @@ class MetricComputationResult:
     metric_backend: str
     algorithm_identity_json: str
     sampled_source_frames: tuple[int, ...] | None = None
-    lookbehind_luminance: dict[int, float] = field(default_factory=dict[int, float])
 
 
 def calculate_metric_strategy(
@@ -98,22 +97,18 @@ def calculate_metric_strategy(
             active_rect,
             timing_recorder=timing_recorder,
         )
-        lookbehind_luminance: dict[int, float] = {}
         if decode_start < frame_range.start:
-            lookbehind_luminance[frame_range.start] = luminance[0]
             luminance = luminance[1:]
             motion = motion[1:]
             detail = detail[1:]
         sampled_source_frames = None
     elif config.performance_mode == AnalysisPerformanceMode.PERFORMANCE:
-        luminance, motion, detail, sampled_source_frames, lookbehind_luminance = (
-            calculate_performance_planestats_metrics(
-                source.clip,
-                reporter,
-                active_rect,
-                metric_frame_range=frame_range,
-                timing_recorder=timing_recorder,
-            )
+        luminance, motion, detail, sampled_source_frames = calculate_performance_planestats_metrics(
+            source.clip,
+            reporter,
+            active_rect,
+            metric_frame_range=frame_range,
+            timing_recorder=timing_recorder,
         )
     else:
         raise MetricsCalculationError(
@@ -128,7 +123,6 @@ def calculate_metric_strategy(
         metric_backend=metric_backend(config),
         algorithm_identity_json=stable_metric_algorithm_identity_json(config),
         sampled_source_frames=sampled_source_frames,
-        lookbehind_luminance=lookbehind_luminance,
     )
 
 
@@ -139,7 +133,7 @@ def calculate_performance_planestats_metrics(
     *,
     metric_frame_range: MetricFrameRange | None = None,
     timing_recorder: AnalysisTimingRecorder | None = None,
-) -> tuple[list[float], list[float], list[int], tuple[int, ...], dict[int, float]]:
+) -> tuple[list[float], list[float], list[int], tuple[int, ...]]:
     """Calculate sparse full-resolution PlaneStats metrics for performance mode."""
     if clip.num_frames == 0:
         raise MetricsCalculationError("Analysis clip has 0 frames")
@@ -165,7 +159,6 @@ def calculate_performance_planestats_metrics(
     motion: list[float] = []
     detail: list[int] = []
     sampled_source_frames: list[int] = []
-    lookbehind_luminance: dict[int, float] = {}
     phase_status = ProgressPhaseStatus.COMPLETED
     if reporter:
         reporter.start_phase("Calculating metrics", total_samples)
@@ -182,7 +175,6 @@ def calculate_performance_planestats_metrics(
                     )
                 )
                 if burst.decode_start < burst.start:
-                    lookbehind_luminance[burst.start] = burst_luminance[0]
                     burst_luminance = burst_luminance[1:]
                     burst_motion = burst_motion[1:]
                     burst_detail = burst_detail[1:]
@@ -206,7 +198,7 @@ def calculate_performance_planestats_metrics(
     finally:
         if reporter:
             reporter.complete_phase(phase_status)
-    return luminance, motion, detail, tuple(sampled_source_frames), lookbehind_luminance
+    return luminance, motion, detail, tuple(sampled_source_frames)
 
 
 def calculate_quality_planestats_metrics(

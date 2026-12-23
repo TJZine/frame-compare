@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
 
 
 CacheLoadReason = Literal["not_found", "corrupted", "mismatched_inputs"]
@@ -141,8 +141,6 @@ class FrameMetrics:
         metadata: Source metadata
         sampled_source_frames: Absolute source frame for each sparse sample;
             ``None`` means the arrays densely cover the entire eligible range
-        lookbehind_luminance: Luminance of the preceding source frame at each
-            nonzero window or burst start, keyed by the absolute start frame
     """
 
     luminance: Sequence[float]
@@ -150,7 +148,6 @@ class FrameMetrics:
     detail: Sequence[int]
     metadata: MetricsMetadata
     sampled_source_frames: Sequence[int] | None = None
-    lookbehind_luminance: Mapping[int, float] = field(default_factory=dict[int, float])
 
     def __post_init__(self) -> None:
         if (

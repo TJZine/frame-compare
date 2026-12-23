@@ -49,7 +49,6 @@ def test_slice_sparse_metrics_filters_map_by_source_overlap() -> None:
             performance_mode="performance",
         ),
         sampled_source_frames=(109, 110, 125, 138),
-        lookbehind_luminance={109: 0.05, 125: 0.7, 138: 0.9},
     )
 
     sliced = slice_frame_metrics(metrics, start_index=10, frame_count=18)
@@ -60,7 +59,6 @@ def test_slice_sparse_metrics_filters_map_by_source_overlap() -> None:
     assert sliced.sampled_source_frames == (110, 125)
     assert sliced.luminance == [0.2, 0.3]
     assert sliced.detail == [17, 255]
-    assert sliced.lookbehind_luminance == {110: 0.1, 125: 0.7}
 
 
 def test_slice_dense_metrics_keeps_detail_in_source_order() -> None:
@@ -77,17 +75,12 @@ def test_slice_dense_metrics_keeps_detail_in_source_order() -> None:
             metric_source_start=100,
             metric_source_end_exclusive=104,
         ),
-        lookbehind_luminance={100: 0.75},
     )
 
     sliced = slice_frame_metrics(metrics, start_index=1, frame_count=2)
 
     assert list(sliced.source_frames()) == [101, 102]
     assert sliced.detail == [17, 255]
-    assert sliced.lookbehind_luminance == {101: 0.1}
-    assert slice_frame_metrics(metrics, start_index=0, frame_count=2).lookbehind_luminance == {
-        100: 0.75
-    }
 
 
 @pytest.fixture

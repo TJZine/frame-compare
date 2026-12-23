@@ -60,7 +60,6 @@ class FrameFilter(StrEnum):
     OFF = "off"
     BASIC = "basic"
     BALANCED = "balanced"
-    STRICT = "strict"
 
 
 class VsScreenshotWriter(StrEnum):
