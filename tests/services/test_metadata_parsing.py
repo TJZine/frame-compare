@@ -55,6 +55,16 @@ def test_metadata_parsing_does_not_infer_episodes_from_title_numbers(
         assert metadata.episode is None
 
 
+def test_bracketed_movie_number_is_not_an_episode() -> None:
+    canonical, release = metadata_parsing.parse_filename_with_release_identity(
+        "[Grp] Example Feature 2 (2010) [1080p].mkv"
+    )
+
+    assert canonical.year == release.content.year == 2010
+    assert canonical.episode is None
+    assert release.content.episode is None
+
+
 def test_metadata_parsing_merges_release_group_but_not_episode_after_guessit_title(mocker) -> None:
     mocker.patch(
         "frame_compare.services.metadata_parsing.guessit",

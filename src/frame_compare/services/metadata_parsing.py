@@ -334,6 +334,9 @@ def parse_filename_with_release_identity(
     primary_parser, alternate_parser = _ordered_parsers(filename, parser_priority)
     primary_result = primary_parser(filename)
     alternate_result = alternate_parser(filename)
+    if primary_parser is _apply_anitopy and "episode" not in alternate_result:
+        # Anitopy reports a movie's title number as an episode; GuessIt does not.
+        primary_result.pop("episode_number", None)
     canonical_fields = _merge_parser_metadata(_ParsedFilenameFields(), primary_result)
     if not _has_usable_title(canonical_fields.title):
         canonical_fields = _merge_parser_metadata(
