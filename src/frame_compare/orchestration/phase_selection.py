@@ -19,7 +19,6 @@ from frame_compare.analysis.types import (
     SelectionBreakdown,
 )
 from frame_compare.analysis.window import SelectionWindow
-from frame_compare.config.schema_enums import FrameFilter
 from frame_compare.orchestration.analysis_policy import needs_analysis
 from frame_compare.orchestration.context import (
     ClipState,
@@ -266,20 +265,12 @@ def _run_analyze_phase_once(
         )
         metrics = acquisition.metrics
         metrics_cache_hit = acquisition.disposition == "hit"
-    selection_config = ctx.config.analysis
-    if (
-        ctx.selection_domain.full_window_retry_override is not None
-        and ctx.config.audio_alignment.enable
-        and ctx.comparisons
-    ):
-        # Preserve the original ranking when Align can only retain the retry's picks.
-        selection_config = selection_config.model_copy(update={"frame_filter": FrameFilter.OFF})
     selection = _select_frames_for_selection_domain(
         metrics=metrics,
         reference=ctx.reference,
         analysis_clip=ctx.selection_domain.analysis_clip,
         selection_window=ctx.selection_domain.selection_window,
-        config=selection_config,
+        config=ctx.config.analysis,
     )
     return AnalyzePhaseOutput(
         selection=selection,

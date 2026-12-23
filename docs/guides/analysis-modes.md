@@ -125,10 +125,8 @@ Use conservative values. Large exclusions on short sources can leave too few fra
 the requested plan.
 
 In an interactive run, Frame Compare can offer a one-time full-window retry when the
-configured exclusions are the reason the frame request cannot be satisfied. The retry
-removes the exclusions for that run. If audio alignment is enabled and comparison clips
-are present, it uses the `off` ranking for the initial metric picks. The retry's generated
-picks must survive alignment.
+configured exclusions are the reason the frame request cannot be satisfied. Accepting
+the retry changes only the effective in-memory run configuration.
 
 Frame Compare recomputes window-dependent active-picture and cache-domain evidence and
 emits a warning. It leaves the config file unchanged.
