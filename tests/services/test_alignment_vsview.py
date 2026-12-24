@@ -604,11 +604,16 @@ def test_non_tty_forced_review_fails_before_session_creation(
     launch = MagicMock()
     monkeypatch.setattr(alignment_vsview, "launch_alignment_verification_session", launch)
 
-    with pytest.raises(AudioAlignmentError, match="no interactive terminal"):
+    with pytest.raises(AudioAlignmentError, match="no interactive terminal") as caught:
         _call(
             tmp_path,
             config=AlignmentConfig(use_vsview=True, force_interactive=True),
         )
+
+    assert (
+        caught.value.hint
+        == "Run from an interactive terminal, or drop --force-interactive-alignment."
+    )
 
 
 @pytest.mark.parametrize(

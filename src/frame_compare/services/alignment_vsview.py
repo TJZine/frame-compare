@@ -276,7 +276,11 @@ def _handle_invalid_result(
     reason = str(exc)
     if config.force_interactive:
         raise AudioAlignmentError(
-            f"Interactive alignment did not return a valid VSView review result: {reason}."
+            f"Interactive alignment did not return a valid VSView review result: {reason}.",
+            hint=(
+                "Confirm matching frames or keep the current alignment before closing VSView, "
+                "or drop --force-interactive-alignment."
+            ),
         ) from exc
     if tty_status.stderr:
         print_vsview_review_result(
@@ -334,7 +338,8 @@ def maybe_launch_alignment_vsview(
         progress.set_description("Align · VSView review")
     if config.force_interactive and launch_decision.no_tty:
         raise AudioAlignmentError(
-            "Interactive alignment requested but no interactive terminal (TTY) is available."
+            "Interactive alignment requested but no interactive terminal (TTY) is available.",
+            hint="Run from an interactive terminal, or drop --force-interactive-alignment.",
         )
 
     reference_path = reference.path
