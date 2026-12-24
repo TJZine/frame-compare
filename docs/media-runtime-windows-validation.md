@@ -250,7 +250,7 @@ Verify the manifest-pinned notices in the extracted bundle against the inventory
 From the extracted root, run:
 
 ```powershell
-.\python\python.exe -c "import importlib.util, sys; assert sys.version_info[:3] == (3, 15, 2) and sys.version_info.releaselevel == 'final'; assert importlib.util.find_spec('_sqlite3') is None; print(sys.version)"
+.\python\python.exe -c "import importlib.util, sys; assert sys.version_info[:3] == (3, 15, 3) and sys.version_info.releaselevel == 'final'; assert importlib.util.find_spec('_sqlite3') is None; print(sys.version)"
 .\frame-compare.ps1 --help
 .\frame-compare.ps1 version
 .\frame-compare.ps1 doctor --json 1> doctor-candidate.json 2> doctor-candidate.stderr.log
