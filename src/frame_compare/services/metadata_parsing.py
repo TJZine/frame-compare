@@ -126,13 +126,40 @@ def _parse_fields(
 ) -> _ParsedFilenameFields:
     if not filename:
         return _ParsedFilenameFields()
-    parsers = _ordered_parsers(filename, parser_priority)
-    fields = _merge_parser_metadata(_ParsedFilenameFields(), parsers[0](filename))
-    if alternate_policy == "merge" or not _has_usable_title(fields.title):
-        if alternate_policy == "fallback":
-            fields = replace(fields, title=None)
-        fields = _merge_parser_metadata(fields, parsers[1](filename))
+    if alternate_policy == "merge":
+        primary_result, alternate_result = _parse_with_both(filename, parser_priority)
+        fields = _merge_parser_metadata(_ParsedFilenameFields(), primary_result)
+        fields = _merge_parser_metadata(fields, alternate_result)
+        guessit_title = _first_text(alternate_result, "title")
+        # Anitopy ends the title at a number it takes for an episode. Without a
+        # year, the number could still be a show's episode.
+        if (
+            fields.title
+            and fields.year is not None
+            and fields.episode is None
+            and guessit_title
+            and re.match(rf"{re.escape(fields.title)} \d+\b", guessit_title)
+        ):
+            fields = replace(fields, title=guessit_title)
+        return fields
+    primary_parser, alternate_parser = _ordered_parsers(filename, parser_priority)
+    fields = _merge_parser_metadata(_ParsedFilenameFields(), primary_parser(filename))
+    if not _has_usable_title(fields.title):
+        fields = _merge_parser_metadata(replace(fields, title=None), alternate_parser(filename))
     return fields
+
+
+def _parse_with_both(
+    filename: str, parser_priority: ParserPriority
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Return primary and alternate results without title numbers read as episodes."""
+    primary_parser, alternate_parser = _ordered_parsers(filename, parser_priority)
+    primary_result = primary_parser(filename)
+    alternate_result = alternate_parser(filename)
+    if primary_parser is _apply_anitopy and "episode" not in alternate_result:
+        # Anitopy reports a movie's title number as an episode; GuessIt does not.
+        primary_result.pop("episode_number", None)
+    return primary_result, alternate_result
 
 
 def _ordered_parsers(
@@ -198,7 +225,9 @@ def parse_filename(
     3. In fallback mode, try the alternate parser only when the primary parser
        returns no usable title. Merge mode fills missing primary fields from the
        alternate parser. Anitopy's episode number is used only when no usable
-       primary title has been parsed.
+       primary title has been parsed and, in merge mode with Anitopy first,
+       only when GuessIt also reports an episode. Otherwise a title with a year
+       keeps the number, as in "Example Feature 2 (2010)".
 
     Fallback behavior:
     - If both parsers fail to extract a title, use the filename stem
@@ -331,12 +360,7 @@ def parse_filename_with_release_identity(
         fields = _ParsedFilenameFields()
         return ParsedMetadata(title=""), _release_identity(filename, fields)
 
-    primary_parser, alternate_parser = _ordered_parsers(filename, parser_priority)
-    primary_result = primary_parser(filename)
-    alternate_result = alternate_parser(filename)
-    if primary_parser is _apply_anitopy and "episode" not in alternate_result:
-        # Anitopy reports a movie's title number as an episode; GuessIt does not.
-        primary_result.pop("episode_number", None)
+    primary_result, alternate_result = _parse_with_both(filename, parser_priority)
     canonical_fields = _merge_parser_metadata(_ParsedFilenameFields(), primary_result)
     if not _has_usable_title(canonical_fields.title):
         canonical_fields = _merge_parser_metadata(

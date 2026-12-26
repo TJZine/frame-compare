@@ -268,6 +268,29 @@ async def test_resolve_metadata_auto_accepts_high_confidence_exact_match(
 
 
 @pytest.mark.anyio
+async def test_resolve_metadata_matches_bracketed_sequel_over_recent_first_film(
+    async_client_factory: AsyncClientFactory,
+) -> None:
+    movies = [
+        _movie_result(500, "Example Feature", "2008-05-01"),
+        _movie_result(501, "Example Feature 2", "2010-05-01"),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        found = request.url.path.endswith(("/search/multi", "/search/movie"))
+        return httpx.Response(200, json={"results": movies if found else []})
+
+    config = MetadataConfig(api_key="a" * 32)
+    async with async_client_factory(httpx.MockTransport(handler)) as client:
+        result = await resolve_metadata(
+            ["[Grp] Example Feature 2 (2010) [1080p].mkv"], config, client
+        )
+
+    assert result is not None
+    assert (result.tmdb_id, result.media_type) == (501, "movie")
+
+
+@pytest.mark.anyio
 async def test_resolve_tmdb_match_returns_ranked_candidates_when_unresolved(
     async_client_factory: AsyncClientFactory,
 ) -> None:

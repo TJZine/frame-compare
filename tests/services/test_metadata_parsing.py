@@ -65,6 +65,21 @@ def test_bracketed_movie_number_is_not_an_episode() -> None:
     assert release.content.episode is None
 
 
+@pytest.mark.parametrize(
+    ("filename", "title"),
+    [
+        ("[Grp] Example Feature 2 (2010) [1080p].mkv", "Example Feature 2"),
+        ("[Grp] Show Name 5 [1080p].mkv", "Show Name"),
+    ],
+    ids=["dated-movie", "undated-number"],
+)
+def test_bracketed_title_keeps_its_number_only_with_a_year(filename: str, title: str) -> None:
+    parsed = metadata_parsing.parse_filename(filename)
+
+    assert parsed.title == title
+    assert parsed.episode is None
+
+
 def test_metadata_parsing_merges_release_group_but_not_episode_after_guessit_title(mocker) -> None:
     mocker.patch(
         "frame_compare.services.metadata_parsing.guessit",
@@ -110,6 +125,7 @@ def test_metadata_parsing_direct_module_uses_anitopy_first_for_bracketed_names(
         return {
             "title": "Western Title",
             "year": 2022,
+            "episode": 99,
             "release_group": "Wrong Group",
             "source": "Blu-ray",
             "screen_size": "1080p",
@@ -141,7 +157,7 @@ def test_metadata_parsing_fallback_policy_stops_after_successful_primary(mocker)
 
     def fake_guessit(_filename: str) -> dict[str, object]:
         calls.append("guessit")
-        return {"title": "Fallback", "season": 1}
+        return {"title": "Fallback", "season": 1, "episode": 99}
 
     mocker.patch("frame_compare.services.metadata_parsing.anitopy.parse", fake_anitopy)
     mocker.patch("frame_compare.services.metadata_parsing.guessit", fake_guessit)
