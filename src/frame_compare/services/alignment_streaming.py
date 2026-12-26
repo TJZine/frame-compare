@@ -31,7 +31,6 @@ from frame_compare.utils.subproc import (
 _FLOAT32_BYTES = np.dtype("<f4").itemsize
 _READ_BYTES = 65_536
 _QUEUE_CAPACITY = 8
-_STDERR_LIMIT_BYTES = 65_536
 _QUEUE_WAIT_SECONDS = 0.1
 _TERMINATE_WAIT_SECONDS = 2.0
 _KILL_WAIT_SECONDS = 2.0
@@ -155,8 +154,10 @@ def _read_stdout(
     record_failure: _RecordFailure,
 ) -> None:
     try:
+        limit = budget.limit
+        assert limit is not None
         while not stop.is_set():
-            chunk = stream.read(min(_READ_BYTES, budget.limit - budget.observed + 1))
+            chunk = stream.read(min(_READ_BYTES, limit - budget.observed + 1))
             if not chunk:
                 budget.reached_eof = True
                 return
@@ -183,13 +184,11 @@ def _read_stderr(
 ) -> None:
     try:
         while True:
-            chunk = stream.read(min(_READ_BYTES, capture.limit - capture.observed + 1))
+            chunk = stream.read(_READ_BYTES)
             if not chunk:
                 capture.reached_eof = True
                 return
             capture.consume(chunk)
-    except SubprocessOutputLimitExceeded as exc:
-        record_failure("output_exceeded", str(exc))
     except Exception as exc:
         record_failure("stderr_reader_failed", f"stderr reader failed: {exc}")
     finally:
@@ -426,9 +425,7 @@ class _ChildStream:
     stdout_started: bool = False
     stderr_started: bool = False
     stdout_budget: OutputBudget = field(init=False)
-    stderr_capture: OutputBudget = field(
-        default_factory=lambda: OutputBudget("stderr", _STDERR_LIMIT_BYTES)
-    )
+    stderr_capture: OutputBudget = field(default_factory=lambda: OutputBudget("stderr", limit=None))
     pending: bytes = b""
     eof: bool = False
     termination_requested: bool = False

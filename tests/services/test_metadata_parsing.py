@@ -6,25 +6,81 @@ from frame_compare.services.types import ParsedMetadata
 
 
 def test_guessit_dependency_parses_supported_episode_filename() -> None:
+    filename = "Example.Show.S01E08.Episode.Title.1080p.WEB-DL-GROUP.mkv"
     result = metadata_parsing.parse_filename(
-        "Example.Show.S02E03.Episode.Title.1080p.WEB-DL-GROUP.mkv",
+        filename,
         parser_priority="guessit",
         alternate_policy="fallback",
     )
 
     assert result == ParsedMetadata(
         title="Example Show",
-        season=2,
-        episode=3,
+        season=1,
+        episode=8,
         episode_title="Episode Title",
         release_group="GROUP",
         source="Web",
         resolution="1080p",
     )
+    canonical, release = metadata_parsing.parse_filename_with_release_identity(filename)
+    assert canonical == result
+    assert release.content.season == 1
+    assert release.content.episode == 8
 
 
-def test_metadata_parsing_direct_module_merges_guessit_and_anitopy_fallback(mocker) -> None:
-    """Direct parser module keeps primary fields while filling missing alternate fields."""
+@pytest.mark.parametrize(
+    ("filename", "parser_priority", "title", "year"),
+    [
+        ("Example Feature 2 (2010) Bluray-1080p.mkv", "auto", "Example Feature 2", 2010),
+        ("Example.Feature.13.1995.1080p.BluRay.x264-GROUP.mkv", "auto", "Example Feature 13", 1995),
+        ("Show ②.mkv", "anitopy", "Show", None),
+    ],
+    ids=["spaced-movie", "dotted-movie", "circled-digit"],
+)
+def test_metadata_parsing_does_not_infer_episodes_from_title_numbers(
+    filename: str,
+    parser_priority: metadata_parsing.ParserPriority,
+    title: str,
+    year: int | None,
+) -> None:
+    parsed = metadata_parsing.parse_filename(filename, parser_priority=parser_priority)
+    canonical, release = metadata_parsing.parse_filename_with_release_identity(
+        filename, parser_priority=parser_priority
+    )
+
+    for metadata in (parsed, canonical, release.content):
+        assert metadata.title == title
+        assert metadata.year == year
+        assert metadata.season is None
+        assert metadata.episode is None
+
+
+def test_bracketed_movie_number_is_not_an_episode() -> None:
+    canonical, release = metadata_parsing.parse_filename_with_release_identity(
+        "[Grp] Example Feature 2 (2010) [1080p].mkv"
+    )
+
+    assert canonical.year == release.content.year == 2010
+    assert canonical.episode is None
+    assert release.content.episode is None
+
+
+@pytest.mark.parametrize(
+    ("filename", "title"),
+    [
+        ("[Grp] Example Feature 2 (2010) [1080p].mkv", "Example Feature 2"),
+        ("[Grp] Show Name 5 [1080p].mkv", "Show Name"),
+    ],
+    ids=["dated-movie", "undated-number"],
+)
+def test_bracketed_title_keeps_its_number_only_with_a_year(filename: str, title: str) -> None:
+    parsed = metadata_parsing.parse_filename(filename)
+
+    assert parsed.title == title
+    assert parsed.episode is None
+
+
+def test_metadata_parsing_merges_release_group_but_not_episode_after_guessit_title(mocker) -> None:
     mocker.patch(
         "frame_compare.services.metadata_parsing.guessit",
         return_value={
@@ -47,7 +103,6 @@ def test_metadata_parsing_direct_module_merges_guessit_and_anitopy_fallback(mock
     assert result == ParsedMetadata(
         title="Movie Name",
         year=2024,
-        episode=7,
         release_group="SubsPlease",
         resolution="2160p",
     )
@@ -70,6 +125,7 @@ def test_metadata_parsing_direct_module_uses_anitopy_first_for_bracketed_names(
         return {
             "title": "Western Title",
             "year": 2022,
+            "episode": 99,
             "release_group": "Wrong Group",
             "source": "Blu-ray",
             "screen_size": "1080p",
@@ -101,7 +157,7 @@ def test_metadata_parsing_fallback_policy_stops_after_successful_primary(mocker)
 
     def fake_guessit(_filename: str) -> dict[str, object]:
         calls.append("guessit")
-        return {"title": "Fallback", "season": 1}
+        return {"title": "Fallback", "season": 1, "episode": 99}
 
     mocker.patch("frame_compare.services.metadata_parsing.anitopy.parse", fake_anitopy)
     mocker.patch("frame_compare.services.metadata_parsing.guessit", fake_guessit)
@@ -210,11 +266,11 @@ def test_metadata_parsing_fallback_policy_rejects_malformed_primary_fields(mocke
     ("filename", "expected"),
     [
         (
-            "[SubsPlease] Show - 03 (1080p) [ABC].mkv",
+            "[Grp] Show Name - 05 [1080p].mkv",
             ParsedMetadata(
-                title="Show",
-                episode=3,
-                release_group="SubsPlease",
+                title="Show Name",
+                episode=5,
+                release_group="Grp",
                 resolution="1080p",
             ),
         ),
@@ -251,6 +307,10 @@ def test_metadata_parsing_direct_module_reads_real_anitopy_fields(
         )
         == expected
     )
+    canonical, release = metadata_parsing.parse_filename_with_release_identity(filename)
+    assert canonical == expected
+    assert release.content.season == expected.season
+    assert release.content.episode == expected.episode
 
 
 def test_metadata_parsing_fallback_policy_recovers_from_primary_exception(mocker) -> None:

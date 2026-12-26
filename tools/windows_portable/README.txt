@@ -70,6 +70,8 @@ NOTES:
     install.cmd -UserData Leave to keep the folders in the old bundle or to copy
     selected user files yourself. AppData fallback configuration and external
     data stay in place. The previous bundle retains its application and runtime.
+    Before running 0.7.0, remove paths.config_dir and tmdb.unattended from carried
+    configuration and presets, including the AppData fallback config.toml.
   - If the bundle is moved, run `install.cmd` again from the new location.
 
 QUICK START:

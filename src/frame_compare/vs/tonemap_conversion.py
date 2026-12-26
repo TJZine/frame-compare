@@ -164,7 +164,7 @@ def apply_post_processing(clip: vs.VideoNode, settings: TonemapSettings) -> vs.V
     try:
         if settings.gamma_lift:
             raise_if_cancelling()
-            clip = clip.std.Levels(gamma=0.9)
+            clip = clip.std.Levels(gamma=1.1)
 
         return clip
     except Exception as e:

@@ -101,6 +101,7 @@ def _require_native_libplacebo_still_runtime() -> None:
 def test_native_screenshots_without_libplacebo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import numpy as np
     from PIL import Image
 
     from frame_compare.config.schema import ConfigSchema, OverlayMode
@@ -112,10 +113,12 @@ def test_native_screenshots_without_libplacebo(
     )
     from frame_compare.utils.media_facts import ActivePictureFacts, SourceSignalFacts
     from frame_compare.vs.errors import LibplaceboUnavailableError
-    from frame_compare.vs.types import SourceInfo
+    from frame_compare.vs.tonemap_conversion import apply_post_processing
+    from frame_compare.vs.types import SourceInfo, TonemapSettings
 
     core = ensure_vs_environment()
-    clip = core.std.BlankClip(width=16, height=16, format=vs.RGB48, length=1, color=[32768] * 3)
+    mid_grey = 32768
+    clip = core.std.BlankClip(width=16, height=16, format=vs.RGB48, length=1, color=[mid_grey] * 3)
     hdr = clip.std.SetFrameProps(_Matrix=0, _Range=1, _Transfer=16, _Primaries=9)
     sdr = clip.std.SetFrameProps(_Matrix=0, _Range=1, _Transfer=13, _Primaries=1)
 
@@ -153,6 +156,10 @@ def test_native_screenshots_without_libplacebo(
     with Image.open(screenshot) as png:
         assert png.size == (16, 16)
         assert png.mode == "RGB"
+
+    lifted = apply_post_processing(clip, TonemapSettings(gamma_lift=True))
+    brightened = lifted.get_frame(0)
+    assert np.asarray(brightened[0])[0, 0] > mid_grey
 
 
 @pytest.mark.vs_required

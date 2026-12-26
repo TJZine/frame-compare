@@ -819,8 +819,10 @@ owner. It decodes reference and comparison concurrently through one `_ChildStrea
 per side read in lockstep, with bounded memory (one reference chunk, one
 `chunk + 2M` comparison window, fixed-size pipe queues, FFT scratch), a 30 s
 no-progress watchdog, and a `120 s + 0.1 x longest known duration` total cap; it
-owns the two children, bounded stdout/stderr readers, typed transport failures,
-and deterministic cleanup. It imports neither alignment planning nor trust/cache
+owns the two children, enforces a stdout byte limit, retains stderr excerpts of
+up to 4 KiB from each end, and handles typed transport failures and deterministic
+cleanup. FFmpeg progress output is disabled, and stderr volume alone cannot fail
+collection. It imports neither alignment planning nor trust/cache
 policy. Accumulated correlation state becomes usable only after both children exit
 0, both readers finish, and cleanup completes; any failure discards it.
 Cancellation is checked before process creation, during bounded queue consumption,

@@ -853,6 +853,7 @@ def collection_argv(
         filters.append(f"aresample={AUDIO_ANALYSIS_SAMPLE_RATE}")
     return [
         "ffmpeg",
+        "-nostats",
         "-i",
         str(video_path),
         "-map",

@@ -1466,7 +1466,8 @@ def _run_browser_input(
         port_path = profile / "DevToolsActivePort"
         deadline = monotonic() + 30
         while chrome.poll() is None and monotonic() < deadline:
-            if port_path.exists():
+            # Chrome creates the file before it writes the port.
+            if port_path.exists() and port_path.stat().st_size:
                 break
             sleep(0.1)
         else:

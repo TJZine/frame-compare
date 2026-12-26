@@ -220,8 +220,8 @@ without discarding L-SMASH-Works indexes.
 The R82 refresh changes the VapourSynth decoder identity for every profile, so
 `analysis`, `probe`, `alignment`, `index`, and `full` fingerprints change everywhere.
 The Windows portable `alignment` fingerprint also changes because the retained BtbN
-FFmpeg artifact moved to the October 2026 build. Existing entries and indexes under the previous
-fingerprints miss and rebuild under the normal cache policy; there is no migration.
+FFmpeg artifact moved to the November 30, 2026 build. Existing entries and indexes under the
+previous fingerprints miss and rebuild under the normal cache policy; there is no migration.
 
 The shared alignment reuse cache uses schema "3". It stores eligible computed
 offsets with origin `computed` and eligible offsets confirmed in VSView with origin

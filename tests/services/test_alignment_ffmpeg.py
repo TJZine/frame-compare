@@ -687,8 +687,8 @@ def test_collection_argv_is_whole_track_mono_8khz() -> None:
         channel_strategy="mono_downmix",
         timeline_scale=Fraction(1),
     )
-    assert downmix[:3] == ["ffmpeg", "-i", "comparison.mkv"]
-    assert downmix[3:6] == ["-map", "0:a:2", "-vn"]
+    assert downmix[:4] == ["ffmpeg", "-nostats", "-i", "comparison.mkv"]
+    assert downmix[4:7] == ["-map", "0:a:2", "-vn"]
     assert "-ac" in downmix and "1" in downmix
     assert "aresample=8000" in downmix[downmix.index("-af") + 1]
     assert downmix[-3:] == ["-f", "f32le", "-"]

@@ -201,10 +201,10 @@ class SubprocessOutputLimitExceeded(SubprocessError):
 
 @dataclass(slots=True)
 class OutputBudget:
-    """Count raw bytes and retain only small diagnostic edges, even when streaming."""
+    """Count raw bytes with an optional hard limit and bounded diagnostic retention."""
 
     stream: OutputStream
-    limit: int
+    limit: int | None
     secrets: tuple[str, ...] = field(default_factory=diagnostic_secrets)
     observed: int = field(init=False, default=0)
     reached_eof: bool = field(init=False, default=False)
@@ -218,7 +218,7 @@ class OutputBudget:
         tail_start = max(head_remaining, len(chunk) - _DIAGNOSTIC_EDGE_BYTES)
         self._tail.extend(chunk[tail_start:])
         del self._tail[:-_DIAGNOSTIC_EDGE_BYTES]
-        if self.observed > self.limit:
+        if self.limit is not None and self.observed > self.limit:
             raise SubprocessOutputLimitExceeded(
                 self.stream, self.limit, self.observed, self.diagnostics()
             )
@@ -439,8 +439,10 @@ def run_subprocess(
                 )
             progressed = False
             for fd, (budget, data, consume) in tuple(readers.items()):
+                limit = budget.limit
+                assert limit is not None
                 try:
-                    chunk = os.read(fd, min(_READ_BYTES, budget.limit - budget.observed + 1))
+                    chunk = os.read(fd, min(_READ_BYTES, limit - budget.observed + 1))
                 except BlockingIOError:
                     continue
                 if not chunk:
@@ -458,7 +460,7 @@ def run_subprocess(
     except (SubprocessAborted, SubprocessOutputLimitExceeded) as exc:
         # Stdout may have stopped the loop before its stderr read. Take one
         # nonblocking read within the remaining budget and keep the original error.
-        stderr_remaining = stderr_budget.limit - stderr_budget.observed
+        stderr_remaining = max_stderr_bytes - stderr_budget.observed
         if stderr_fd is not None and not stderr_budget.reached_eof and stderr_remaining > 0:
             with suppress(OSError):
                 chunk = os.read(stderr_fd, min(_READ_BYTES, stderr_remaining))

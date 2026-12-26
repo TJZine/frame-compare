@@ -269,7 +269,9 @@ def test_forced_missing_result_stops_alignment(
         lambda *_args, **_kwargs: (_session(tmp_path), 0.0),
     )
 
-    with pytest.raises(AudioAlignmentError, match="did not return a valid VSView review result"):
+    with pytest.raises(
+        AudioAlignmentError, match="did not return a valid VSView review result"
+    ) as caught:
         _run(
             tmp_path,
             monkeypatch,
@@ -279,6 +281,11 @@ def test_forced_missing_result_stops_alignment(
                 cache_results=False,
             ),
         )
+
+    assert caught.value.hint == (
+        "Confirm matching frames or keep the current alignment before closing VSView, "
+        "or drop --force-interactive-alignment."
+    )
 
 
 def test_alignment_passes_complete_native_session_request(
